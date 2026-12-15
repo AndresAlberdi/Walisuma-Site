@@ -61,6 +61,21 @@ export function productosDeCategoria(c: Catalog, slug: string): Product[] {
   return c.products.filter((p) => p.categorySlugs.some((s) => slugs.has(s)));
 }
 
+/**
+ * Completa la imagen de las categorías que no tienen una propia (en el sitio
+ * original, «Gorros y guantes») con la del primer producto de la categoría o de
+ * sus descendientes que tenga imagen. No modifica el catálogo recibido.
+ */
+export function completarImagenesCategoria(c: Catalog): Catalog {
+  if (c.categories.every((x) => x.image)) return c;
+  return {
+    ...c,
+    categories: c.categories.map((x) =>
+      x.image ? x : { ...x, image: productosDeCategoria(c, x.slug).find((p) => p.images.length)?.images[0].src ?? null },
+    ),
+  };
+}
+
 export function buscarProductos(c: Catalog, consulta: string): Product[] {
   const terminos = slugify(consulta).split("-").filter((t) => t.length > 1);
   if (!terminos.length) return [];

@@ -3,6 +3,7 @@ import catalogoJson from "@/data/seed/catalog.json";
 import {
   buscarProductos,
   categoriasRaiz,
+  completarImagenesCategoria,
   cotizar,
   etiquetaOpciones,
   productoPorSlug,
@@ -132,5 +133,20 @@ describe("cotizar", () => {
     const opciones = Object.fromEntries(guantes.attributes.filter((a) => a.variant).map((a) => [a.name, v.attributes[a.name] ?? a.values[0].slug]));
     const q = cotizar(catalogo, [{ productId: guantes.id, variantId: "7536", options: opciones, quantity: 1 }], null);
     expect(q.issues[0].message).toMatch(/no está a la venta/);
+  });
+});
+
+describe("imágenes de categoría", () => {
+  it("usa la imagen del primer producto cuando la categoría no tiene una propia", () => {
+    const completo = completarImagenesCategoria(catalogo);
+    const gorros = completo.categories.find((x) => x.slug === "gorros-y-guantes");
+    expect(catalogo.categories.find((x) => x.slug === "gorros-y-guantes")?.image).toBeNull();
+    expect(gorros?.image).toMatch(/^\/media\/productos\//);
+    expect(completo.categories.find((x) => x.slug === "mujer")?.image).toBe("/media/sitio/categoria-mujer.jpg");
+  });
+
+  it("devuelve el mismo objeto si todas tienen imagen", () => {
+    const lleno: Catalog = { ...catalogo, categories: catalogo.categories.map((x) => ({ ...x, image: x.image ?? "/x.jpg" })) };
+    expect(completarImagenesCategoria(lleno)).toBe(lleno);
   });
 });

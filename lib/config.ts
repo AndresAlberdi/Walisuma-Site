@@ -57,6 +57,7 @@ const esquema = z
     PAYMENT_WEBHOOK_SECRET: z.string().min(32).optional(),
 
     ORDER_TOKEN_SECRET: z.string().min(32).optional(),
+    REVALIDATE_SECRET: z.string().min(32).optional(),
     SHIPPING_METHODS: z
       .string()
       .optional()

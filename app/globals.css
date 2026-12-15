@@ -1,26 +1,67 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* Identidad visual de walisuma.bo: Nunito Sans ligera, café andino y blancos amplios. */
+@theme {
+  --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-cafe: #47312f;
+  --color-cafe-700: #5b413e;
+  --color-cafe-100: #efe9e7;
+  --color-texto: #7a7a7a;
+  --color-tinta: #333333;
+  --color-arena: #eeeeee;
+  --color-terracota: #b5412f;
+  --color-linea: #e3e3e3;
+  --color-exito: #2f6b3a;
+  --tracking-amplio: 0.25em;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-white font-sans text-[15px] leading-relaxed font-light text-texto antialiased;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply text-cafe font-light;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-terracota;
+  }
+  ::selection {
+    @apply bg-cafe text-white;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  .contenedor {
+    @apply mx-auto w-full max-w-[1200px] px-5 md:px-8;
+  }
+  .titulo-seccion {
+    @apply text-center text-[26px] uppercase tracking-wide text-cafe md:text-[30px];
+  }
+  .boton {
+    @apply inline-flex items-center justify-center border border-cafe px-8 py-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-cafe transition-colors hover:bg-cafe hover:text-white disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .boton-solido {
+    @apply inline-flex items-center justify-center border border-cafe bg-cafe px-8 py-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-white transition-colors hover:bg-cafe-700 disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .boton-claro {
+    @apply inline-flex items-center justify-center border border-white px-7 py-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-white transition-colors hover:bg-white hover:text-cafe;
+  }
+  .campo {
+    @apply w-full border-0 border-b border-linea bg-transparent px-0 py-2 text-tinta placeholder:text-texto/70 focus:border-cafe focus:outline-none focus:ring-0;
+  }
+  .etiqueta {
+    @apply text-[13px] text-texto;
+  }
+  .prosa p {
+    @apply mb-4;
+  }
+  .prosa ul {
+    @apply mb-4 list-disc pl-5;
+  }
 }
