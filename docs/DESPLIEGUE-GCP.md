@@ -145,7 +145,7 @@ Paso de mayor impacto: cambia a dónde apunta el sitio público. Hágalo en un h
 
 Las URL del sitio nuevo son las mismas que las de WordPress (`/product/<slug>/`, `/product-category/<slug>/`, `/tienda/`, …) y las rutas antiguas de WooCommerce redirigen con 308 (`/shop/`, `/cart/`, `/checkout/`, `/?s=`), por lo que el posicionamiento se conserva. Tras el cambio, envíe `https://walisuma.bo/sitemap.xml` en Search Console.
 
-> ⚠️ **Despliegue manual con `./deploy.sh staging`:** ese script del estándar despliega con `gcloud run deploy --set-env-vars APP_ENV=staging`, y `--set-env-vars` **reemplaza** todas las variables del servicio (borraría `COMMERCE_PROVIDER`, `ODOO_*`, `SITE_URL`…). Hasta que el estándar lo corrija, despliegue solo por el pipeline (la acción `deploy-cloudrun` combina las variables) y, si usó `deploy.sh`, vuelva a ejecutar `infra/gcp/bootstrap-gcp.sh` para restaurarlas.
+> ℹ️ **Despliegue manual con `./deploy.sh staging`:** desde la versión 2.5 del estándar, el script despliega con `gcloud run deploy --update-env-vars APP_ENV=staging`, que **conserva** las demás variables del servicio (`COMMERCE_PROVIDER`, `ODOO_*`, `SITE_URL`…). Las versiones anteriores usaban `--set-env-vars` y las borraban: si alguna vez desplegó con una de ellas, vuelva a ejecutar `infra/gcp/bootstrap-gcp.sh` para restaurarlas. El camino normal sigue siendo el pipeline.
 
 ## 10. Operación
 
