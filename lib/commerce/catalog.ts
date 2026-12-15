@@ -1,0 +1,198 @@
+import type { CartItemInput, Catalog, Category, PricedLine, Product, Quote, Variant } from "./types";
+
+/** Funciones puras sobre el catálogo: sin E/S, aptas para servidor, cliente y pruebas. */
+
+export const CANTIDAD_MAXIMA = 10;
+export const LINEAS_MAXIMAS = 30;
+
+export function slugify(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80) || "item";
+}
+
+/** Asigna slugs únicos conservando el primero y desambiguando con el id. */
+export function slugsUnicos<T extends { id: string; name: string }>(items: T[]): Map<string, string> {
+  const usados = new Set<string>();
+  const res = new Map<string, string>();
+  for (const it of items) {
+    let s = slugify(it.name);
+    if (usados.has(s)) s = `${s}-${it.id}`;
+    usados.add(s);
+    res.set(it.id, s);
+  }
+  return res;
+}
+
+export function redondear2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+export const productoPorSlug = (c: Catalog, slug: string) => c.products.find((p) => p.slug === slug) ?? null;
+export const productoPorId = (c: Catalog, id: string) => c.products.find((p) => p.id === id) ?? null;
+export const categoriaPorSlug = (c: Catalog, slug: string) => c.categories.find((x) => x.slug === slug) ?? null;
+
+/** Categorías de primer nivel con al menos un producto (en ella o en sus hijas). */
+export function categoriasRaiz(c: Catalog): Category[] {
+  return c.categories.filter((x) => !x.parentSlug && productosDeCategoria(c, x.slug).length > 0);
+}
+
+export function subcategorias(c: Catalog, slug: string): Category[] {
+  return c.categories.filter((x) => x.parentSlug === slug);
+}
+
+/** Productos de la categoría y de todas sus descendientes. */
+export function productosDeCategoria(c: Catalog, slug: string): Product[] {
+  const slugs = new Set([slug]);
+  let crecio = true;
+  while (crecio) {
+    crecio = false;
+    for (const x of c.categories) {
+      if (x.parentSlug && slugs.has(x.parentSlug) && !slugs.has(x.slug)) {
+        slugs.add(x.slug);
+        crecio = true;
+      }
+    }
+  }
+  return c.products.filter((p) => p.categorySlugs.some((s) => slugs.has(s)));
+}
+
+export function buscarProductos(c: Catalog, consulta: string): Product[] {
+  const terminos = slugify(consulta).split("-").filter((t) => t.length > 1);
+  if (!terminos.length) return [];
+  return c.products
+    .map((p) => {
+      const pajar = slugify(`${p.name} ${p.shortDescription.replace(/<[^>]+>/g, " ")} ${p.categorySlugs.join(" ")}`);
+      const puntaje = terminos.reduce((acc, t) => acc + (pajar.includes(t) ? 1 : 0), 0);
+      return { p, puntaje };
+    })
+    .filter((x) => x.puntaje === terminos.length)
+    .map((x) => x.p);
+}
+
+export function productosRelacionados(c: Catalog, p: Product, n = 4): Product[] {
+  return c.products.filter((x) => x.id !== p.id && x.categorySlugs.some((s) => p.categorySlugs.includes(s))).slice(0, n);
+}
+
+export const atributosDeVariante = (p: Product) => p.attributes.filter((a) => a.variant && a.values.length > 0);
+
+/**
+ * Resuelve la variante para una selección de atributos. Un valor null en la variante
+ * es comodín. Si varias coinciden, gana la más específica (menos comodines).
+ */
+export function resolverVariante(p: Product, seleccion: Record<string, string>): Variant | null {
+  const attrs = atributosDeVariante(p);
+  if (attrs.some((a) => !seleccion[a.name])) return null;
+  const candidatas = p.variants
+    .filter((v) => attrs.every((a) => v.attributes[a.name] == null || v.attributes[a.name] === seleccion[a.name]))
+    .map((v) => ({ v, comodines: attrs.filter((a) => v.attributes[a.name] == null).length }))
+    .sort((a, b) => a.comodines - b.comodines);
+  return candidatas[0]?.v ?? null;
+}
+
+/** Valores disponibles de un atributo, dado lo ya elegido en los demás. */
+export function valoresDisponibles(p: Product, atributo: string, seleccion: Record<string, string>): Set<string> {
+  const attr = p.attributes.find((a) => a.name === atributo);
+  const res = new Set<string>();
+  if (!attr) return res;
+  for (const v of p.variants) {
+    if (!v.purchasable || !v.inStock) continue;
+    const compatible = Object.entries(seleccion).every(
+      ([k, val]) => k === atributo || v.attributes[k] == null || v.attributes[k] === val,
+    );
+    if (!compatible) continue;
+    const propio = v.attributes[atributo];
+    if (propio == null) attr.values.forEach((x) => res.add(x.slug));
+    else res.add(propio);
+  }
+  return res;
+}
+
+export function etiquetaOpciones(p: Product, opciones: Record<string, string>): string {
+  return atributosDeVariante(p)
+    .map((a) => {
+      const val = a.values.find((x) => x.slug === opciones[a.name]);
+      return val ? `${a.name}: ${val.name}` : null;
+    })
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * Cotiza un carrito con precios del catálogo (nunca con precios enviados por el cliente).
+ * Las líneas inválidas se reportan en `issues` y no suman al total.
+ */
+export function cotizar(
+  c: Catalog,
+  items: CartItemInput[],
+  envio: { id: string; label: string; priceUsd: number } | null,
+): Quote {
+  const lines: PricedLine[] = [];
+  const issues: Quote["issues"] = [];
+  for (const it of items.slice(0, LINEAS_MAXIMAS)) {
+    const p = productoPorId(c, it.productId);
+    const problema = (message: string) => issues.push({ productId: it.productId, variantId: it.variantId, message });
+    if (!p) {
+      problema("El producto ya no está disponible.");
+      continue;
+    }
+    const cantidad = Math.trunc(it.quantity);
+    if (!Number.isFinite(cantidad) || cantidad < 1 || cantidad > CANTIDAD_MAXIMA) {
+      problema(`La cantidad debe estar entre 1 y ${CANTIDAD_MAXIMA}.`);
+      continue;
+    }
+    let precio = p.price;
+    let sellableId = p.id;
+    let opciones: Record<string, string> = {};
+    let imagen = p.images[0] ?? null;
+    if (p.type === "variable") {
+      const v = p.variants.find((x) => x.id === it.variantId);
+      if (!v) {
+        problema("La variante elegida ya no está disponible.");
+        continue;
+      }
+      opciones = Object.fromEntries(
+        atributosDeVariante(p).map((a) => [a.name, v.attributes[a.name] ?? it.options?.[a.name] ?? ""]),
+      );
+      const incompletas = atributosDeVariante(p).filter((a) => !a.values.some((x) => x.slug === opciones[a.name]));
+      if (incompletas.length) {
+        problema(`Falta elegir: ${incompletas.map((a) => a.name).join(", ")}.`);
+        continue;
+      }
+      if (!v.purchasable || !v.inStock) {
+        problema("La variante elegida no está a la venta en este momento.");
+        continue;
+      }
+      precio = v.price;
+      sellableId = v.id;
+      if (v.imageIndex != null && p.images[v.imageIndex]) imagen = p.images[v.imageIndex];
+    } else {
+      if (!p.inStock || p.price <= 0) {
+        problema("El producto no está a la venta en este momento.");
+        continue;
+      }
+      // En Odoo un producto simple se vende por su única variante (product.product).
+      sellableId = p.variants[0]?.id ?? p.id;
+    }
+    lines.push({
+      productId: p.id,
+      variantId: p.type === "variable" ? sellableId : null,
+      sellableId,
+      name: p.name,
+      optionsLabel: etiquetaOpciones(p, opciones),
+      options: opciones,
+      image: imagen,
+      slug: p.slug,
+      unitPrice: precio,
+      quantity: cantidad,
+      subtotal: redondear2(precio * cantidad),
+    });
+  }
+  const subtotal = redondear2(lines.reduce((a, l) => a + l.subtotal, 0));
+  const shipping = envio && lines.length ? { id: envio.id, label: envio.label, price: envio.priceUsd } : null;
+  return { lines, issues, subtotal, shipping, total: redondear2(subtotal + (shipping?.price ?? 0)) };
+}

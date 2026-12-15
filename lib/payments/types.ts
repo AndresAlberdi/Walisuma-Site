@@ -1,0 +1,48 @@
+/**
+ * Contrato de un proveedor de cobro por QR (QR interoperable boliviano o agregador).
+ * Para incorporar un banco o pasarela real se implementa esta interfaz en
+ * lib/payments/<proveedor>.ts y se registra en lib/payments/index.ts.
+ */
+
+export type EstadoPago = "pending" | "paid" | "expired" | "failed";
+
+export interface SolicitudQr {
+  /** Referencia de la orden (glosa del cobro). */
+  orderRef: string;
+  /** Monto a cobrar en bolivianos, con 2 decimales. */
+  amountBob: number;
+  description: string;
+  expiresInMinutes: number;
+}
+
+export interface QrEmitido {
+  transactionId: string;
+  /** Contenido a codificar en el QR (cadena EMV o el que entregue el proveedor). */
+  qrPayload: string;
+  /** Imagen ya generada por el proveedor (data URL), si la entrega. */
+  qrImage?: string;
+  expiresAt: string;
+}
+
+export interface EventoPago {
+  transactionId: string;
+  /** Referencia de la orden informada por el proveedor (glosa), para conciliar. */
+  orderRef?: string;
+  status: EstadoPago;
+  paidAt?: string;
+  /** Monto efectivamente cobrado, para conciliación. */
+  amountBob?: number;
+}
+
+export interface QrPaymentProvider {
+  readonly id: string;
+  createQr(s: SolicitudQr): Promise<QrEmitido>;
+  getStatus(transactionId: string): Promise<EventoPago>;
+  /** Anula un QR pendiente (al reemplazarlo por otro), si el proveedor lo permite. */
+  cancel?(transactionId: string): Promise<void>;
+  /**
+   * Verifica la autenticidad de una notificación (webhook) y la interpreta.
+   * Debe lanzar un error si la firma no es válida.
+   */
+  parseWebhook(rawBody: string, headers: Headers): Promise<EventoPago>;
+}

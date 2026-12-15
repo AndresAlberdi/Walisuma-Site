@@ -1,0 +1,124 @@
+import "server-only";
+import { z } from "zod";
+
+/**
+ * Configuración del servidor, validada con zod y leída de forma diferida:
+ * nunca se evalúa durante `next build`, solo al atender solicitudes, para que la
+ * misma imagen de contenedor sirva en staging y producción con distintas variables.
+ */
+
+const booleano = z
+  .enum(["true", "false", "1", "0", ""])
+  .optional()
+  .transform((v) => v === "true" || v === "1");
+
+const metodoEnvio = z.object({
+  id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+  label: z.string().min(1).max(160),
+  priceUsd: z.number().min(0).max(1000),
+});
+
+export type MetodoEnvio = z.infer<typeof metodoEnvio>;
+
+const ENVIOS_POR_DEFECTO: MetodoEnvio[] = [
+  { id: "recojo", label: "Recojo en tienda — Calle Claudio Aliaga 1231, San Miguel, La Paz", priceUsd: 0 },
+  { id: "la-paz", label: "Envío dentro de la ciudad de La Paz", priceUsd: 5 },
+  { id: "nacional", label: "Envío nacional por courier", priceUsd: 15 },
+];
+
+const esquema = z
+  .object({
+    APP_ENV: z.enum(["local", "staging", "production"]).default("local"),
+    SITE_URL: z.url().default("http://localhost:3000"),
+
+    COMMERCE_PROVIDER: z.enum(["seed", "odoo"]).default("seed"),
+    ODOO_URL: z.url().optional(),
+    ODOO_DB: z.string().min(1).optional(),
+    ODOO_API_KEY: z.string().min(16).optional(),
+    ODOO_LOGIN: z.string().min(1).optional(),
+    ODOO_PROTOCOL: z.enum(["json2", "jsonrpc"]).default("json2"),
+    ODOO_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(15000),
+    ODOO_COMPANY_ID: z.coerce.number().int().positive().optional(),
+    ODOO_PRICELIST_ID: z.coerce.number().int().positive().optional(),
+    ODOO_CATEGORY_MODEL: z.enum(["product.category", "product.public.category"]).default("product.category"),
+    ODOO_CATEGORY_ROOT_ID: z.coerce.number().int().positive().optional(),
+    ODOO_PUBLISHED_FIELD: z.string().regex(/^[a-z_]+$/).optional(),
+    ODOO_TRACK_STOCK: booleano,
+    ODOO_EXTRA_IMAGES: booleano,
+    ODOO_SHIPPING_PRODUCT_ID: z.coerce.number().int().positive().optional(),
+    ODOO_LEAD_MODEL: z.string().regex(/^[a-z_.]+$/).default("crm.lead"),
+
+    EXCHANGE_RATE_SOURCE: z.enum(["fixed", "odoo"]).optional(),
+    EXCHANGE_RATE_USD_BOB: z.coerce.number().positive().default(6.96),
+
+    PAYMENT_PROVIDER: z.enum(["mock"]).default("mock"),
+    PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: booleano,
+    PAYMENT_QR_EXPIRY_MINUTES: z.coerce.number().int().min(5).max(1440).default(30),
+    PAYMENT_WEBHOOK_SECRET: z.string().min(32).optional(),
+
+    ORDER_TOKEN_SECRET: z.string().min(32).optional(),
+    SHIPPING_METHODS: z
+      .string()
+      .optional()
+      .transform((v, ctx) => {
+        if (!v) return ENVIOS_POR_DEFECTO;
+        try {
+          return z.array(metodoEnvio).min(1).parse(JSON.parse(v));
+        } catch {
+          ctx.addIssue({ code: "custom", message: "SHIPPING_METHODS no es un JSON válido de métodos de envío" });
+          return z.NEVER;
+        }
+      }),
+  })
+  .superRefine((c, ctx) => {
+    if (c.COMMERCE_PROVIDER === "odoo") {
+      for (const k of ["ODOO_URL", "ODOO_DB", "ODOO_API_KEY"] as const) {
+        if (!c[k]) ctx.addIssue({ code: "custom", path: [k], message: `${k} es obligatorio con COMMERCE_PROVIDER=odoo` });
+      }
+      if (c.ODOO_PROTOCOL === "jsonrpc" && !c.ODOO_LOGIN) {
+        ctx.addIssue({ code: "custom", path: ["ODOO_LOGIN"], message: "ODOO_LOGIN es obligatorio con ODOO_PROTOCOL=jsonrpc" });
+      }
+    }
+    if (c.APP_ENV !== "local" && !c.ORDER_TOKEN_SECRET) {
+      ctx.addIssue({ code: "custom", path: ["ORDER_TOKEN_SECRET"], message: "ORDER_TOKEN_SECRET es obligatorio fuera de local" });
+    }
+    if (c.APP_ENV === "production" && c.PAYMENT_PROVIDER === "mock" && !c.PAYMENTS_ALLOW_MOCK_IN_PRODUCTION) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["PAYMENT_PROVIDER"],
+        message: "El proveedor de pagos simulado está prohibido en producción (PAYMENTS_ALLOW_MOCK_IN_PRODUCTION=true para forzarlo)",
+      });
+    }
+  });
+
+export type Config = z.infer<typeof esquema> & { exchangeRateSource: "fixed" | "odoo"; orderTokenSecret: string };
+
+let cache: Config | null = null;
+
+/** Construye la configuración a partir de un objeto de entorno (exportado para pruebas). */
+export function construirConfig(env: Record<string, string | undefined>): Config {
+  // Una variable definida pero vacía equivale a no definida (Cloud Run y .env lo producen a menudo).
+  const limpio = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined && v.trim() !== ""));
+  const r = esquema.safeParse(limpio);
+  if (!r.success) {
+    const detalle = r.error.issues.map((i) => `${i.path.join(".") || "(raíz)"}: ${i.message}`).join("; ");
+    throw new Error(`Configuración inválida: ${detalle}`);
+  }
+  const c = r.data;
+  return {
+    ...c,
+    exchangeRateSource: c.EXCHANGE_RATE_SOURCE ?? (c.COMMERCE_PROVIDER === "odoo" ? "odoo" : "fixed"),
+    // Solo en local se admite un secreto de desarrollo; fuera de local la validación lo exige.
+    orderTokenSecret: c.ORDER_TOKEN_SECRET ?? "solo-desarrollo-local-no-usar-en-otros-ambientes",
+  };
+}
+
+export function getConfig(): Config {
+  if (!cache) cache = construirConfig(process.env);
+  return cache;
+}
+
+/** Solo para pruebas. */
+export function reiniciarConfig() {
+  cache = null;
+}

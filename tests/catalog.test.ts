@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import catalogoJson from "@/data/seed/catalog.json";
+import {
+  buscarProductos,
+  categoriasRaiz,
+  cotizar,
+  etiquetaOpciones,
+  productoPorSlug,
+  productosDeCategoria,
+  productosRelacionados,
+  redondear2,
+  resolverVariante,
+  slugify,
+  slugsUnicos,
+  subcategorias,
+  valoresDisponibles,
+} from "@/lib/commerce/catalog";
+import type { Catalog } from "@/lib/commerce/types";
+
+const catalogo = catalogoJson as unknown as Catalog;
+const envio = { id: "la-paz", label: "Envío La Paz", priceUsd: 5 };
+
+describe("slugs", () => {
+  it("normaliza acentos, eñes y signos", () => {
+    expect(slugify("Joyería & Niños: Ñandú")).toBe("joyeria-ninos-nandu");
+    expect(slugify("  ")).toBe("item");
+  });
+
+  it("desambigua slugs repetidos con el id", () => {
+    const m = slugsUnicos([
+      { id: "1", name: "Chal" },
+      { id: "2", name: "Chal" },
+    ]);
+    expect([...m.values()]).toEqual(["chal", "chal-2"]);
+  });
+
+  it("redondea a centavos", () => {
+    expect(redondear2(1.005)).toBe(1.01);
+  });
+});
+
+describe("catálogo semilla", () => {
+  it("contiene los 57 productos importados con imágenes locales", () => {
+    expect(catalogo.products).toHaveLength(57);
+    expect(catalogo.products.every((p) => p.images.every((i) => i.src.startsWith("/media/productos/")))).toBe(true);
+  });
+
+  it("incluye los productos de subcategorías en la categoría padre", () => {
+    const hijas = subcategorias(catalogo, "carteras-billeteras").map((c) => c.slug);
+    expect(hijas).toEqual(expect.arrayContaining(["billeteras", "carteras"]));
+    const padre = productosDeCategoria(catalogo, "carteras-billeteras");
+    const nietos = productosDeCategoria(catalogo, "billeteras");
+    expect(nietos.every((p) => padre.includes(p))).toBe(true);
+  });
+
+  it("lista solo categorías raíz con productos", () => {
+    const raiz = categoriasRaiz(catalogo);
+    expect(raiz.every((c) => c.parentSlug === null)).toBe(true);
+    expect(raiz.map((c) => c.slug)).toContain("mujer");
+  });
+
+  it("busca por nombre sin distinguir acentos", () => {
+    expect(buscarProductos(catalogo, "SWEATER").length).toBeGreaterThan(0);
+    expect(buscarProductos(catalogo, "x")).toEqual([]);
+  });
+
+  it("propone relacionados de la misma categoría", () => {
+    const p = productoPorSlug(catalogo, "sweater-cierre-entero")!;
+    const rel = productosRelacionados(catalogo, p);
+    expect(rel.every((r) => r.id !== p.id && r.categorySlugs.some((s) => p.categorySlugs.includes(s)))).toBe(true);
+  });
+});
+
+describe("variantes", () => {
+  const sweater = productoPorSlug(catalogo, "sweater-cierre-entero")!;
+
+  it("resuelve variante con atributo comodín (Talla cualquiera)", () => {
+    const v = resolverVariante(sweater, { Color: "mgo", Talla: "m" });
+    expect(v?.id).toBe("6279");
+    expect(resolverVariante(sweater, { Color: "mgo" })).toBeNull();
+  });
+
+  it("calcula valores disponibles según la selección", () => {
+    const tallas = valoresDisponibles(sweater, "Talla", { Color: "azm" });
+    expect(tallas.has("xl")).toBe(true);
+    expect(valoresDisponibles(sweater, "Inexistente", {}).size).toBe(0);
+  });
+
+  it("arma la etiqueta legible de opciones", () => {
+    expect(etiquetaOpciones(sweater, { Color: "mgo", Talla: "l" })).toBe("Color: Marengo · Talla: L");
+  });
+});
+
+describe("cotizar", () => {
+  const sweater = productoPorSlug(catalogo, "sweater-cierre-entero")!;
+  const simple = catalogo.products.find((p) => p.type === "simple" && p.price > 0)!;
+
+  it("usa precios del catálogo y suma el envío", () => {
+    const q = cotizar(
+      catalogo,
+      [
+        { productId: sweater.id, variantId: "6279", options: { Talla: "m" }, quantity: 2 },
+        { productId: simple.id, variantId: null, quantity: 1 },
+      ],
+      envio,
+    );
+    expect(q.issues).toEqual([]);
+    expect(q.lines[0]).toMatchObject({ unitPrice: 165, quantity: 2, subtotal: 330, optionsLabel: "Color: Marengo · Talla: M" });
+    expect(q.total).toBe(redondear2(330 + simple.price + 5));
+  });
+
+  it("reporta líneas inválidas sin sumarlas", () => {
+    const q = cotizar(
+      catalogo,
+      [
+        { productId: "no-existe", variantId: null, quantity: 1 },
+        { productId: simple.id, variantId: null, quantity: 99 },
+        { productId: sweater.id, variantId: "6279", quantity: 1 },
+        { productId: sweater.id, variantId: "999", quantity: 1 },
+      ],
+      envio,
+    );
+    expect(q.lines).toHaveLength(0);
+    expect(q.issues).toHaveLength(4);
+    expect(q.shipping).toBeNull();
+    expect(q.total).toBe(0);
+  });
+
+  it("rechaza variantes con precio 0 (dato a corregir en el origen)", () => {
+    const guantes = catalogo.products.find((p) => p.variants.some((v) => v.id === "7536"))!;
+    const v = guantes.variants.find((x) => x.id === "7536")!;
+    const opciones = Object.fromEntries(guantes.attributes.filter((a) => a.variant).map((a) => [a.name, v.attributes[a.name] ?? a.values[0].slug]));
+    const q = cotizar(catalogo, [{ productId: guantes.id, variantId: "7536", options: opciones, quantity: 1 }], null);
+    expect(q.issues[0].message).toMatch(/no está a la venta/);
+  });
+});

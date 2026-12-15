@@ -1,0 +1,40 @@
+{
+  "name": "walisuma-site",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "test": "vitest",
+    "typecheck": "tsc --noEmit",
+    "importar:woocommerce": "node scripts/importar-woocommerce.mjs",
+    "cargar:odoo": "node scripts/cargar-catalogo-odoo.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/nunito-sans": "5.3.1",
+    "next": "16.5.1",
+    "qrcode": "1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sanitize-html": "2.18.2",
+    "server-only": "0.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "22.20.8",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/sanitize-html": "2.16.2",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.1",
+    "sharp": "0.35.6",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5",
+    "vitest": "5.1.2"
+  }
+}

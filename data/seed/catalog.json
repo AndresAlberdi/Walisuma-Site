@@ -1,0 +1,4137 @@
+{
+  "generatedAt": "2026-12-15T01:45:43.192Z",
+  "source": "https://walisuma.bo",
+  "currency": "USD",
+  "categories": [
+    {
+      "id": "146",
+      "slug": "billeteras",
+      "name": "Billeteras",
+      "parentSlug": "carteras-billeteras",
+      "description": "",
+      "image": null
+    },
+    {
+      "id": "144",
+      "slug": "bufandas-chales",
+      "name": "BUFANDAS Y CHALES",
+      "parentSlug": null,
+      "description": "",
+      "image": "/media/sitio/categoria-bufandas-chales.jpg"
+    },
+    {
+      "id": "145",
+      "slug": "carteras",
+      "name": "Carteras",
+      "parentSlug": "carteras-billeteras",
+      "description": "",
+      "image": null
+    },
+    {
+      "id": "68",
+      "slug": "carteras-billeteras",
+      "name": "CARTERAS Y BILLETERAS",
+      "parentSlug": null,
+      "description": "",
+      "image": "/media/sitio/categoria-carteras-billeteras.jpg"
+    },
+    {
+      "id": "150",
+      "slug": "cosmetica-natural",
+      "name": "COSMETICA NATURAL",
+      "parentSlug": null,
+      "description": "",
+      "image": "/media/sitio/categoria-cosmetica-natural.jpg"
+    },
+    {
+      "id": "294",
+      "slug": "gorros-y-guantes",
+      "name": "GORROS Y GUANTES",
+      "parentSlug": null,
+      "description": "",
+      "image": null
+    },
+    {
+      "id": "149",
+      "slug": "hogar",
+      "name": "HOGAR",
+      "parentSlug": null,
+      "description": "",
+      "image": "/media/sitio/categoria-hogar.jpg"
+    },
+    {
+      "id": "148",
+      "slug": "joyeria",
+      "name": "JOYERÍA",
+      "parentSlug": null,
+      "description": "",
+      "image": "/media/sitio/categoria-joyeria.jpg"
+    },
+    {
+      "id": "66",
+      "slug": "hombre",
+      "name": "MODA HOMBRE",
+      "parentSlug": null,
+      "description": "",
+      "image": "/media/sitio/categoria-hombre.jpg"
+    },
+    {
+      "id": "143",
+      "slug": "mujer",
+      "name": "MODA MUJER",
+      "parentSlug": null,
+      "description": "",
+      "image": "/media/sitio/categoria-mujer.jpg"
+    },
+    {
+      "id": "69",
+      "slug": "ninos",
+      "name": "NIÑOS",
+      "parentSlug": null,
+      "description": "",
+      "image": "/media/sitio/categoria-ninos.jpg"
+    },
+    {
+      "id": "151",
+      "slug": "souvenirs",
+      "name": "SOUVENIRS",
+      "parentSlug": null,
+      "description": "",
+      "image": "/media/sitio/categoria-souvenirs.jpg"
+    }
+  ],
+  "products": [
+    {
+      "id": "6272",
+      "slug": "sweater-cierre-entero",
+      "name": "Sweater Cierre Entero",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Sweater con cierre entero en Baby Alpaca.</p>\n<p>Diferentes colores y tallas.</p>",
+      "description": "",
+      "price": 165,
+      "priceMax": 165,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/sweater-cierre-entero-1.webp",
+          "alt": "Sweater Cierre Entero",
+          "width": 1367,
+          "height": 2048
+        },
+        {
+          "src": "/media/productos/sweater-cierre-entero-2.webp",
+          "alt": "Sweater Cierre Entero",
+          "width": 718,
+          "height": 800
+        },
+        {
+          "src": "/media/productos/sweater-cierre-entero-3.webp",
+          "alt": "Sweater Cierre Entero",
+          "width": 172,
+          "height": 240
+        }
+      ],
+      "categorySlugs": [
+        "hombre"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "azm",
+              "name": "Azul Marino"
+            },
+            {
+              "slug": "bvn",
+              "name": "Borra de vino"
+            },
+            {
+              "slug": "grc",
+              "name": "Gris claro"
+            },
+            {
+              "slug": "mgo",
+              "name": "Marengo"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            }
+          ]
+        },
+        {
+          "name": "Talla",
+          "variant": true,
+          "values": [
+            {
+              "slug": "l",
+              "name": "L"
+            },
+            {
+              "slug": "m",
+              "name": "M"
+            },
+            {
+              "slug": "s",
+              "name": "S"
+            },
+            {
+              "slug": "xl",
+              "name": "XL"
+            },
+            {
+              "slug": "xxl",
+              "name": "XXL"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "6279",
+          "sku": "MSS-SWCIENTGRC/TM",
+          "price": 165,
+          "attributes": {
+            "Color": "mgo",
+            "Talla": null
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7046",
+          "sku": "",
+          "price": 165,
+          "attributes": {
+            "Color": "azm",
+            "Talla": null
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "6248",
+      "slug": "sweater-1-2-cierre",
+      "name": "Sweater 1/2 cierre Baby Alpaca",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Sweater de Baby Alpaca de 1/2 cierre, color liso.</p>\n<p>Diferentes colores y tallas.</p>",
+      "description": "",
+      "price": 165,
+      "priceMax": 165,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/sweater-1-2-cierre-1.webp",
+          "alt": "Sweater 1/2 cierre Baby Alpaca",
+          "width": 1367,
+          "height": 2048
+        },
+        {
+          "src": "/media/productos/sweater-1-2-cierre-2.webp",
+          "alt": "Sweater 1/2 cierre Baby Alpaca",
+          "width": 533,
+          "height": 800
+        },
+        {
+          "src": "/media/productos/sweater-1-2-cierre-3.webp",
+          "alt": "Sweater 1/2 cierre Baby Alpaca",
+          "width": 533,
+          "height": 800
+        },
+        {
+          "src": "/media/productos/sweater-1-2-cierre-4.webp",
+          "alt": "Sweater 1/2 cierre Baby Alpaca",
+          "width": 1400,
+          "height": 1483
+        },
+        {
+          "src": "/media/productos/sweater-1-2-cierre-5.webp",
+          "alt": "Sweater 1/2 cierre Baby Alpaca",
+          "width": 1367,
+          "height": 2048
+        }
+      ],
+      "categorySlugs": [
+        "hombre"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "bvn",
+              "name": "Borra de vino"
+            },
+            {
+              "slug": "grc",
+              "name": "Gris claro"
+            },
+            {
+              "slug": "mgo",
+              "name": "Marengo"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            }
+          ]
+        },
+        {
+          "name": "Talla",
+          "variant": true,
+          "values": [
+            {
+              "slug": "l",
+              "name": "L"
+            },
+            {
+              "slug": "m",
+              "name": "M"
+            },
+            {
+              "slug": "s",
+              "name": "S"
+            },
+            {
+              "slug": "xl",
+              "name": "XL"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "6261",
+          "sku": "MSS-SW1/2CNGR/TM",
+          "price": 165,
+          "attributes": {
+            "Color": "bvn",
+            "Talla": null
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6659",
+          "sku": "",
+          "price": 165,
+          "attributes": {
+            "Color": "mgo",
+            "Talla": null
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7607",
+          "sku": "",
+          "price": 165,
+          "attributes": {
+            "Color": "grc",
+            "Talla": null
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7608",
+          "sku": "",
+          "price": 165,
+          "attributes": {
+            "Color": "ngr",
+            "Talla": null
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5248",
+      "slug": "sal-spa",
+      "name": "Sal Spa",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Sal de spa de 60 gr.</p>",
+      "description": "<p>[vc_row css=».vc_custom_1525943612216{padding-top: 30px !important;}»][vc_column][vc_column_text]</p>\n<p>Sales de baño con hierbas naturales<br />\n[/vc_column_text][/vc_column][/vc_row]</p>",
+      "price": 5,
+      "priceMax": 5,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/sal-spa-1.webp",
+          "alt": "Sal Spa",
+          "width": 800,
+          "height": 538
+        },
+        {
+          "src": "/media/productos/sal-spa-2.webp",
+          "alt": "Sal Spa",
+          "width": 1004,
+          "height": 800
+        }
+      ],
+      "categorySlugs": [
+        "cosmetica-natural"
+      ],
+      "attributes": [
+        {
+          "name": "Fragancias",
+          "variant": true,
+          "values": [
+            {
+              "slug": "eucalipto",
+              "name": "Eucalipto"
+            },
+            {
+              "slug": "lavanda",
+              "name": "Lavanda"
+            },
+            {
+              "slug": "romero",
+              "name": "Romero"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "5424",
+          "sku": "LPZ-0213-PTSPA-03",
+          "price": 5,
+          "attributes": {
+            "Fragancias": "eucalipto"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5425",
+          "sku": "LPZ-0213-PTSPA-07",
+          "price": 5,
+          "attributes": {
+            "Fragancias": "lavanda"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5426",
+          "sku": "LPZ-0213-PTSPA-05",
+          "price": 5,
+          "attributes": {
+            "Fragancias": "romero"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5794",
+      "slug": "postales-large",
+      "name": "Postales Large",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>18cmx13cm</p>",
+      "description": "",
+      "price": 3,
+      "priceMax": 3,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/postales-large-1.webp",
+          "alt": "Postales Large",
+          "width": 1400,
+          "height": 843
+        }
+      ],
+      "categorySlugs": [
+        "souvenirs"
+      ],
+      "attributes": [
+        {
+          "name": "Postales Large",
+          "variant": true,
+          "values": [
+            {
+              "slug": "chola-ballet",
+              "name": "Chola Ballet"
+            },
+            {
+              "slug": "chola-chicle",
+              "name": "Chola Chicle"
+            },
+            {
+              "slug": "chola-computadora",
+              "name": "Chola Computadora"
+            },
+            {
+              "slug": "chola-moto",
+              "name": "Chola Moto"
+            },
+            {
+              "slug": "chola-policia",
+              "name": "Chola Policía"
+            },
+            {
+              "slug": "cholita-con-camara",
+              "name": "Cholita Con Camara"
+            },
+            {
+              "slug": "cholita-fumando",
+              "name": "Cholita Fumando"
+            },
+            {
+              "slug": "cholita-leyendo",
+              "name": "Cholita Leyendo"
+            },
+            {
+              "slug": "cholita-presidente",
+              "name": "Cholita Presidente"
+            },
+            {
+              "slug": "cholitas-tomadas-de-la-mano",
+              "name": "Cholitas Tomadas De La Mano"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "5795",
+          "sku": "PAUIT-POSTLG/CHBLLT",
+          "price": 3,
+          "attributes": {
+            "Postales Large": "chola-ballet"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5796",
+          "sku": "PAUIT-POSTLG/CHCHI",
+          "price": 3,
+          "attributes": {
+            "Postales Large": "chola-chicle"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5797",
+          "sku": "PAUIT-POSTLG/CHCOM",
+          "price": 3,
+          "attributes": {
+            "Postales Large": "chola-computadora"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5798",
+          "sku": "PAUIT-POSTLG/CHMOTO",
+          "price": 3,
+          "attributes": {
+            "Postales Large": "chola-moto"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5799",
+          "sku": "PAUIT-POSTLG/CHPOL",
+          "price": 3,
+          "attributes": {
+            "Postales Large": "chola-policia"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6617",
+          "sku": "",
+          "price": 3,
+          "attributes": {
+            "Postales Large": "cholita-fumando"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6615",
+          "sku": "",
+          "price": 3,
+          "attributes": {
+            "Postales Large": "cholita-con-camara"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6616",
+          "sku": "",
+          "price": 3,
+          "attributes": {
+            "Postales Large": "cholitas-tomadas-de-la-mano"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6614",
+          "sku": "",
+          "price": 3,
+          "attributes": {
+            "Postales Large": "cholita-leyendo"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6613",
+          "sku": "",
+          "price": 3,
+          "attributes": {
+            "Postales Large": "cholita-presidente"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5204",
+      "slug": "polainas-panal",
+      "name": "Polainas Panal",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Polainas tejidas en telar manual</p>\n<p>100% Alpaca Super Fine</p>\n<p>43cmx14cm</p>",
+      "description": "<p>[vc_row css=».vc_custom_1525943612216{padding-top: 30px !important;}»][vc_column][vc_column_text]</p>\n<p>[/vc_column_text][/vc_column][/vc_row]</p>",
+      "price": 21,
+      "priceMax": 21,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/polainas-panal-1.webp",
+          "alt": "Polainas Panal",
+          "width": 1400,
+          "height": 1007
+        },
+        {
+          "src": "/media/productos/polainas-panal-2.webp",
+          "alt": "Polainas Panal",
+          "width": 800,
+          "height": 537
+        },
+        {
+          "src": "/media/productos/polainas-panal-3.webp",
+          "alt": "Polainas Panal",
+          "width": 533,
+          "height": 800
+        },
+        {
+          "src": "/media/productos/polainas-panal-4.webp",
+          "alt": "Polainas Panal",
+          "width": 533,
+          "height": 800
+        }
+      ],
+      "categorySlugs": [
+        "bufandas-chales"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "crd",
+              "name": "Crudo"
+            },
+            {
+              "slug": "grc",
+              "name": "Gris claro"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            },
+            {
+              "slug": "plr",
+              "name": "Palo de Rosa"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "5416",
+          "sku": "AWY-5101120119001NGR",
+          "price": 21,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5415",
+          "sku": "AWY-5101120119001GRC",
+          "price": 21,
+          "attributes": {
+            "Color": "grc"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5414",
+          "sku": "AWY-5101120119001CRD",
+          "price": 21,
+          "attributes": {
+            "Color": "crd"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5789",
+      "slug": "pastillas-de-coca-paq-ziplock-20u",
+      "name": "Pastillas de coca Paq. Ziplock 20U",
+      "sku": "ICORI-PSCOCAZIP/20U",
+      "type": "simple",
+      "shortDescription": "<p>Fabricados con ingredientes Orgánicos, sin uso de conservantes ni aditivos artificiales<br />\nContiene 20 pastillas</p>",
+      "description": "",
+      "price": 9,
+      "priceMax": 9,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/pastillas-de-coca-paq-ziplock-20u-1.webp",
+          "alt": "Pastillas de coca Paq. Ziplock 20U",
+          "width": 533,
+          "height": 800
+        }
+      ],
+      "categorySlugs": [
+        "souvenirs"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": false,
+          "values": [
+            {
+              "slug": "Beige",
+              "name": "Beige"
+            }
+          ]
+        }
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "5791",
+      "slug": "pastillas-de-coca-paq-ziplock-8u",
+      "name": "Pastillas de coca Paq. Ziplock 10U",
+      "sku": "ICORI-PSCOCAZIP/8U",
+      "type": "simple",
+      "shortDescription": "<p>Fabricados con ingredientes Orgánicos, sin uso de conservantes ni aditivos artificiales<br />\nContiene 10 pastillas</p>",
+      "description": "",
+      "price": 5,
+      "priceMax": 5,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/pastillas-de-coca-paq-ziplock-8u-1.webp",
+          "alt": "Pastillas de coca Paq. Ziplock 10U",
+          "width": 533,
+          "height": 800
+        }
+      ],
+      "categorySlugs": [
+        "souvenirs"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": false,
+          "values": [
+            {
+              "slug": "Beige",
+              "name": "Beige"
+            }
+          ]
+        }
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "5793",
+      "slug": "pastillas-de-coca-paq-yute-8u",
+      "name": "Pastillas de coca Paq. Yute 8U",
+      "sku": "ICORI-PSCOCAZIP/8U-2",
+      "type": "simple",
+      "shortDescription": "<p>Fabricados con ingredientes Orgánicos, sin uso de conservantes ni aditivos artificiales<br />\nContiene 8 pastillas.</p>",
+      "description": "",
+      "price": 6,
+      "priceMax": 6,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/pastillas-de-coca-paq-yute-8u-1.webp",
+          "alt": "Pastillas de coca Paq. Yute 8U",
+          "width": 610,
+          "height": 800
+        }
+      ],
+      "categorySlugs": [
+        "souvenirs"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": false,
+          "values": [
+            {
+              "slug": "Beige",
+              "name": "Beige"
+            }
+          ]
+        }
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "5493",
+      "slug": "pantuflas-botin-nino-a",
+      "name": "Pantuflas botin niño/a",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Pantuflas de fieltro<br />\nLana de oveja</p>",
+      "description": "",
+      "price": 15,
+      "priceMax": 15,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/pantuflas-botin-nino-a-1.webp",
+          "alt": "Pantuflas botin niño/a",
+          "width": 800,
+          "height": 800
+        }
+      ],
+      "categorySlugs": [
+        "ninos"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "fcs",
+              "name": "Fucsia"
+            },
+            {
+              "slug": "lil",
+              "name": "Lila"
+            },
+            {
+              "slug": "rj",
+              "name": "Rojo"
+            },
+            {
+              "slug": "ver",
+              "name": "Verde"
+            }
+          ]
+        },
+        {
+          "name": "Talla",
+          "variant": true,
+          "values": [
+            {
+              "slug": "talla-18",
+              "name": "18"
+            },
+            {
+              "slug": "talla-19",
+              "name": "19"
+            },
+            {
+              "slug": "talla-20",
+              "name": "20"
+            },
+            {
+              "slug": "talla-21",
+              "name": "21"
+            },
+            {
+              "slug": "talla-22",
+              "name": "22"
+            },
+            {
+              "slug": "talla-23",
+              "name": "23"
+            },
+            {
+              "slug": "talla-24",
+              "name": "24"
+            },
+            {
+              "slug": "talla-25",
+              "name": "25"
+            },
+            {
+              "slug": "talla-26",
+              "name": "26"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "6465",
+          "sku": "QHLT-PNTBOTNNRJ19",
+          "price": 15,
+          "attributes": {
+            "Color": "rj",
+            "Talla": "talla-19"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6463",
+          "sku": "QHLT-PNTBOTNNRJ21",
+          "price": 15,
+          "attributes": {
+            "Color": "rj",
+            "Talla": "talla-21"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5530",
+          "sku": "QHLT-PNTBOTNNVD24",
+          "price": 15,
+          "attributes": {
+            "Color": "ver",
+            "Talla": "talla-24"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5529",
+          "sku": "QHLT-PNTBOTNNVD23",
+          "price": 15,
+          "attributes": {
+            "Color": "ver",
+            "Talla": "talla-23"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5525",
+          "sku": "QHLT-PNTBOTNNVD19",
+          "price": 15,
+          "attributes": {
+            "Color": "ver",
+            "Talla": "talla-19"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5524",
+          "sku": "QHLT-PNTBOTNNVD18",
+          "price": 15,
+          "attributes": {
+            "Color": "ver",
+            "Talla": "talla-18"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5522",
+          "sku": "QHLT-PNTBOTNNLIL25",
+          "price": 15,
+          "attributes": {
+            "Color": "lil",
+            "Talla": "talla-25"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5507",
+          "sku": "QHLT-PNTBOTNNFCS19",
+          "price": 15,
+          "attributes": {
+            "Color": "fcs",
+            "Talla": "talla-22"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5506",
+          "sku": "QHLT-PNTBOTNNFCS18",
+          "price": 15,
+          "attributes": {
+            "Color": "fcs",
+            "Talla": "talla-19"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5510",
+          "sku": "QHLT-PNTBOTNNFCS22",
+          "price": 15,
+          "attributes": {
+            "Color": "fcs",
+            "Talla": "talla-22"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5497",
+          "sku": "QHLT-PNTBOTNNAZ18",
+          "price": 15,
+          "attributes": {
+            "Color": "az",
+            "Talla": "talla-18"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5254",
+      "slug": "pack-3-jabones-uma-luna-001",
+      "name": "Pack 3 Jabones Uma Luna",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Jabón de quinua y componentes naturales</p>",
+      "description": "<p>Jabón con aceites y esencias naturales</p>",
+      "price": 22,
+      "priceMax": 22,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/pack-3-jabones-uma-luna-001-1.webp",
+          "alt": "Pack 3 Jabones Uma Luna",
+          "width": 1400,
+          "height": 1143
+        }
+      ],
+      "categorySlugs": [
+        "cosmetica-natural"
+      ],
+      "attributes": [
+        {
+          "name": "Fragancias",
+          "variant": true,
+          "values": [
+            {
+              "slug": "quinua-y-chocolate-quinua-y-rosas-canawa",
+              "name": "Quinua y chocolate/ Quinua y rosas/ Cañawa"
+            },
+            {
+              "slug": "quinua-y-jazmin-quinua-y-cafe-romero-y-oliva",
+              "name": "Quinua y Jazmín/ Quinua y Café/ Romero y Oliva"
+            },
+            {
+              "slug": "quinua-y-jengibre-quinua-y-rosas-canawa",
+              "name": "Quinua y Jengibre/Quinua y Rosas/ Cañawa"
+            },
+            {
+              "slug": "quinua-quinua-y-lavanda-chia-y-coco",
+              "name": "Quinua/ Quinua y Lavanda/Chia y coco"
+            },
+            {
+              "slug": "quinua-quinua-y-chocolate-romero-y-oliva",
+              "name": "Quinua/Quinua y Chocolate/Romero y Oliva"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "5447",
+          "sku": "UMAL-PACK3001",
+          "price": 22,
+          "attributes": {
+            "Fragancias": "quinua-quinua-y-chocolate-romero-y-oliva"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5251",
+      "slug": "pack-2-jabones-uma-luna-001",
+      "name": "Pack 2 Jabones Uma Luna",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Jabón de quinua y componentes naturales</p>",
+      "description": "<p>[vc_row css=».vc_custom_1525943612216{padding-top: 30px !important;}»][vc_column][vc_column_text]</p>\n<p>[/vc_column_text][/vc_column][/vc_row]</p>",
+      "price": 14,
+      "priceMax": 14,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/pack-2-jabones-uma-luna-001-1.webp",
+          "alt": "Pack 2 Jabones Uma Luna",
+          "width": 1400,
+          "height": 1081
+        }
+      ],
+      "categorySlugs": [
+        "cosmetica-natural"
+      ],
+      "attributes": [
+        {
+          "name": "Fragancias",
+          "variant": true,
+          "values": [
+            {
+              "slug": "quinua-y-jazmin-quinua-y-jengibre",
+              "name": "Quinua y Jazmin/Quinua y Jengibre"
+            },
+            {
+              "slug": "quinua-y-vino-canawa",
+              "name": "Quinua y Vino/Cañawa"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "5442",
+          "sku": "UMAL-PACK2003",
+          "price": 14,
+          "attributes": {
+            "Fragancias": "quinua-y-jazmin-quinua-y-jengibre"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7003",
+          "sku": "",
+          "price": 14,
+          "attributes": {
+            "Fragancias": "quinua-y-vino-canawa"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5732",
+      "slug": "libreta-pequena-cuero-de-pescado",
+      "name": "Libreta Pequeña Cuero de Pescado",
+      "sku": "CONS-CURUPAU-4",
+      "type": "simple",
+      "shortDescription": "<p>Cuero reciclado de pescado, caimán y llama<br />\nCada combinación es única. Consultar disponibles<br />\n14,5cmx9,5cm</p>",
+      "description": "",
+      "price": 22,
+      "priceMax": 22,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/libreta-pequena-cuero-de-pescado-1.webp",
+          "alt": "Libreta Pequeña Cuero de Pescado",
+          "width": 800,
+          "height": 800
+        }
+      ],
+      "categorySlugs": [
+        "souvenirs"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": false,
+          "values": [
+            {
+              "slug": "Beige",
+              "name": "Beige"
+            }
+          ]
+        }
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "5729",
+      "slug": "libreta-mediana-cuero-de-pescado",
+      "name": "Libreta Mediana Cuero de Pescado",
+      "sku": "CS-CURUPAU-002",
+      "type": "simple",
+      "shortDescription": "<p>Cuero reciclado de pescado, caimán y llama<br />\nCada combinación es única. Consultar disponibles.</p>",
+      "description": "",
+      "price": 28,
+      "priceMax": 28,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/libreta-mediana-cuero-de-pescado-1.webp",
+          "alt": "Libreta Mediana Cuero de Pescado",
+          "width": 800,
+          "height": 800
+        }
+      ],
+      "categorySlugs": [
+        "souvenirs"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": false,
+          "values": [
+            {
+              "slug": "Beige",
+              "name": "Beige"
+            }
+          ]
+        }
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "5249",
+      "slug": "jabon-de-quinua",
+      "name": "Jabón de quinua",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Jabón de quinua y componentes naturales</p>",
+      "description": "<p>[vc_row css=».vc_custom_1525943612216{padding-top: 30px !important;}»][vc_column][vc_column_text]</p>\n<p>\n[/vc_column_text][/vc_column][/vc_row]</p>",
+      "price": 9,
+      "priceMax": 9,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/jabon-de-quinua-1.webp",
+          "alt": "Jabón de quinua",
+          "width": 1400,
+          "height": 1133
+        }
+      ],
+      "categorySlugs": [
+        "cosmetica-natural"
+      ],
+      "attributes": [
+        {
+          "name": "Fragancias",
+          "variant": true,
+          "values": [
+            {
+              "slug": "amaranto",
+              "name": "Amaranto"
+            },
+            {
+              "slug": "canawa",
+              "name": "Cañawa"
+            },
+            {
+              "slug": "chia-y-coco",
+              "name": "Chía y coco"
+            },
+            {
+              "slug": "quinua",
+              "name": "Quinua"
+            },
+            {
+              "slug": "quinua-y-cafe",
+              "name": "Quinua y café"
+            },
+            {
+              "slug": "quinua-y-chocolate",
+              "name": "Quinua y chocolate"
+            },
+            {
+              "slug": "quinua-y-jazmin",
+              "name": "Quinua y jazmín"
+            },
+            {
+              "slug": "quinua-y-jengibre",
+              "name": "Quinua y jengibre"
+            },
+            {
+              "slug": "quinua-y-lavanda",
+              "name": "Quinua y lavanda"
+            },
+            {
+              "slug": "quinua-y-rosas",
+              "name": "Quinua y rosas"
+            },
+            {
+              "slug": "romero-y-oliva",
+              "name": "Romero y oliva"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "5438",
+          "sku": "UMAL-JBNROMOLV",
+          "price": 9,
+          "attributes": {
+            "Fragancias": "romero-y-oliva"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5436",
+          "sku": "UMAL-JBNQNAJVND",
+          "price": 9,
+          "attributes": {
+            "Fragancias": "quinua-y-lavanda"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5435",
+          "sku": "UMAL-JBNQNAJEN",
+          "price": 9,
+          "attributes": {
+            "Fragancias": "quinua-y-jengibre"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5433",
+          "sku": "UMAL-JBNQNACHO",
+          "price": 9,
+          "attributes": {
+            "Fragancias": "quinua-y-chocolate"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5407",
+      "slug": "individuales-con-forro-in01",
+      "name": "Individuales Arte Andino",
+      "sku": "HGINDVAA",
+      "type": "simple",
+      "shortDescription": "<p>Producto hecho a mano en el Altiplano Boliviano con fibras y tintes naturales<br />\nLana de oveja 49×25 cm<br />\n*Lavar en agua fría<br />\n*No retorcer<br />\n*Usar detergente</p>",
+      "description": "<p>[vc_row css=».vc_custom_1525943612216{padding-top: 30px !important;}»][vc_column][vc_column_text]</p>\n<p>Individuales<br />\n[/vc_column_text][/vc_column][/vc_row]</p>",
+      "price": 53,
+      "priceMax": 53,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/individuales-con-forro-in01-1.webp",
+          "alt": "Individuales Arte Andino",
+          "width": 800,
+          "height": 800
+        }
+      ],
+      "categorySlugs": [
+        "hogar"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": false,
+          "values": [
+            {
+              "slug": "Beige",
+              "name": "Beige"
+            }
+          ]
+        }
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "5269",
+      "slug": "guantes-lita",
+      "name": "Guantes Lita",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Guantes con broche y detalles en cuero de res</p>\n<p>100% Alpaca Super Fine. Only Size</p>\n<p> </p>",
+      "description": "<p>[vc_row css=».vc_custom_1525943612216{padding-top: 30px !important;}»][vc_column][vc_column_text]</p>\n<p>[/vc_column_text][/vc_column][/vc_row]</p>",
+      "price": 35,
+      "priceMax": 35,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/guantes-lita-1.webp",
+          "alt": "Guantes Lita",
+          "width": 800,
+          "height": 633
+        },
+        {
+          "src": "/media/productos/guantes-lita-2.webp",
+          "alt": "Guantes Lita",
+          "width": 800,
+          "height": 751
+        },
+        {
+          "src": "/media/productos/guantes-lita-3.webp",
+          "alt": "Guantes Lita",
+          "width": 800,
+          "height": 678
+        },
+        {
+          "src": "/media/productos/guantes-lita-4.webp",
+          "alt": "Guantes Lita",
+          "width": 800,
+          "height": 702
+        }
+      ],
+      "categorySlugs": [
+        "gorros-y-guantes"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            },
+            {
+              "slug": "verdemil",
+              "name": "Verde militar"
+            },
+            {
+              "slug": "vcn",
+              "name": "Vicuña"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "5275",
+          "sku": "TLNT-ACGUALTAOSVER",
+          "price": 35,
+          "attributes": {
+            "Color": "verdemil"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7536",
+          "sku": "",
+          "price": 0,
+          "attributes": {
+            "Color": "vcn"
+          },
+          "inStock": true,
+          "purchasable": false,
+          "imageIndex": 0
+        },
+        {
+          "id": "7537",
+          "sku": "C-TLNT-GUALIMUJ/5000",
+          "price": 35,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "6824",
+      "slug": "guantes-robin",
+      "name": "Guantes Robin",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Preciosa fibra natural que goza de innumerables propiedad: suavidad, elasticidad, termicidad, resistencia, alta calidad, ademas de nos inflamable.</p>",
+      "description": "<p>[vc_row css=».vc_custom_1525943612216{padding-top: 30px !important;}»][vc_column][vc_column_text]</p>\n<p>[/vc_column_text][/vc_column][/vc_row]</p>",
+      "price": 35,
+      "priceMax": 35,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/guantes-robin-1.webp",
+          "alt": "Guantes Robin",
+          "width": 932,
+          "height": 800
+        }
+      ],
+      "categorySlugs": [
+        "gorros-y-guantes"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "crd",
+              "name": "Crudo"
+            },
+            {
+              "slug": "grc",
+              "name": "Gris claro"
+            },
+            {
+              "slug": "verdemil",
+              "name": "Verde militar"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "6830",
+          "sku": "C-TLNT-GUAROB/4010",
+          "price": 35,
+          "attributes": {
+            "Color": "grc"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7535",
+          "sku": "C-TLNT-GUAROB/1000",
+          "price": 35,
+          "attributes": {
+            "Color": "crd"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6827",
+          "sku": "ACCGUATLNTVER",
+          "price": 35,
+          "attributes": {
+            "Color": "verdemil"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5234",
+      "slug": "estuche-gamma",
+      "name": "Estuche Gamma",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Cuero de res revuelto, teñido a mano</p>\n<p>19cmx12cm</p>",
+      "description": "<p>[vc_row css=».vc_custom_1525943612216{padding-top: 30px !important;}»][vc_column][vc_column_text]</p>\n<p>[/vc_column_text][/vc_column][/vc_row]</p>",
+      "price": 28,
+      "priceMax": 28,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/estuche-gamma-1.webp",
+          "alt": "Estuche Gamma",
+          "width": 1400,
+          "height": 1045
+        },
+        {
+          "src": "/media/productos/estuche-gamma-2.webp",
+          "alt": "Estuche Gamma",
+          "width": 592,
+          "height": 800
+        },
+        {
+          "src": "/media/productos/estuche-gamma-3.webp",
+          "alt": "Estuche Gamma",
+          "width": 800,
+          "height": 794
+        }
+      ],
+      "categorySlugs": [
+        "billeteras",
+        "carteras-billeteras"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "fcs",
+              "name": "Fucsia"
+            },
+            {
+              "slug": "rj",
+              "name": "Rojo"
+            },
+            {
+              "slug": "ver",
+              "name": "Verde"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "5377",
+          "sku": "BEM-ACCGAM060036",
+          "price": 28,
+          "attributes": {
+            "Color": "ver"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5236",
+      "slug": "cartera-gamma",
+      "name": "Bolso Gamma",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Cuero de res revuelto, teñido a mano</p>\n<p>37cmx26cm</p>",
+      "description": "<p>[vc_row css=».vc_custom_1525943612216{padding-top: 30px !important;}»][vc_column][vc_column_text]</p>\n<p>[/vc_column_text][/vc_column][/vc_row]</p>",
+      "price": 58,
+      "priceMax": 58,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/cartera-gamma-1.webp",
+          "alt": "Bolso Gamma",
+          "width": 604,
+          "height": 800
+        }
+      ],
+      "categorySlugs": [
+        "carteras",
+        "carteras-billeteras"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "aze",
+              "name": "Azul eléctrico"
+            },
+            {
+              "slug": "mrr",
+              "name": "Marrón"
+            },
+            {
+              "slug": "mdo",
+              "name": "Morado"
+            },
+            {
+              "slug": "rj",
+              "name": "Rojo"
+            },
+            {
+              "slug": "turq",
+              "name": "Turquesa"
+            },
+            {
+              "slug": "ver",
+              "name": "Verde"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "6305",
+          "sku": "BEM-ACCGAM040005",
+          "price": 58,
+          "attributes": {
+            "Color": "turq"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6764",
+          "sku": "",
+          "price": 58,
+          "attributes": {
+            "Color": "mdo"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "6704",
+      "slug": "llavero-borla-grande",
+      "name": "Llavero Borla Grande",
+      "sku": "",
+      "type": "simple",
+      "shortDescription": "",
+      "description": "<p>[vc_row css=».vc_custom_1525943612216{padding-top: 30px !important;}»][vc_column][vc_column_text]</p>\n<p>[/vc_column_text][/vc_column][/vc_row]</p>",
+      "price": 18,
+      "priceMax": 18,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/llavero-borla-grande-1.webp",
+          "alt": "Llavero Borla Grande",
+          "width": 666,
+          "height": 666
+        }
+      ],
+      "categorySlugs": [
+        "souvenirs"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "azm",
+              "name": "Azul Marino"
+            },
+            {
+              "slug": "crd",
+              "name": "Crudo"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            }
+          ]
+        }
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "6313",
+      "slug": "billetera-onix",
+      "name": "Billetera ONIX",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Billetera para hombre de cuero<br />\n10cmx8cm</p>",
+      "description": "<p>Billetera en cuero de res y detalles de aguayo en el interior</p>",
+      "price": 32,
+      "priceMax": 33,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/billetera-onix-1.webp",
+          "alt": "Billetera ONIX",
+          "width": 799,
+          "height": 483
+        },
+        {
+          "src": "/media/productos/billetera-onix-2.webp",
+          "alt": "Billetera ONIX",
+          "width": 801,
+          "height": 518
+        },
+        {
+          "src": "/media/productos/billetera-onix-3.webp",
+          "alt": "Billetera ONIX",
+          "width": 800,
+          "height": 549
+        }
+      ],
+      "categorySlugs": [
+        "carteras-billeteras"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "aze",
+              "name": "Azul eléctrico"
+            },
+            {
+              "slug": "mrr",
+              "name": "Marrón"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "6316",
+          "sku": "BEM-BLLONIX/MRR",
+          "price": 32,
+          "attributes": {
+            "Color": "mrr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6315",
+          "sku": "BEM-BLLONIX/CML",
+          "price": 32,
+          "attributes": {
+            "Color": "cml"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6314",
+          "sku": "BEM-BLLONIX/AZE",
+          "price": 33,
+          "attributes": {
+            "Color": "aze"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7372",
+      "slug": "gemelos-makuquinas",
+      "name": "Gemelos Makuquinas",
+      "sku": "CS-GG-GEMMAKU085",
+      "type": "simple",
+      "shortDescription": "<p>Diseño con tallado de Makuquinas<br />\nEngarzadas en plata 925.</p>",
+      "description": "<p>Diseño con tallado de Makuquinas<br />\nEngarzadas en plata 925.</p>",
+      "price": 220,
+      "priceMax": 220,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/gemelos-makuquinas-1.webp",
+          "alt": "Gemelos Makuquinas",
+          "width": 1056,
+          "height": 864
+        },
+        {
+          "src": "/media/productos/gemelos-makuquinas-2.webp",
+          "alt": "Gemelos Makuquinas",
+          "width": 912,
+          "height": 956
+        },
+        {
+          "src": "/media/productos/gemelos-makuquinas-3.webp",
+          "alt": "Gemelos Makuquinas",
+          "width": 924,
+          "height": 929
+        }
+      ],
+      "categorySlugs": [
+        "joyeria"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": false,
+          "values": [
+            {
+              "slug": "Beige",
+              "name": "Beige"
+            }
+          ]
+        }
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "5923",
+      "slug": "gemelos-2-centavos",
+      "name": "Gemelos Monedas República de Bolivia",
+      "sku": "CS-GG-GEMMONEDA",
+      "type": "simple",
+      "shortDescription": "<p>Monedas de 2 centavos<br />\nEngarzadas en plata 925.</p>",
+      "description": "<p>Monedas de 2 centavos<br />\nEngarzadas en plata 925.</p>",
+      "price": 170,
+      "priceMax": 170,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/gemelos-2-centavos-1.webp",
+          "alt": "Gemelos Monedas República de Bolivia",
+          "width": 1347,
+          "height": 1172
+        }
+      ],
+      "categorySlugs": [
+        "joyeria"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": false,
+          "values": [
+            {
+              "slug": "Beige",
+              "name": "Beige"
+            }
+          ]
+        }
+      ],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "6523",
+      "slug": "zapatos-bebe-con-cinta",
+      "name": "Zapatos bebé con cinta",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Zapatos para niña con cinta, Cuero de oveja.<br />\nDiseño y color unico.<br />\nTalla 0: 10 cm<br />\nTalla 1/2: 11 cm<br />\nTalla 1: 12 cm<br />\nTalla 1+: 13,5 cm</p>",
+      "description": "",
+      "price": 25,
+      "priceMax": 25,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/zapatos-bebe-con-cinta-1.webp",
+          "alt": "Zapatos bebé con cinta",
+          "width": 1400,
+          "height": 1117
+        }
+      ],
+      "categorySlugs": [
+        "ninos"
+      ],
+      "attributes": [
+        {
+          "name": "Talla",
+          "variant": true,
+          "values": [
+            {
+              "slug": "talla-0",
+              "name": "0"
+            },
+            {
+              "slug": "talla-1",
+              "name": "1"
+            },
+            {
+              "slug": "talla-1-2",
+              "name": "1/2"
+            },
+            {
+              "slug": "talla-1-3",
+              "name": "1+"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "6526",
+          "sku": "BB-ZPTCNT7A9M",
+          "price": 25,
+          "attributes": {
+            "Talla": "talla-1"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6525",
+          "sku": "BB-ZPTCNT4A6M",
+          "price": 25,
+          "attributes": {
+            "Talla": "talla-1-2"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6524",
+          "sku": "BB-ZPTCNT0A3M",
+          "price": 25,
+          "attributes": {
+            "Talla": "talla-0"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7236",
+      "slug": "guante-garvanzo",
+      "name": "Guante Garvanzo",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Material: Alpaca Súper Fina</p>\n<p>Detalle en la parte inferior</p>\n<p>Diversos colores</p>\n<p> </p>",
+      "description": "<p>Material: Alpaca Súper Fina</p>\n<p>Detalle en la parte inferior</p>\n<p>Diversos colores</p>\n<p> </p>\n<p> </p>",
+      "price": 29,
+      "priceMax": 29,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/guante-garvanzo-1.webp",
+          "alt": "Guante Garvanzo",
+          "width": 811,
+          "height": 1239
+        },
+        {
+          "src": "/media/productos/guante-garvanzo-2.webp",
+          "alt": "Guante Garvanzo",
+          "width": 842,
+          "height": 1279
+        },
+        {
+          "src": "/media/productos/guante-garvanzo-3.webp",
+          "alt": "Guante Garvanzo",
+          "width": 702,
+          "height": 1279
+        },
+        {
+          "src": "/media/productos/guante-garvanzo-4.webp",
+          "alt": "Guante Garvanzo",
+          "width": 960,
+          "height": 1280
+        },
+        {
+          "src": "/media/productos/guante-garvanzo-5.webp",
+          "alt": "Guante Garvanzo",
+          "width": 877,
+          "height": 1279
+        },
+        {
+          "src": "/media/productos/guante-garvanzo-6.webp",
+          "alt": "Guante Garvanzo",
+          "width": 960,
+          "height": 1280
+        },
+        {
+          "src": "/media/productos/guante-garvanzo-7.webp",
+          "alt": "Guante Garvanzo",
+          "width": 1135,
+          "height": 960
+        }
+      ],
+      "categorySlugs": [
+        "gorros-y-guantes"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "bvn",
+              "name": "Borra de vino"
+            },
+            {
+              "slug": "bg",
+              "name": "Camel"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7241",
+          "sku": "CS-TALENTOS-GUANTEGA #7241",
+          "price": 29,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7240",
+          "sku": "CS-TALENTOS-GUANTEGA #7240",
+          "price": 29,
+          "attributes": {
+            "Color": "bvn"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7237",
+          "sku": "CS-TALENTOS-GUANTEGA #7237",
+          "price": 29,
+          "attributes": {
+            "Color": "bg"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7158",
+      "slug": "mitones-trenza",
+      "name": "Mitones Trenza",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Material: Alpaca Super Fina</p>\n<p>Detalle de trenzado en la parte media</p>\n<p>Diversas colores</p>\n<p> </p>",
+      "description": "<p>Material: Alpaca Super Fina</p>\n<p>Detalle de trenzado en la parte media</p>\n<p>Diversos colores</p>\n<p> </p>\n<p> </p>",
+      "price": 21,
+      "priceMax": 21,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/mitones-trenza-1.webp",
+          "alt": "Mitones Trenza",
+          "width": 673,
+          "height": 1198
+        },
+        {
+          "src": "/media/productos/mitones-trenza-2.webp",
+          "alt": "Mitones Trenza",
+          "width": 1136,
+          "height": 873
+        },
+        {
+          "src": "/media/productos/mitones-trenza-3.webp",
+          "alt": "Mitones Trenza",
+          "width": 1016,
+          "height": 960
+        },
+        {
+          "src": "/media/productos/mitones-trenza-4.webp",
+          "alt": "Mitones Trenza",
+          "width": 960,
+          "height": 1280
+        },
+        {
+          "src": "/media/productos/mitones-trenza-5.webp",
+          "alt": "Mitones Trenza",
+          "width": 960,
+          "height": 1280
+        }
+      ],
+      "categorySlugs": [
+        "gorros-y-guantes"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "azulpe",
+              "name": "Azul Petroleo"
+            },
+            {
+              "slug": "bvn",
+              "name": "Borra de vino"
+            },
+            {
+              "slug": "bg",
+              "name": "Camel"
+            },
+            {
+              "slug": "mgo",
+              "name": "Marengo"
+            },
+            {
+              "slug": "trct",
+              "name": "Terracota"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7165",
+          "sku": "CONS-TALENTOS-7 #7165",
+          "price": 21,
+          "attributes": {
+            "Color": "bg"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7159",
+          "sku": "CONS-TALENTOS-7 #7159",
+          "price": 21,
+          "attributes": {
+            "Color": "bvn"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7160",
+          "sku": "CONS-TALENTOS-7 #7160",
+          "price": 21,
+          "attributes": {
+            "Color": "mgo"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7161",
+          "sku": "CONS-TALENTOS-7 #7161",
+          "price": 21,
+          "attributes": {
+            "Color": "azulpe"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7213",
+          "sku": "CONS-TALENTOS-7 #7213",
+          "price": 21,
+          "attributes": {
+            "Color": "trct"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7147",
+      "slug": "mitones-esperanza",
+      "name": "Mitones Esperanza",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Material: Alpaca Super Fina</p>\n<p>Detalle de trenzado en la parte media</p>\n<p>Diversas colores</p>\n<p> </p>",
+      "description": "<p>Material: Alpaca Super Fina</p>\n<p>Detalle de trenzado en la parte media</p>\n<p>Diversos colores</p>\n<p> </p>\n<p> </p>",
+      "price": 28,
+      "priceMax": 28,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/mitones-esperanza-1.webp",
+          "alt": "Mitones Esperanza",
+          "width": 605,
+          "height": 998
+        },
+        {
+          "src": "/media/productos/mitones-esperanza-2.webp",
+          "alt": "Mitones Esperanza",
+          "width": 1038,
+          "height": 797
+        },
+        {
+          "src": "/media/productos/mitones-esperanza-3.webp",
+          "alt": "Mitones Esperanza",
+          "width": 960,
+          "height": 1212
+        },
+        {
+          "src": "/media/productos/mitones-esperanza-4.webp",
+          "alt": "Mitones Esperanza",
+          "width": 960,
+          "height": 1280
+        },
+        {
+          "src": "/media/productos/mitones-esperanza-5.webp",
+          "alt": "Mitones Esperanza",
+          "width": 960,
+          "height": 1280
+        },
+        {
+          "src": "/media/productos/mitones-esperanza-6.webp",
+          "alt": "Mitones Esperanza",
+          "width": 960,
+          "height": 1280
+        },
+        {
+          "src": "/media/productos/mitones-esperanza-7.webp",
+          "alt": "Mitones Esperanza",
+          "width": 960,
+          "height": 1280
+        },
+        {
+          "src": "/media/productos/mitones-esperanza-8.webp",
+          "alt": "Mitones Esperanza",
+          "width": 922,
+          "height": 1279
+        }
+      ],
+      "categorySlugs": [
+        "gorros-y-guantes"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "azm",
+              "name": "Azul Marino"
+            },
+            {
+              "slug": "crd",
+              "name": "Crudo"
+            },
+            {
+              "slug": "grc",
+              "name": "Gris claro"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            },
+            {
+              "slug": "trct",
+              "name": "Terracota"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7150",
+          "sku": "C-TLNTS-MTNES-N",
+          "price": 28,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7149",
+          "sku": "C-TLNTS-MTNES-GC",
+          "price": 28,
+          "attributes": {
+            "Color": "grc"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7148",
+          "sku": "C-TLNTS-MTNES-C",
+          "price": 28,
+          "attributes": {
+            "Color": "crd"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7156",
+          "sku": "C-TLNTS-MTNES-T",
+          "price": 28,
+          "attributes": {
+            "Color": "trct"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7206",
+          "sku": "C-TLNTS-MTNES-AM",
+          "price": 28,
+          "attributes": {
+            "Color": "azm"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7355",
+      "slug": "gorro-pompon",
+      "name": "Gorro Pompón",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Material: Alpaca Bebe</p>\n<p>Elaborado en telar</p>\n<p>Diversos colores/ talla única</p>\n<p> </p>",
+      "description": "<p>Material: Alpaca Bebe</p>\n<p>Elaborado en telar</p>\n<p>Diversos colores/ talla única</p>\n<p> </p>\n<p> </p>",
+      "price": 18,
+      "priceMax": 18,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/gorro-pompon-1.webp",
+          "alt": "Gorro Pompón",
+          "width": 960,
+          "height": 1280
+        },
+        {
+          "src": "/media/productos/gorro-pompon-2.webp",
+          "alt": "Gorro Pompón",
+          "width": 897,
+          "height": 1135
+        },
+        {
+          "src": "/media/productos/gorro-pompon-3.webp",
+          "alt": "Gorro Pompón",
+          "width": 1400,
+          "height": 1867
+        },
+        {
+          "src": "/media/productos/gorro-pompon-4.webp",
+          "alt": "Gorro Pompón",
+          "width": 1400,
+          "height": 1867
+        }
+      ],
+      "categorySlugs": [
+        "gorros-y-guantes"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "crd",
+              "name": "Crudo"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            },
+            {
+              "slug": "rj",
+              "name": "Rojo"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7358",
+          "sku": "C-MSSY-GRRPMPN-R",
+          "price": 18,
+          "attributes": {
+            "Color": "rj"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7357",
+          "sku": "C-MSSY-GRRPMPN-N",
+          "price": 18,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7356",
+          "sku": "C-MSSY-GRRPMPN-C",
+          "price": 18,
+          "attributes": {
+            "Color": "crd"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7346",
+      "slug": "gorro-esperanza",
+      "name": "Gorro Esperanza",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Material: Alpaca Super Fina</p>\n<p>Detalle de trenzado en la parte media</p>\n<p>Diversas colores</p>\n<p> </p>",
+      "description": "<p>Material: Alpaca Super Fina</p>\n<p>Detalle de trenzado en la parte media</p>\n<p>Diversos colores</p>\n<p> </p>\n<p> </p>",
+      "price": 32,
+      "priceMax": 32,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/gorro-esperanza-1.webp",
+          "alt": "Gorro Esperanza",
+          "width": 605,
+          "height": 1280
+        },
+        {
+          "src": "/media/productos/gorro-esperanza-2.webp",
+          "alt": "Gorro Esperanza",
+          "width": 1280,
+          "height": 960
+        },
+        {
+          "src": "/media/productos/gorro-esperanza-3.webp",
+          "alt": "Gorro Esperanza",
+          "width": 1400,
+          "height": 1867
+        }
+      ],
+      "categorySlugs": [
+        "gorros-y-guantes"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "arn",
+              "name": "Arena"
+            },
+            {
+              "slug": "bg",
+              "name": "Camel"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7351",
+          "sku": "C-TLNTS-GRRES-2",
+          "price": 32,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7349",
+          "sku": "C-TLNTS-GRRES-C",
+          "price": 32,
+          "attributes": {
+            "Color": "bg"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7348",
+          "sku": "C-TLNTS-GRRES-A",
+          "price": 32,
+          "attributes": {
+            "Color": "arn"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5174",
+      "slug": "cuello-lita",
+      "name": "Cuello Lita",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Cuello con broche y detalles en cuero de res</p>\n<p>100% Alpaca Super Fine</p>\n<p>40cmx37cm (Flat)</p>",
+      "description": "<p>[vc_row css=».vc_custom_1525943612216{padding-top: 30px !important;}»][vc_column][vc_column_text]</p>\n<p>[/vc_column_text][/vc_column][/vc_row]</p>",
+      "price": 49,
+      "priceMax": 49,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/cuello-lita-1.webp",
+          "alt": "Cuello Lita",
+          "width": 800,
+          "height": 800
+        },
+        {
+          "src": "/media/productos/cuello-lita-2.webp",
+          "alt": "Cuello Lita",
+          "width": 533,
+          "height": 800
+        },
+        {
+          "src": "/media/productos/cuello-lita-3.webp",
+          "alt": "Cuello Lita",
+          "width": 533,
+          "height": 800
+        },
+        {
+          "src": "/media/productos/cuello-lita-4.webp",
+          "alt": "Cuello Lita",
+          "width": 800,
+          "height": 718
+        }
+      ],
+      "categorySlugs": [
+        "bufandas-chales"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            },
+            {
+              "slug": "ver",
+              "name": "Verde"
+            },
+            {
+              "slug": "vcn",
+              "name": "Vicuña"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "5261",
+          "sku": "",
+          "price": 49,
+          "attributes": {
+            "Color": "vcn"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "5258",
+          "sku": "TLNT-CLLOLTAOSNGR",
+          "price": 49,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7167",
+      "slug": "cuello-esperanza",
+      "name": "CUELLO ESPERANZA",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Bufanda circular tejido grueso de Baby Llama. Con detalle de trenza.</p>",
+      "description": "<p> </p>\n<p> </p>\n<p> </p>",
+      "price": 89,
+      "priceMax": 89,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/cuello-esperanza-1.webp",
+          "alt": "CUELLO ESPERANZA",
+          "width": 1367,
+          "height": 2048
+        },
+        {
+          "src": "/media/productos/cuello-esperanza-2.webp",
+          "alt": "CUELLO ESPERANZA",
+          "width": 1367,
+          "height": 2048
+        },
+        {
+          "src": "/media/productos/cuello-esperanza-3.webp",
+          "alt": "CUELLO ESPERANZA",
+          "width": 605,
+          "height": 998
+        },
+        {
+          "src": "/media/productos/cuello-esperanza-4.webp",
+          "alt": "CUELLO ESPERANZA",
+          "width": 960,
+          "height": 1280
+        },
+        {
+          "src": "/media/productos/cuello-esperanza-5.webp",
+          "alt": "CUELLO ESPERANZA",
+          "width": 1400,
+          "height": 1867
+        },
+        {
+          "src": "/media/productos/cuello-esperanza-6.webp",
+          "alt": "CUELLO ESPERANZA",
+          "width": 802,
+          "height": 1096
+        },
+        {
+          "src": "/media/productos/cuello-esperanza-7.webp",
+          "alt": "CUELLO ESPERANZA",
+          "width": 984,
+          "height": 919
+        },
+        {
+          "src": "/media/productos/cuello-esperanza-8.webp",
+          "alt": "CUELLO ESPERANZA",
+          "width": 995,
+          "height": 958
+        }
+      ],
+      "categorySlugs": [
+        "bufandas-chales"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "arn",
+              "name": "Arena"
+            },
+            {
+              "slug": "crd",
+              "name": "Crudo"
+            },
+            {
+              "slug": "mgo",
+              "name": "Marengo"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7171",
+          "sku": "CS-TALENTOS-CUEESP 7168-M",
+          "price": 89,
+          "attributes": {
+            "Color": "mgo"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7170",
+          "sku": "CS-TALENTOS-CUEESP 7168-C",
+          "price": 89,
+          "attributes": {
+            "Color": "crd"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7169",
+          "sku": "CS-TALENTOS-CUEESP 7168-BV",
+          "price": 89,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7168",
+          "sku": "",
+          "price": 89,
+          "attributes": {
+            "Color": "arn"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "5176",
+      "slug": "bufanda-simple",
+      "name": "BUFANDA SIMPLE ALPACA STYLE",
+      "sku": "CS-ASTYLE-BFSMPL",
+      "type": "variable",
+      "shortDescription": "<p>Bufanda con flecos</p>\n<p>70% baby alpaca, 30% lana merino</p>\n<p></p>",
+      "description": "<p>Bufanda unisex en fino hilado de baby alpaca, con flecos de 6 cm de largo.</p>",
+      "price": 110,
+      "priceMax": 110,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/bufanda-simple-1.webp",
+          "alt": "BUFANDA SIMPLE ALPACA STYLE",
+          "width": 500,
+          "height": 500
+        },
+        {
+          "src": "/media/productos/bufanda-simple-2.webp",
+          "alt": "BUFANDA SIMPLE ALPACA STYLE",
+          "width": 533,
+          "height": 800
+        },
+        {
+          "src": "/media/productos/bufanda-simple-3.webp",
+          "alt": "BUFANDA SIMPLE ALPACA STYLE",
+          "width": 533,
+          "height": 800
+        },
+        {
+          "src": "/media/productos/bufanda-simple-4.webp",
+          "alt": "BUFANDA SIMPLE ALPACA STYLE",
+          "width": 800,
+          "height": 589
+        },
+        {
+          "src": "/media/productos/bufanda-simple-5.webp",
+          "alt": "BUFANDA SIMPLE ALPACA STYLE",
+          "width": 800,
+          "height": 608
+        },
+        {
+          "src": "/media/productos/bufanda-simple-6.webp",
+          "alt": "BUFANDA SIMPLE ALPACA STYLE",
+          "width": 1400,
+          "height": 736
+        },
+        {
+          "src": "/media/productos/bufanda-simple-7.webp",
+          "alt": "BUFANDA SIMPLE ALPACA STYLE",
+          "width": 500,
+          "height": 500
+        }
+      ],
+      "categorySlugs": [
+        "bufandas-chales"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "azm",
+              "name": "Azul Marino"
+            },
+            {
+              "slug": "crd",
+              "name": "Crudo"
+            },
+            {
+              "slug": "fcs",
+              "name": "Fucsia"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            },
+            {
+              "slug": "rj",
+              "name": "Rojo"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "5267",
+          "sku": "AS-ACBUFSMPOSNGR",
+          "price": 110,
+          "attributes": {
+            "Color": "crd"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7509",
+          "sku": "CS-ASTYLE-BFSMPL",
+          "price": 110,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "6935",
+          "sku": "CS-ASTYLE-BFSMPL",
+          "price": 110,
+          "attributes": {
+            "Color": "rj"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7507",
+          "sku": "CS-ASTYLE-BFSMPL",
+          "price": 110,
+          "attributes": {
+            "Color": "azm"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7591",
+      "slug": "bufanda-dennis",
+      "name": "BUFANDA DENNIS",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Bufanda Premium de Royal Alpaca</p>",
+      "description": "",
+      "price": 142,
+      "priceMax": 142,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/bufanda-dennis-1.webp",
+          "alt": "BUFANDA DENNIS",
+          "width": 1367,
+          "height": 2048
+        },
+        {
+          "src": "/media/productos/bufanda-dennis-2.webp",
+          "alt": "BUFANDA DENNIS",
+          "width": 1400,
+          "height": 788
+        },
+        {
+          "src": "/media/productos/bufanda-dennis-3.webp",
+          "alt": "BUFANDA DENNIS",
+          "width": 1400,
+          "height": 788
+        }
+      ],
+      "categorySlugs": [
+        "bufandas-chales"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "azm",
+              "name": "Azul Marino"
+            },
+            {
+              "slug": "grc",
+              "name": "Gris claro"
+            },
+            {
+              "slug": "naranja",
+              "name": "Naranja"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            },
+            {
+              "slug": "vcn",
+              "name": "Vicuña"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7595",
+          "sku": "",
+          "price": 142,
+          "attributes": {
+            "Color": "azm"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7593",
+          "sku": "",
+          "price": 142,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7592",
+          "sku": "",
+          "price": 142,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7565",
+      "slug": "bufanda-telar-premium",
+      "name": "BUFANDA TELAR PREMIUM",
+      "sku": "C-MASSY-BUFCUA/-1",
+      "type": "variable",
+      "shortDescription": "<p>Bufanda Unisex tejida en 100% Baby Alpaca.</p>",
+      "description": "<p>Bufanda tejida en 100% baby alpaca.</p>\n<p>Variedad de combinaciones.</p>",
+      "price": 55,
+      "priceMax": 55,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/bufanda-telar-premium-1.webp",
+          "alt": "BUFANDA TELAR PREMIUM",
+          "width": 1367,
+          "height": 2048
+        }
+      ],
+      "categorySlugs": [
+        "bufandas-chales"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "crd",
+              "name": "Crudo"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            },
+            {
+              "slug": "rj",
+              "name": "Rojo"
+            },
+            {
+              "slug": "vcn",
+              "name": "Vicuña"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7567",
+          "sku": "C-MASSY-BUFCUA/-1",
+          "price": 55,
+          "attributes": {
+            "Color": "crd"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7568",
+          "sku": "C-MASSY-BUFCUA/-1",
+          "price": 0,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": false,
+          "imageIndex": 0
+        },
+        {
+          "id": "7569",
+          "sku": "C-MASSY-BUFCUA/-1",
+          "price": 55,
+          "attributes": {
+            "Color": "vcn"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7570",
+          "sku": "C-MASSY-BUFCUA/-1",
+          "price": 55,
+          "attributes": {
+            "Color": "rj"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7549",
+      "slug": "chal-simple-telar",
+      "name": "CHAL SIMPLE TELAR",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Chal tejido en Alpaca Super Fina, diseño clásico. Tejido en telar de pie.</p>",
+      "description": "<p>Chal tejido en Alpaca Super Fina, diseño clásico. Tejido en telar de pie.</p>",
+      "price": 149,
+      "priceMax": 149,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/chal-simple-telar-1.webp",
+          "alt": "CHAL SIMPLE TELAR",
+          "width": 1367,
+          "height": 2048
+        },
+        {
+          "src": "/media/productos/chal-simple-telar-2.webp",
+          "alt": "CHAL SIMPLE TELAR",
+          "width": 1400,
+          "height": 933
+        }
+      ],
+      "categorySlugs": [
+        "bufandas-chales"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "crd",
+              "name": "Crudo"
+            },
+            {
+              "slug": "grc",
+              "name": "Gris claro"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            },
+            {
+              "slug": "rj",
+              "name": "Rojo"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7553",
+          "sku": "",
+          "price": 149,
+          "attributes": {
+            "Color": "crd"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7552",
+          "sku": "",
+          "price": 149,
+          "attributes": {
+            "Color": "grc"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7551",
+          "sku": "",
+          "price": 149,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7550",
+          "sku": "",
+          "price": 149,
+          "attributes": {
+            "Color": "rj"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7521",
+      "slug": "cuello-carolina",
+      "name": "CUELLO CAROLINA",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<ul>\n<li></li>\n</ul>",
+      "description": "<p>Bufanda circular tejida 100% baby alpaca.</p>",
+      "price": 35,
+      "priceMax": 35,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/cuello-carolina-1.webp",
+          "alt": "CUELLO CAROLINA",
+          "width": 1367,
+          "height": 2048
+        },
+        {
+          "src": "/media/productos/cuello-carolina-2.webp",
+          "alt": "CUELLO CAROLINA",
+          "width": 500,
+          "height": 500
+        },
+        {
+          "src": "/media/productos/cuello-carolina-3.webp",
+          "alt": "CUELLO CAROLINA",
+          "width": 500,
+          "height": 500
+        },
+        {
+          "src": "/media/productos/cuello-carolina-4.webp",
+          "alt": "CUELLO CAROLINA",
+          "width": 500,
+          "height": 500
+        }
+      ],
+      "categorySlugs": [
+        "bufandas-chales"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "crd",
+              "name": "Crudo"
+            },
+            {
+              "slug": "grc",
+              "name": "Gris claro"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            },
+            {
+              "slug": "rj",
+              "name": "Rojo"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7528",
+          "sku": "",
+          "price": 35,
+          "attributes": {
+            "Color": "crd"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7527",
+          "sku": "",
+          "price": 35,
+          "attributes": {
+            "Color": "grc"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7526",
+          "sku": "",
+          "price": 35,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7525",
+          "sku": "",
+          "price": 35,
+          "attributes": {
+            "Color": "rj"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7518",
+      "slug": "bufanda-a-cuadros",
+      "name": "BUFANDA A CUADROS",
+      "sku": "C-MASSY-BUFCUA/",
+      "type": "simple",
+      "shortDescription": "",
+      "description": "<p>Bufanda con diseño tejida en 100% Baby Alpaca.</p>\n<p>Variedad de combinaciones.</p>",
+      "price": 55,
+      "priceMax": 55,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/bufanda-a-cuadros-1.webp",
+          "alt": "BUFANDA A CUADROS",
+          "width": 1367,
+          "height": 2048
+        },
+        {
+          "src": "/media/productos/bufanda-a-cuadros-2.webp",
+          "alt": "BUFANDA A CUADROS",
+          "width": 500,
+          "height": 500
+        },
+        {
+          "src": "/media/productos/bufanda-a-cuadros-3.webp",
+          "alt": "BUFANDA A CUADROS",
+          "width": 720,
+          "height": 1280
+        },
+        {
+          "src": "/media/productos/bufanda-a-cuadros-4.webp",
+          "alt": "BUFANDA A CUADROS",
+          "width": 720,
+          "height": 1280
+        }
+      ],
+      "categorySlugs": [
+        "bufandas-chales"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7511",
+      "slug": "chal-premium",
+      "name": "CHAL PREMIUM",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Chal tejido en Baby Alpaca de diseño clásico y diseño atemporal</p>",
+      "description": "<p>Chal tejido en 100% baby alpaca, con flecos de 9 cm.</p>\n<p> </p>",
+      "price": 119,
+      "priceMax": 119,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/chal-premium-1.webp",
+          "alt": "CHAL PREMIUM",
+          "width": 1367,
+          "height": 2048
+        },
+        {
+          "src": "/media/productos/chal-premium-2.webp",
+          "alt": "CHAL PREMIUM",
+          "width": 1367,
+          "height": 2048
+        },
+        {
+          "src": "/media/productos/chal-premium-3.webp",
+          "alt": "CHAL PREMIUM",
+          "width": 500,
+          "height": 500
+        },
+        {
+          "src": "/media/productos/chal-premium-4.webp",
+          "alt": "CHAL PREMIUM",
+          "width": 500,
+          "height": 500
+        }
+      ],
+      "categorySlugs": [
+        "bufandas-chales"
+      ],
+      "attributes": [
+        {
+          "name": "Color",
+          "variant": true,
+          "values": [
+            {
+              "slug": "crd",
+              "name": "Crudo"
+            },
+            {
+              "slug": "grc",
+              "name": "Gris claro"
+            },
+            {
+              "slug": "ngr",
+              "name": "Negro"
+            },
+            {
+              "slug": "vcn",
+              "name": "Vicuña"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7514",
+          "sku": "",
+          "price": 119,
+          "attributes": {
+            "Color": "crd"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7517",
+          "sku": "",
+          "price": 119,
+          "attributes": {
+            "Color": "ngr"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7516",
+          "sku": "",
+          "price": 119,
+          "attributes": {
+            "Color": "vcn"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7515",
+          "sku": "",
+          "price": 119,
+          "attributes": {
+            "Color": "grc"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    },
+    {
+      "id": "7495",
+      "slug": "jackie",
+      "name": "Jackie",
+      "sku": "W-MNDT-ALM0821",
+      "type": "simple",
+      "shortDescription": "<p>Chaleco corte princesa con cierre.</p>\n<p>Zippered fitted vest.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "description": "<p>Chaleco corte princesa con cierre.</p>\n<p>Zippered fitted vest.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 453,
+      "priceMax": 453,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/jackie-1.webp",
+          "alt": "Jackie",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "mujer"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7494",
+      "slug": "emmeline",
+      "name": "Emmeline",
+      "sku": "W-MNDT-ALM01222",
+      "type": "simple",
+      "shortDescription": "<p>Abrigo largo, corte princesa, con botones y bolsillos escondidos.</p>\n<p>Princess coat, whit hidden buttons and pockets.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "description": "<p>Abrigo largo, corte princesa, con botones y bolsillos escondidos.</p>\n<p>Princess coat, with hidden buttons and pockets.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 758,
+      "priceMax": 758,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/emmeline-1.webp",
+          "alt": "Emmeline",
+          "width": 1068,
+          "height": 1600
+        },
+        {
+          "src": "/media/productos/emmeline-2.webp",
+          "alt": "Emmeline",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "mujer"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7493",
+      "slug": "erna",
+      "name": "Erna",
+      "sku": "W-MNDT-ALM721",
+      "type": "simple",
+      "shortDescription": "<p>Abrigo largo con botones escondidos.</p>\n<p>Hidden buttons coat.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "description": "<p>Abrigo largo con botones escondidos.</p>\n<p>Hidden buttons long – coat.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 763,
+      "priceMax": 763,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/erna-1.webp",
+          "alt": "Erna",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "mujer"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7492",
+      "slug": "kolinda",
+      "name": "Kolinda",
+      "sku": "W-MNDT-ALM0222",
+      "type": "simple",
+      "shortDescription": "<p>Chaleco extra largo, sin botones, bolsillos escondidos.</p>\n<p>Extra long vest, whit pockets.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "description": "<p>Chaleco extra largo, sin botones, bolsillos escondidos.</p>\n<p>Extra long – vest, with hidden pockets.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 715,
+      "priceMax": 715,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/kolinda-1.webp",
+          "alt": "Kolinda",
+          "width": 1068,
+          "height": 1600
+        },
+        {
+          "src": "/media/productos/kolinda-2.webp",
+          "alt": "Kolinda",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "mujer"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7491",
+      "slug": "marie-curie",
+      "name": "Marie Curie",
+      "sku": "W-MNDT-ALM0621",
+      "type": "simple",
+      "shortDescription": "<p>Chaleco largo con cinturón.</p>\n<p>Belted long vest.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "description": "<p>Chaleco largo con cinturón.</p>\n<p>Belted long vest.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "price": 720,
+      "priceMax": 720,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/marie-curie-1.webp",
+          "alt": "Marie Curie",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "mujer"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7490",
+      "slug": "jacinda",
+      "name": "Jacinda",
+      "sku": "W-MNDT-ALM0321",
+      "type": "simple",
+      "shortDescription": "<p>Abrigo ancho con bolsillos.</p>\n<p>Oversize coat.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "description": "<p>Abrigo ancho con bolsillos.</p>\n<p>Oversize coat.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 735,
+      "priceMax": 735,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/jacinda-1.webp",
+          "alt": "Jacinda",
+          "width": 1068,
+          "height": 1600
+        },
+        {
+          "src": "/media/productos/jacinda-2.webp",
+          "alt": "Jacinda",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "mujer"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7479",
+      "slug": "vaira",
+      "name": "Vaira",
+      "sku": "W-MNDT-ALM0921",
+      "type": "simple",
+      "shortDescription": "<p>Chaqueta con cierre y bolsillos escondidos.</p>\n<p>Zippered jacket.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "description": "<p>Chaqueta con cierre y bolsillos escondidos.</p>\n<p>Zippered fitted jacket.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 659,
+      "priceMax": 659,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/vaira-1.webp",
+          "alt": "Vaira",
+          "width": 1067,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "mujer"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7475",
+      "slug": "merkel",
+      "name": "Merkel",
+      "sku": "W-MNDT-ALM0421",
+      "type": "simple",
+      "shortDescription": "<p>Ruana tricolor.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "description": "<p>Ruana tricolor.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>\n<p> </p>",
+      "price": 565,
+      "priceMax": 565,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/merkel-1.webp",
+          "alt": "Merkel",
+          "width": 1068,
+          "height": 1600
+        },
+        {
+          "src": "/media/productos/merkel-2.webp",
+          "alt": "Merkel",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "mujer"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7473",
+      "slug": "mireya",
+      "name": "Mireya",
+      "sku": "W-MNDT-ALM1021",
+      "type": "simple",
+      "shortDescription": "<p>Chaqueta corta con botones y bolsillos escondidos.</p>\n<p>Short jacket, whit hidden buttons and pockets.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "description": "<p>Chaqueta corta con botones y bolsillos escondidos.</p>\n<p>Short jacket, with hidden buttons and pockets.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>\n<p>.</p>",
+      "price": 685,
+      "priceMax": 685,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/mireya-1.webp",
+          "alt": "Mireya",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "mujer"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7471",
+      "slug": "rigoberta",
+      "name": "Rigoberta",
+      "sku": "W-MNDT-ALM0221",
+      "type": "simple",
+      "shortDescription": "<p>Chal con macramé.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "description": "<p>Chal con macramé.</p>\n<p>Macramé weaved chal.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>\n<p> </p>",
+      "price": 350,
+      "priceMax": 350,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/rigoberta-1.webp",
+          "alt": "Rigoberta",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "mujer"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7469",
+      "slug": "rosa-parks",
+      "name": "Rosa Parks",
+      "sku": "W-MNDT-ALM0322",
+      "type": "simple",
+      "shortDescription": "<p>Capa con capucha.</p>\n<p>Hooded cape.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colores. Contactar tienda.</p>",
+      "description": "<p>Capa con capucha.</p>\n<p>Hooded cape.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 635,
+      "priceMax": 635,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/rosa-parks-1.webp",
+          "alt": "Rosa Parks",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "mujer"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7467",
+      "slug": "truman",
+      "name": "Truman",
+      "sku": "W-MNDT-ALH0221",
+      "type": "simple",
+      "shortDescription": "<p>Chaqueta casual.<br />\nCasual jacket.</p>\n<p>Royal Alpaca.</p>\n<p>Elaboración a medida, diferentes tallas y colres. Contactar tienda.</p>",
+      "description": "<p>Chaqueta casual.<br />\nCasual jacket.<br />\nRoyal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 720,
+      "priceMax": 720,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/truman-1.webp",
+          "alt": "Truman",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "hombre"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7464",
+      "slug": "reagan",
+      "name": "Reagan",
+      "sku": "W-MNDT-ALH0222",
+      "type": "simple",
+      "shortDescription": "<p>Chaqueta doble cuello: solapa y nerhú.<br />\nDouble collar jacket.<br />\nRoyal Alpaca.<br />\nElaboración a medida, disponibilidad de colores y tallas. Contactar a tienda.</p>",
+      "description": "<p>Chaqueta doble cuello: solapa y nerhú.<br />\nDouble collar jacket.<br />\nRoyal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 727,
+      "priceMax": 727,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/reagan-1.webp",
+          "alt": "Reagan",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "hombre"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7462",
+      "slug": "busch",
+      "name": "Busch",
+      "sku": "W-MNDT-ALH0121",
+      "type": "simple",
+      "shortDescription": "<p>Chaleco con cierre.<br />\nZippered Vest.<br />\nRoyal Alpaca.<br />\nElaboración a medida, disponibilidad de colores y tallas. Contactar a tienda.</p>",
+      "description": "<p>Chaleco con cierre.<br />\nZippered Vest.<br />\nRoyal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 435,
+      "priceMax": 435,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/busch-1.webp",
+          "alt": "Busch",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "hombre"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7460",
+      "slug": "mandela",
+      "name": "Mandela",
+      "sku": "W-MNDT-ALH0421",
+      "type": "simple",
+      "shortDescription": "<p>Chaqueta cuello Nerú, botones escondidos.<br />\nHidden buttonns, nerhu collar jacket.<br />\nRoyal Alpaca.<br />\nElaboración a medida, disponibilidad de colores y tallas. Contactar a tienda.</p>",
+      "description": "<p>Chaqueta cuello Nerú, botones escondidos.<br />\nHidden buttonns, nerhu collar jacket.<br />\nRoyal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 797,
+      "priceMax": 797,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/mandela-1.webp",
+          "alt": "Mandela",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "hombre"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7458",
+      "slug": "roosevelt",
+      "name": "Roosevelt",
+      "sku": "W-MNDT-ALH0122",
+      "type": "simple",
+      "shortDescription": "<p>Abrigo con botones vistos.<br />\nCoat whit seen buttons.<br />\nRoyal Alpaca.<br />\nElaboración a medida, disponibilidad de colores y tallas. Contactar a tienda.</p>",
+      "description": "<p>Abrigo con botones vistos.<br />\nCoat whit seen buttons.<br />\nRoyal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 850,
+      "priceMax": 850,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/roosevelt-1.webp",
+          "alt": "Roosevelt",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "hombre"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7456",
+      "slug": "obama",
+      "name": "Obama",
+      "sku": "W-MNDT-ALH0321",
+      "type": "simple",
+      "shortDescription": "<p>Abrigo largo con botones vistos.<br />\nCoat, with seen buttons.<br />\nRoyal Alpaca.<br />\nElaboración a medida, disponibilidad de colores y tallas. Contactar con tienda.</p>",
+      "description": "<p>Abrigo largo con botones vistos.<br />\nCoat, with seen buttons.<br />\nRoyal Alpaca.</p>\n<p>Elaboración a medida, disponible en variedad de tallas y colores.</p>\n<p>Contactar tienda.</p>",
+      "price": 850,
+      "priceMax": 850,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/obama-1.webp",
+          "alt": "Obama",
+          "width": 1068,
+          "height": 1600
+        }
+      ],
+      "categorySlugs": [
+        "hombre"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7446",
+      "slug": "cartera-tiro-macrame",
+      "name": "Cartera tiro macramé",
+      "sku": "C-LANCES-CA0007",
+      "type": "simple",
+      "shortDescription": "<p>Cartera upcycling de cuero y tiro de macramé.</p>",
+      "description": "<p>Cartera upcycling de cuero y tiro de macramé.</p>",
+      "price": 63,
+      "priceMax": 63,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/cartera-tiro-macrame-1.webp",
+          "alt": "Cartera tiro macramé",
+          "width": 1400,
+          "height": 1801
+        }
+      ],
+      "categorySlugs": [
+        "carteras-billeteras"
+      ],
+      "attributes": [],
+      "variants": [],
+      "inStock": true
+    },
+    {
+      "id": "7442",
+      "slug": "sneaker-de-piel-vacuno-pirarucus-2",
+      "name": "Sneaker de piel vacuno/pirarucus",
+      "sku": "",
+      "type": "variable",
+      "shortDescription": "<p>Zapatilla en cuero vacuno y paiche.</p>\n<p>Unisex.</p>",
+      "description": "<p>Zapatilla de cuero vacuno y paiche. Modelos exclusivos.</p>\n<p>Unisex.</p>",
+      "price": 180,
+      "priceMax": 180,
+      "currency": "USD",
+      "images": [
+        {
+          "src": "/media/productos/sneaker-de-piel-vacuno-pirarucus-2-1.webp",
+          "alt": "Sneaker de piel vacuno/pirarucus",
+          "width": 1211,
+          "height": 1003
+        }
+      ],
+      "categorySlugs": [],
+      "attributes": [
+        {
+          "name": "Talla",
+          "variant": true,
+          "values": [
+            {
+              "slug": "37",
+              "name": "37"
+            },
+            {
+              "slug": "38",
+              "name": "38"
+            },
+            {
+              "slug": "40",
+              "name": "40"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "7443",
+          "sku": "C-UNIMAC-5810502/37",
+          "price": 180,
+          "attributes": {
+            "Talla": "37"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7444",
+          "sku": "C-UNIMAC-5810501/38",
+          "price": 180,
+          "attributes": {
+            "Talla": "38"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        },
+        {
+          "id": "7445",
+          "sku": "C-UNIMAC-5810501/40",
+          "price": 180,
+          "attributes": {
+            "Talla": "40"
+          },
+          "inStock": true,
+          "purchasable": true,
+          "imageIndex": 0
+        }
+      ],
+      "inStock": true
+    }
+  ],
+  "notes": [
+    "Variante 7536 de \"Guantes Lita\" sin precio válido (0); se marca no comprable.",
+    "Variante 7568 de \"BUFANDA TELAR PREMIUM\" sin precio válido (0); se marca no comprable."
+  ]
+}

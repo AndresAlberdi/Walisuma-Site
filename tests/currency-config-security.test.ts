@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import { construirConfig } from "@/lib/config";
+import { formatoBob, formatoRangoUsd, formatoUsd, usdABob } from "@/lib/currency";
+import { ipCliente, permitir } from "@/lib/security/rate-limit";
+import { tokenOrden, tokenOrdenValido } from "@/lib/security/token";
+
+describe("moneda", () => {
+  it("convierte USD a BOB con centavos exactos", () => {
+    expect(usdABob(165, 6.96)).toBe(1148.4);
+    expect(usdABob(0.1, 6.96)).toBe(0.7);
+    expect(usdABob(19.99, 6.97)).toBe(139.33);
+  });
+
+  it("rechaza montos o tasas inválidos", () => {
+    expect(() => usdABob(-1, 6.96)).toThrow(RangeError);
+    expect(() => usdABob(10, 0)).toThrow(RangeError);
+  });
+
+  it("formatea montos", () => {
+    expect(formatoUsd(165)).toBe("$165");
+    expect(formatoBob(1148.4)).toMatch(/^Bs 1[.,]?148,40$/);
+    expect(formatoRangoUsd(5, 5)).toBe("$5");
+    expect(formatoRangoUsd(5, 9)).toBe("$5 – $9");
+  });
+});
+
+describe("configuración", () => {
+  const secreto = "x".repeat(40);
+
+  it("aplica valores por defecto seguros en local", () => {
+    const c = construirConfig({});
+    expect(c.COMMERCE_PROVIDER).toBe("seed");
+    expect(c.exchangeRateSource).toBe("fixed");
+    expect(c.EXCHANGE_RATE_USD_BOB).toBe(6.96);
+    expect(c.SHIPPING_METHODS.length).toBeGreaterThan(0);
+  });
+
+  it("exige credenciales de Odoo y fuente de tasa odoo por defecto", () => {
+    expect(() => construirConfig({ COMMERCE_PROVIDER: "odoo" })).toThrow(/ODOO_URL/);
+    const c = construirConfig({
+      COMMERCE_PROVIDER: "odoo",
+      ODOO_URL: "https://erp.example.com",
+      ODOO_DB: "walisuma",
+      ODOO_API_KEY: "k".repeat(40),
+    });
+    expect(c.exchangeRateSource).toBe("odoo");
+    expect(() =>
+      construirConfig({ COMMERCE_PROVIDER: "odoo", ODOO_URL: "https://e.com", ODOO_DB: "d", ODOO_API_KEY: "k".repeat(40), ODOO_PROTOCOL: "jsonrpc" }),
+    ).toThrow(/ODOO_LOGIN/);
+  });
+
+  it("prohíbe el pago simulado en producción y exige el secreto de órdenes", () => {
+    expect(() => construirConfig({ APP_ENV: "staging" })).toThrow(/ORDER_TOKEN_SECRET/);
+    expect(() => construirConfig({ APP_ENV: "production", ORDER_TOKEN_SECRET: secreto })).toThrow(/simulado/);
+    expect(construirConfig({ APP_ENV: "production", ORDER_TOKEN_SECRET: secreto, PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: "true" }).APP_ENV).toBe(
+      "production",
+    );
+  });
+
+  it("valida SHIPPING_METHODS", () => {
+    expect(() => construirConfig({ SHIPPING_METHODS: "no-json" })).toThrow(/SHIPPING_METHODS/);
+    const c = construirConfig({ SHIPPING_METHODS: JSON.stringify([{ id: "dhl", label: "DHL", priceUsd: 30 }]) });
+    expect(c.SHIPPING_METHODS).toEqual([{ id: "dhl", label: "DHL", priceUsd: 30 }]);
+  });
+});
+
+describe("seguridad", () => {
+  it("firma y verifica el token de orden", () => {
+    const t = tokenOrden("S00012", "secreto-de-prueba");
+    expect(t).toHaveLength(32);
+    expect(tokenOrdenValido("S00012", t, "secreto-de-prueba")).toBe(true);
+    expect(tokenOrdenValido("S00013", t, "secreto-de-prueba")).toBe(false);
+    expect(tokenOrdenValido("S00012", null, "secreto-de-prueba")).toBe(false);
+    expect(tokenOrdenValido("S00012", t.replace(/.$/, "A"), "otro")).toBe(false);
+  });
+
+  it("limita solicitudes por ventana", () => {
+    const k = `prueba-${Math.random()}`;
+    expect(permitir(k, 2, 1000, 0)).toBe(true);
+    expect(permitir(k, 2, 1000, 10)).toBe(true);
+    expect(permitir(k, 2, 1000, 20)).toBe(false);
+    expect(permitir(k, 2, 1000, 1500)).toBe(true);
+  });
+
+  it("obtiene la IP del cliente", () => {
+    expect(ipCliente(new Headers({ "x-forwarded-for": "200.87.1.1, 10.0.0.1" }))).toBe("200.87.1.1");
+    expect(ipCliente(new Headers())).toBe("desconocida");
+  });
+});

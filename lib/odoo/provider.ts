@@ -1,0 +1,250 @@
+import "server-only";
+import type { Config } from "../config";
+import type {
+  Catalog,
+  CommerceProvider,
+  CreateOrderInput,
+  ExchangeRate,
+  LeadInput,
+  Order,
+  PaymentRecord,
+  PagoConfirmado,
+} from "../commerce/types";
+import { OdooClient, OdooError } from "./client";
+import {
+  mapearCatalogo,
+  mapearOrden,
+  tasaUsdBob,
+  urlImagenOdoo,
+  versionImagen,
+  type CategoriaOdoo,
+  type ItemListaPrecios,
+  type LineaOrdenOdoo,
+  type MonedaOdoo,
+  type OrdenOdoo,
+  type PlantillaOdoo,
+  type ValorAtributoOdoo,
+  type VarianteOdoo,
+} from "./mapeo";
+import { imagenCategoriaLocal } from "../commerce/seed-provider";
+
+const ORIGEN = "walisuma.bo";
+
+export function crearClienteOdoo(c: Config): OdooClient {
+  return new OdooClient({
+    url: c.ODOO_URL!,
+    db: c.ODOO_DB!,
+    apiKey: c.ODOO_API_KEY!,
+    login: c.ODOO_LOGIN,
+    protocol: c.ODOO_PROTOCOL,
+    timeoutMs: c.ODOO_TIMEOUT_MS,
+    context: { lang: "es_BO", ...(c.ODOO_COMPANY_ID ? { allowed_company_ids: [c.ODOO_COMPANY_ID] } : {}) },
+  });
+}
+
+export class OdooCommerceProvider implements CommerceProvider {
+  readonly name = "odoo" as const;
+  constructor(
+    private readonly c: Config,
+    private readonly odoo: OdooClient = crearClienteOdoo(c),
+  ) {}
+
+  private async monedas(): Promise<MonedaOdoo[]> {
+    return this.odoo.searchRead<MonedaOdoo>("res.currency", [], {
+      fields: ["name", "rate"],
+      context: { active_test: false },
+    });
+  }
+
+  async loadCatalog(): Promise<Catalog> {
+    const c = this.c;
+    const domCat = c.ODOO_CATEGORY_ROOT_ID ? [["id", "child_of", c.ODOO_CATEGORY_ROOT_ID], ["id", "!=", c.ODOO_CATEGORY_ROOT_ID]] : [];
+    const publicas = c.ODOO_CATEGORY_MODEL === "product.public.category";
+    const domPlantillas: unknown[] = [["sale_ok", "=", true]];
+    if (c.ODOO_PUBLISHED_FIELD) domPlantillas.push([c.ODOO_PUBLISHED_FIELD, "=", true]);
+    if (c.ODOO_CATEGORY_ROOT_ID) {
+      domPlantillas.push([publicas ? "public_categ_ids" : "categ_id", "child_of", c.ODOO_CATEGORY_ROOT_ID]);
+    }
+    const camposPlantilla = [
+      "name", "description_sale", "list_price", "currency_id", "product_variant_ids", "default_code", "write_date",
+      publicas ? "public_categ_ids" : "categ_id",
+      ...(c.ODOO_TRACK_STOCK ? ["qty_available"] : []),
+      ...(c.ODOO_EXTRA_IMAGES ? ["product_template_image_ids"] : []),
+    ];
+
+    const [categorias, plantillas, monedas] = await Promise.all([
+      this.odoo.searchRead<CategoriaOdoo & { write_date?: string }>(c.ODOO_CATEGORY_MODEL, domCat, {
+        fields: ["name", "parent_id", ...(publicas ? ["write_date"] : [])],
+        order: "id asc",
+      }),
+      this.odoo.searchRead<PlantillaOdoo>("product.template", domPlantillas, { fields: camposPlantilla, order: "id desc" }),
+      this.monedas(),
+    ]);
+    const idsPlantillas = plantillas.map((p) => p.id);
+    const [variantes, valores, lista] = await Promise.all([
+      this.odoo.searchRead<VarianteOdoo>("product.product", [["product_tmpl_id", "in", idsPlantillas], ["sale_ok", "=", true]], {
+        fields: ["product_tmpl_id", "default_code", "lst_price", "product_template_attribute_value_ids", ...(c.ODOO_TRACK_STOCK ? ["qty_available"] : [])],
+      }),
+      this.odoo.searchRead<ValorAtributoOdoo>("product.template.attribute.value", [["product_tmpl_id", "in", idsPlantillas]], {
+        fields: ["name", "attribute_id", "product_tmpl_id"],
+      }),
+      this.listaPrecios(),
+    ]);
+
+    const imagenesExtra: Record<number, number[]> = {};
+    if (c.ODOO_EXTRA_IMAGES) for (const p of plantillas) imagenesExtra[p.id] = p.product_template_image_ids ?? [];
+
+    return mapearCatalogo(categorias, plantillas, variantes, valores, {
+      monedas,
+      monedaListaPrecios: lista?.moneda,
+      itemsListaPrecios: lista?.items,
+      controlarStock: Boolean(c.ODOO_TRACK_STOCK),
+      categoriasPublicas: publicas,
+      imagenesExtra,
+      imagenCategoria: (cat, slug) => {
+        const local = imagenCategoriaLocal(slug);
+        if (local) return local;
+        const wd = (cat as CategoriaOdoo & { write_date?: string }).write_date;
+        return publicas && wd ? urlImagenOdoo("product.public.category", cat.id, versionImagen(wd)) : null;
+      },
+    });
+  }
+
+  private async listaPrecios(): Promise<{ moneda: string; items: ItemListaPrecios[] } | null> {
+    const id = this.c.ODOO_PRICELIST_ID;
+    if (!id) return null;
+    const [lista] = await this.odoo.read<{ currency_id: [number, string] }>("product.pricelist", [id], ["currency_id"]);
+    if (!lista) throw new OdooError(`La lista de precios ${id} no existe`);
+    const items = await this.odoo.searchRead<ItemListaPrecios>(
+      "product.pricelist.item",
+      [["pricelist_id", "=", id], ["compute_price", "=", "fixed"], ["applied_on", "in", ["0_product_variant", "1_product"]]],
+      { fields: ["applied_on", "product_tmpl_id", "product_id", "fixed_price", "min_quantity", "date_start", "date_end"] },
+    );
+    return { moneda: lista.currency_id[1], items };
+  }
+
+  async getExchangeRate(): Promise<ExchangeRate> {
+    if (this.c.exchangeRateSource === "fixed") {
+      return { usdToBob: this.c.EXCHANGE_RATE_USD_BOB, source: "fixed", at: new Date().toISOString() };
+    }
+    return { usdToBob: tasaUsdBob(await this.monedas()), source: "odoo", at: new Date().toISOString() };
+  }
+
+  private async socio(input: CreateOrderInput["customer"]): Promise<number> {
+    const [existente] = await this.odoo.searchRead<{ id: number }>("res.partner", [["email", "=ilike", input.email]], {
+      fields: ["id"],
+      limit: 1,
+    });
+    if (existente) return existente.id;
+    return this.odoo.create("res.partner", {
+      name: input.name,
+      email: input.email,
+      phone: input.phone,
+      street: input.address || false,
+      city: input.city || false,
+      vat: input.documentId || false,
+      comment: `Cliente creado desde ${ORIGEN}`,
+    });
+  }
+
+  async createOrder({ quote, customer }: CreateOrderInput): Promise<Order> {
+    const partnerId = await this.socio(customer);
+    const lineas: unknown[] = quote.lines.map((l) => [
+      0,
+      0,
+      {
+        product_id: Number(l.sellableId),
+        product_uom_qty: l.quantity,
+        ...(l.optionsLabel ? { name: `${l.name}\n${l.optionsLabel}` } : {}),
+      },
+    ]);
+    if (quote.shipping && quote.shipping.price > 0) {
+      if (!this.c.ODOO_SHIPPING_PRODUCT_ID) throw new OdooError("Falta ODOO_SHIPPING_PRODUCT_ID para cobrar el envío");
+      lineas.push([0, 0, { product_id: this.c.ODOO_SHIPPING_PRODUCT_ID, product_uom_qty: 1, price_unit: quote.shipping.price, name: `Envío: ${quote.shipping.label}` }]);
+    }
+    const notas = [
+      `Pedido web ${ORIGEN}`,
+      quote.shipping ? `Entrega: ${quote.shipping.label}` : null,
+      customer.address ? `Dirección: ${customer.address}${customer.city ? `, ${customer.city}` : ""}` : null,
+      customer.notes ? `Notas del cliente: ${customer.notes}` : null,
+    ].filter(Boolean);
+    const id = await this.odoo.create("sale.order", {
+      partner_id: partnerId,
+      origin: ORIGEN,
+      ...(this.c.ODOO_PRICELIST_ID ? { pricelist_id: this.c.ODOO_PRICELIST_ID } : {}),
+      note: notas.join("\n"),
+      order_line: lineas,
+    });
+    const orden = await this.leerOrden([["id", "=", id]], customer.email);
+    if (!orden) throw new OdooError("La orden creada no pudo leerse");
+    return orden;
+  }
+
+  private async leerOrden(dominio: unknown[], email = ""): Promise<Order | null> {
+    const [o] = await this.odoo.searchRead<OrdenOdoo>("sale.order", dominio, {
+      fields: ["name", "state", "amount_total", "currency_id", "reference", "partner_id", "date_order"],
+      limit: 1,
+    });
+    if (!o) return null;
+    const lineas = await this.odoo.searchRead<LineaOrdenOdoo>("sale.order.line", [["order_id", "=", o.id]], {
+      fields: ["name", "product_uom_qty", "price_unit", "price_subtotal", "display_type"],
+    });
+    return mapearOrden(o, lineas, email);
+  }
+
+  getOrder(ref: string): Promise<Order | null> {
+    return this.leerOrden([["name", "=", ref], ["origin", "=", ORIGEN]]);
+  }
+
+  private async idOrden(ref: string): Promise<{ id: number; state: string }> {
+    const [o] = await this.odoo.searchRead<{ id: number; state: string }>("sale.order", [["name", "=", ref], ["origin", "=", ORIGEN]], {
+      fields: ["id", "state"],
+      limit: 1,
+    });
+    if (!o) throw new OdooError(`Orden ${ref} no encontrada`, 404);
+    return o;
+  }
+
+  private async nota(id: number, cuerpo: string) {
+    try {
+      await this.odoo.call("sale.order", "message_post", { ids: [id], kwargs: { body: cuerpo } });
+    } catch (e) {
+      // El registro en el chatter es informativo: su falla no debe impedir el cobro.
+      console.warn(JSON.stringify({ severity: "WARNING", message: "No se pudo registrar la nota en Odoo", error: (e as Error).message }));
+    }
+  }
+
+  async attachPayment(ref: string, p: PaymentRecord): Promise<void> {
+    const o = await this.idOrden(ref);
+    await this.odoo.write("sale.order", [o.id], { reference: `${p.provider}:${p.transactionId}` });
+    await this.nota(o.id, `QR emitido (${p.provider}) por Bs ${p.amountBob.toFixed(2)} — tipo de cambio ${p.rate} — transacción ${p.transactionId}`);
+  }
+
+  async markPaid(ref: string, p: PagoConfirmado): Promise<Order> {
+    const o = await this.idOrden(ref);
+    if (o.state === "draft" || o.state === "sent") {
+      await this.odoo.call("sale.order", "action_confirm", { ids: [o.id] });
+      await this.nota(o.id, `Pago QR confirmado (${p.provider})${p.amountBob != null ? ` por Bs ${p.amountBob.toFixed(2)}` : ""} — transacción ${p.transactionId} — ${p.paidAt}`);
+    }
+    const orden = await this.getOrder(ref);
+    if (!orden) throw new OdooError(`Orden ${ref} no encontrada`, 404);
+    return orden;
+  }
+
+  async createLead(l: LeadInput): Promise<void> {
+    await this.odoo.create(this.c.ODOO_LEAD_MODEL, {
+      name: `Web: ${l.subject}`,
+      contact_name: l.name,
+      email_from: l.email,
+      phone: l.phone || false,
+      description: l.message,
+    });
+  }
+
+  /** Imagen binaria (base64) de un registro, para el proxy de medios. */
+  async imagen(modelo: string, id: number, campo: string): Promise<Buffer | null> {
+    const [r] = await this.odoo.read<Record<string, string | false>>(modelo, [id], [campo]);
+    const b64 = r?.[campo];
+    return b64 ? Buffer.from(b64, "base64") : null;
+  }
+}
