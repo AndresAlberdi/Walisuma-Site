@@ -25,14 +25,18 @@ export interface OdooClientOptions {
   fetchImpl?: typeof fetch;
 }
 
+// Sin propiedades de parámetro (`constructor(readonly x)`): este módulo se ejecuta
+// también con el type stripping nativo de Node (scripts/cargar-catalogo-odoo.mts),
+// que no las admite.
 export class OdooError extends Error {
-  constructor(
-    message: string,
-    readonly status?: number,
-    readonly odooName?: string,
-  ) {
+  readonly status?: number;
+  readonly odooName?: string;
+
+  constructor(message: string, status?: number, odooName?: string) {
     super(message);
     this.name = "OdooError";
+    this.status = status;
+    this.odooName = odooName;
   }
 }
 
@@ -48,8 +52,10 @@ export class OdooClient {
   private uid: number | null = null;
   private readonly base: string;
   private readonly f: typeof fetch;
+  private readonly o: OdooClientOptions;
 
-  constructor(private readonly o: OdooClientOptions) {
+  constructor(o: OdooClientOptions) {
+    this.o = o;
     this.base = o.url.replace(/\/+$/, "");
     this.f = o.fetchImpl ?? fetch;
   }

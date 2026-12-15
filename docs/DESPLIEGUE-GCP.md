@@ -1,0 +1,155 @@
+# Despliegue en Google Cloud (Cloud Run)
+
+| Versión | Fecha | Cambio |
+|---|---|---|
+| 1.0 | 2026-12-15 | Versión inicial: proyectos, bootstrap, federación WIF, pipeline del estándar y dominio |
+
+Guía paso a paso para la cuenta del propietario. Los comandos se ejecutan en **Cloud Shell** (ya trae `gcloud`, `gh`, `git`, `openssl`), autenticado como el administrador del proyecto. Los pasos marcados con ⚠️ requieren una decisión.
+
+## 0. Modelo de despliegue (estándar DevSecOps v2)
+
+```mermaid
+flowchart LR
+  PR[Pull request] -->|calidad, seguridad| M[main]
+  M -->|imagen escaneada, firmada| ST[staging<br/>Cloud Run]
+  M -->|tag vX.Y.Z + aprobación| PRD[producción<br/>Cloud Run]
+```
+
+- El pipeline es `ci-multicloud.yml` del estándar (stack `node-cloudrun`): lint con tipos, pruebas con cobertura ≥ 70 %, Semgrep/Gitleaks/Trivy, imagen escaneada **antes** de publicarse, firmada con cosign y desplegada por digest.
+- GitHub se autentica en GCP por **federación de identidad (WIF)**: no existen claves JSON de cuentas de servicio.
+- El pipeline solo fija `APP_ENV` y `APP_VERSION` en cada despliegue; el resto de la configuración vive en el servicio (la crea `infra/gcp/bootstrap-gcp.sh`) y se conserva entre despliegues.
+
+## 1. Decisiones previas ⚠️
+
+| # | Decisión | Recomendación | Por qué |
+|---|---|---|---|
+| 1 | Proyectos | **Dos**: `walisuma-site-staging` y `walisuma-site` (producción) | El estándar exige que el proyecto de producción sea exclusivo: la condición WIF es una por proyecto y la de producción es más estricta (solo tags `v*` del repositorio) |
+| 2 | Región | `us-central1` (predeterminada del estándar) o `us-east1` | Las asignaciones de dominio de Cloud Run no están disponibles en todas las regiones (verificar la lista vigente); las regiones de Sudamérica tienen menor latencia desde Bolivia pero tarifas más altas y sin asignación de dominio |
+| 3 | Dominio | Asignación de dominio de Cloud Run para empezar | Sin costo fijo; la alternativa con balanceador HTTPS global añade CDN/WAF con costo mensual fijo (verificar tarifa) |
+| 4 | Producción | Solo cuando Odoo y el proveedor de QR estén listos | La aplicación rechaza el pago simulado en producción (falla cerrado) |
+
+## 2. Preparar Cloud Shell
+
+```bash
+gcloud auth list
+gcloud config set account <su-cuenta>
+gh auth login        # el script del estándar lee los identificadores del repositorio con gh
+git clone https://github.com/AndresAlberdi/Walisuma-Site.git
+git clone https://github.com/AndresAlberdi/seguridadgeneral.git
+```
+
+## 3. Proyectos y facturación
+
+Si los proyectos no existen (el ID es global y no se puede cambiar después):
+
+```bash
+gcloud projects create walisuma-site-staging --name "Walisuma Site (staging)"
+gcloud billing accounts list
+gcloud billing projects link walisuma-site-staging --billing-account <ID-DE-FACTURACIÓN>
+```
+
+Repita para producción cuando corresponda. Si ya existe el proyecto «Walisuma-Site», confirme su ID real con `gcloud projects list` (el nombre visible puede diferir del ID).
+
+## 4. Infraestructura de la aplicación (staging)
+
+Primero en simulación (no escribe nada):
+
+```bash
+cd ~/Walisuma-Site
+infra/gcp/bootstrap-gcp.sh --project walisuma-site-staging --ambiente staging --simular
+```
+
+Revise el plan y aplíquelo (pide escribir `SI`):
+
+```bash
+infra/gcp/bootstrap-gcp.sh --project walisuma-site-staging --ambiente staging
+```
+
+Crea: APIs, Artifact Registry `apps` con etiquetas inmutables y limpieza (AR-01..03), la SA de runtime `walisuma-site-run` sin roles de proyecto (CR-01), los secretos `walisuma-order-token-secret`, `walisuma-payment-webhook-secret` y `walisuma-revalidate-secret` con valores aleatorios que **nadie ve** (CR-04), y el servicio `walisuma-site` con una imagen provisional, 1 instancia como máximo (el estado simulado vive en memoria) y acceso público. Al final imprime las variables para GitHub y el comando del paso 5. Es idempotente: puede repetirse.
+
+## 5. Federación WIF y SA de despliegue
+
+Con el comando que imprimió el paso anterior (script del estándar):
+
+```bash
+~/seguridadgeneral/03-scripts/setup-oidc-gcp.sh --project walisuma-site-staging \
+  --owner AndresAlberdi --repo Walisuma-Site --ambiente staging --sin-firebase \
+  --sa-runtime walisuma-site-run@walisuma-site-staging.iam.gserviceaccount.com \
+  --secretos walisuma-order-token-secret,walisuma-payment-webhook-secret,walisuma-revalidate-secret
+```
+
+Al final ofrece cargar los secretos de GitHub (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLOY_STAGING`).
+
+## 6. Variables y secretos de GitHub
+
+*Repositorio → Settings → Secrets and variables → Actions.*
+
+| Tipo | Nombre | Valor |
+|---|---|---|
+| Secreto | `GCP_WIF_PROVIDER` | Lo imprime `setup-oidc-gcp.sh` |
+| Secreto | `GCP_SA_DEPLOY_STAGING` / `GCP_SA_DEPLOY_PROD` | Idem |
+| Variable | `GCP_REGION` | `us-central1` (o la elegida) |
+| Variable | `ARTIFACT_REGISTRY_REPO` | `apps` |
+| Variable | `CLOUD_RUN_SA_STAGING` / `CLOUD_RUN_SA_PROD` | `walisuma-site-run@<proyecto>.iam.gserviceaccount.com` |
+| Variable | `CLOUD_RUN_SECRETS` | Una línea por secreto, p. ej. `ORDER_TOKEN_SECRET=walisuma-order-token-secret:latest` (en producción, más `ODOO_API_KEY=walisuma-odoo-api-key:latest`) |
+| Variable | `HEALTH_PATH` | `/health/` (con barra final: el sitio conserva las URL de WordPress) |
+| Variable | `NODE_VERSION` | `22` |
+
+## 7. Primer despliegue y verificación
+
+Un push (o la fusión de un PR) a `main` despliega staging. Verifique:
+
+```bash
+URL=$(gcloud run services describe walisuma-site --region us-central1 --project walisuma-site-staging --format 'value(status.url)')
+curl -fsS "$URL/health/"
+curl -sI "$URL/" | grep -iE 'strict-transport|content-security'
+curl -fsS "$URL/robots.txt"      # en staging: Disallow: /
+```
+
+Prueba funcional: tienda → producto → carrito → pago → QR → «Simular pago aprobado» (solo existe fuera de producción).
+
+Controles del estándar:
+
+```bash
+gcloud run services describe walisuma-site --region us-central1 --project walisuma-site-staging \
+  --format 'value(spec.template.spec.serviceAccountName,spec.template.spec.containers[0].image,spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")'
+# CR-01: walisuma-site-run@…   CR-05: imagen con @sha256:   CR-08: maxScale presente
+gcloud artifacts repositories describe apps --location us-central1 --project walisuma-site-staging \
+  --format 'value(dockerConfig.immutableTags)'   # AR-02: True
+```
+
+## 8. Producción ⚠️
+
+Requisitos: Odoo productivo con el catálogo cargado (`INTEGRACION-ODOO.md`), proveedor de QR integrado (`PAGOS-QR.md`) y Environment `production` en GitHub con revisores.
+
+```bash
+infra/gcp/bootstrap-gcp.sh --project walisuma-site --ambiente production --con-odoo \
+  --site-url https://walisuma.bo --min-instancias 1 --simular
+```
+
+`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). Después: `setup-oidc-gcp.sh --ambiente prod …` y el pase con la skill `pase-a-produccion` (tag `vX.Y.Z` creado por una persona).
+
+## 9. Dominio walisuma.bo ⚠️
+
+Paso de mayor impacto: cambia a dónde apunta el sitio público. Hágalo en un horario de bajo tráfico.
+
+1. Verifique la propiedad del dominio en Search Console con la cuenta del proyecto: `gcloud domains verify walisuma.bo`.
+2. Cree las asignaciones:
+   ```bash
+   gcloud beta run domain-mappings create --service walisuma-site --domain walisuma.bo --region us-central1 --project walisuma-site
+   gcloud beta run domain-mappings create --service walisuma-site --domain www.walisuma.bo --region us-central1 --project walisuma-site
+   ```
+3. Los registros DNS que debe crear (A/AAAA para el dominio raíz, CNAME `ghs.googlehosted.com.` para `www`) los muestra `gcloud beta run domain-mappings describe --domain walisuma.bo …`. Cárguelos donde se administra la zona de `walisuma.bo`.
+4. Antes del cambio, baje el TTL de los registros actuales a 300 s con un día de anticipación; el certificado administrado se emite tras la propagación (de minutos a horas).
+5. Rollback: restaurar los registros DNS anteriores (el WordPress debe seguir encendido hasta confirmar el cambio).
+
+Las URL del sitio nuevo son las mismas que las de WordPress (`/product/<slug>/`, `/product-category/<slug>/`, `/tienda/`, …) y las rutas antiguas de WooCommerce redirigen con 308 (`/shop/`, `/cart/`, `/checkout/`, `/?s=`), por lo que el posicionamiento se conserva. Tras el cambio, envíe `https://walisuma.bo/sitemap.xml` en Search Console.
+
+## 10. Operación
+
+| Tarea | Cómo |
+|---|---|
+| Ver registros | `gcloud run services logs read walisuma-site --region us-central1 --project <proyecto> --limit 100` |
+| Rotar un secreto | `openssl rand -base64 48 \| tr -d '\n' \| gcloud secrets versions add <secreto> --data-file=- --project <proyecto>` y desplegar de nuevo (o `gcloud run services update … --update-secrets`) |
+| Refrescar el catálogo ya | `POST /api/revalidar/` con `Authorization: Bearer <REVALIDATE_SECRET>` (`INTEGRACION-ODOO.md` §6) |
+| Volver a una revisión | `gcloud run services update-traffic walisuma-site --to-revisions <revisión>=100 …` |

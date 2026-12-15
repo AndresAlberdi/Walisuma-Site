@@ -7,7 +7,7 @@ import { connection } from "next/server";
 export async function GET() {
   await connection();
   return Response.json(
-    { status: "ok", revision: process.env.K_REVISION ?? "local", commit: process.env.GIT_SHA ?? "desconocido" },
+    { status: "ok", revision: process.env.K_REVISION ?? "local", commit: process.env.APP_VERSION ?? "desconocido" },
     { headers: { "cache-control": "no-store" } },
   );
 }

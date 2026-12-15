@@ -6,11 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "next typegen && eslint . && tsc --noEmit",
     "test": "vitest",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "importar:woocommerce": "node scripts/importar-woocommerce.mjs",
-    "cargar:odoo": "node scripts/cargar-catalogo-odoo.mjs"
+    "cargar:odoo": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/cargar-catalogo-odoo.mts"
   },
   "dependencies": {
     "@fontsource-variable/nunito-sans": "5.3.1",
@@ -36,5 +36,8 @@
     "tailwindcss": "4.3.3",
     "typescript": "^5",
     "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=22.12 <23"
   }
 }

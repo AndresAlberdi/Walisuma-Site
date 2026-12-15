@@ -1,0 +1,120 @@
+# Arquitectura de walisuma.bo
+
+| Versión | Fecha | Cambio |
+|---|---|---|
+| 1.0 | 2026-12-15 | Versión inicial: sitio headless sobre Next.js, integración con Odoo y cobro por QR |
+
+## 1. Contexto y objetivo
+
+walisuma.bo era un WordPress con WooCommerce (tema Uncode). Este repositorio lo reemplaza con un sitio **headless**: la interfaz replica el diseño, el contenido y las URL del original, y toda la lógica comercial (catálogo, precios, stock, clientes y pedidos) vive en el **Odoo** de Walisuma, al que el sitio accede por su API. El cobro se hace con **QR** en bolivianos.
+
+Decisiones tomadas con el propietario:
+
+| Tema | Decisión |
+|---|---|
+| Arquitectura | Headless: Next.js en Cloud Run; Odoo es la fuente de verdad |
+| Odoo | Aún no desplegado: la integración se programó contra su API pública (JSON-2 y JSON-RPC) y se probó con un Odoo simulado |
+| Proveedor de QR | Por definir: interfaz abstracta y proveedor simulado |
+| Moneda | Precios en USD; el QR se emite en BOB con el tipo de cambio de Odoo (o uno fijo) |
+
+## 2. Vista general
+
+```mermaid
+flowchart LR
+  U[Cliente<br/>navegador] -->|HTTPS| CR[Cloud Run<br/>Next.js 16]
+  CR -->|JSON-2 / JSON-RPC<br/>clave API| O[(Odoo<br/>catálogo, precios,<br/>stock, pedidos, CRM)]
+  CR -->|crear QR / consultar| P[Proveedor QR<br/>banco o pasarela]
+  P -->|webhook firmado| CR
+  O -->|acción automática<br/>POST /api/revalidar/| CR
+  SM[(Secret Manager)] -.->|secretos al arrancar| CR
+  GH[GitHub Actions<br/>estándar DevSecOps] -->|WIF, imagen firmada| AR[(Artifact Registry)] --> CR
+```
+
+| Componente | Responsabilidad |
+|---|---|
+| `app/` | Páginas (App Router) y API (`app/api/**`). Mismas URL que WordPress, con barra final |
+| `components/` | Interfaz: cabecera, bloques, ficha de producto, carrito y pago |
+| `lib/commerce/` | Modelo de dominio y contrato `CommerceProvider`: semilla (`seed`) u Odoo (`odoo`) |
+| `lib/odoo/` | Cliente de Odoo, mapeo al dominio, proveedor y carga del catálogo |
+| `lib/payments/` | Contrato `QrPaymentProvider` y proveedor simulado |
+| `lib/checkout/` | Caso de uso de compra: cotizar, crear pedido, emitir QR, conciliar pagos |
+| `lib/security/` | Token de pedido (HMAC) y límite de solicitudes |
+| `data/seed/` + `public/media/` | Catálogo y medios importados de walisuma.bo (`npm run importar:woocommerce`) |
+
+## 3. Flujo de compra
+
+```mermaid
+sequenceDiagram
+  participant C as Cliente
+  participant S as Sitio (Cloud Run)
+  participant O as Odoo
+  participant Q as Proveedor QR
+  C->>S: Carrito (localStorage) → POST /api/carrito/cotizar/
+  S->>O: Catálogo y precios (caché 5 min)
+  S-->>C: Cotización recalculada en el servidor
+  C->>S: POST /api/checkout/ (datos + aceptación de términos)
+  S->>O: res.partner (buscar/crear) y sale.order en borrador
+  S->>O: Tipo de cambio USD→BOB
+  S->>Q: createQr(monto en BOB, referencia del pedido)
+  S->>O: reference = proveedor:transacción + nota en el pedido
+  S-->>C: Referencia, token del pedido y QR
+  loop cada 4 s
+    C->>S: GET /api/pedidos/<ref>/?t=<token>
+    S->>Q: getStatus (si sigue pendiente)
+  end
+  Q-->>S: Webhook firmado: pagado
+  S->>O: action_confirm + nota con el monto cobrado (idempotente)
+  S-->>C: Pago confirmado
+```
+
+Reglas de negocio relevantes:
+
+- **El precio lo decide el servidor.** El carrito guarda solo la selección; cada cotización y cada pedido recalculan precios desde el catálogo (Odoo). Un precio manipulado en el navegador no tiene efecto.
+- **Conversión a BOB en centavos enteros** (`lib/currency.ts`) en el momento de emitir el QR; la tasa aplicada se informa al cliente y se anota en el pedido.
+- **Un QR vigente por pedido.** Regenerar anula el anterior (si el proveedor lo permite) y solo la transacción vigente puede confirmar el pago; un pedido pagado no admite otro QR.
+- **Confirmación idempotente.** Un webhook repetido no confirma dos veces ni duplica notas.
+- **Pedido privado.** La URL del pedido exige un token HMAC (`?t=`); sin él responde 404, igual que un pedido inexistente.
+
+## 4. Caché y rendimiento
+
+Next.js 16 con *Cache Components* y prerenderizado parcial: el armazón de cada página es estático y los datos se resuelven en el servidor bajo `<Suspense>`.
+
+| Dato | Caché | Invalidación |
+|---|---|---|
+| Catálogo | `'use cache'`, revalidación 5 min, expira 1 h, etiqueta `catalogo` | `POST /api/revalidar/` (acción automática de Odoo) |
+| Tipo de cambio | revalidación 10 min, etiqueta `tasa` | idem |
+| Imágenes de Odoo | `/api/media/odoo/<modelo>/<id>/<versión>/`, inmutables (la versión es `write_date`) | cambia la URL |
+| Medios estáticos | `/media/**`, un año | nombre de archivo |
+
+El catálogo nunca se incrusta en la compilación (`connection()` lo difiere a la solicitud), así que la misma imagen sirve a staging y a producción.
+
+## 5. Seguridad
+
+| Control | Implementación |
+|---|---|
+| Secretos | Solo en Secret Manager, montados como variables; la SA de runtime lee únicamente los suyos (CR-01, CR-04) |
+| Clave de Odoo | Usuario técnico dedicado con permisos mínimos (ver `INTEGRACION-ODOO.md`); nunca llega al navegador |
+| CSRF | Las API que modifican estado exigen mismo origen |
+| Abuso | Límite por IP en memoria por instancia en cotizar, checkout, QR y contacto; tamaño máximo de cuerpo |
+| Webhook | Firma HMAC-SHA256 en comparación de tiempo constante; solo la transacción vigente confirma |
+| Cabeceras | CSP sin orígenes externos, HSTS con preload, `X-Frame-Options: DENY`, `nosniff`, `Permissions-Policy` |
+| Proxy de imágenes | Lista blanca de modelos y campos, detección de tipo real, rechaza SVG |
+| Errores | Mensajes genéricos al cliente; detalle solo en registros (sin datos personales ni claves) |
+| Contenedor | Distroless Debian 13, usuario `nonroot`, sin shell; Trivy sin hallazgos HIGH/CRITICAL al 2026-12-15 |
+| Indexación | `robots.txt` solo permite indexar con `APP_ENV=production` |
+
+La CSP admite `'unsafe-inline'` en scripts porque el prerenderizado parcial inserta scripts de hidratación en línea; usar *nonces* obligaría a renderizar todo por solicitud. Se compensa con `default-src 'self'` y la ausencia de orígenes externos.
+
+## 6. Estado en memoria y escalado
+
+Con `COMMERCE_PROVIDER=seed` los pedidos, y con `PAYMENT_PROVIDER=mock` las transacciones, viven en la memoria del proceso. Por eso staging corre con **una sola instancia** (`--max-instances 1`). Con Odoo y un proveedor de QR real el servicio no guarda estado y escala horizontalmente; el límite de solicitudes por IP es por instancia (protección básica: el WAF queda como opción, CR-09).
+
+## 7. Calidad
+
+| Verificación | Comando | Resultado al 2026-12-15 |
+|---|---|---|
+| Tipos + lint | `npm run lint` | sin errores |
+| Pruebas + cobertura | `npm test -- --run --coverage` | 55 pruebas; cobertura de líneas > 85 % (mínimo 70 %) |
+| Compilación | `npm run build` | 27 rutas |
+| Extremo a extremo | Playwright: tienda → producto → carrito → pago → QR → pago simulado | sin errores de consola, también contra el contenedor |
+| Imagen | Hadolint (umbral warning), Trivy (HIGH/CRITICAL) | sin hallazgos |

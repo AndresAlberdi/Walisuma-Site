@@ -25,6 +25,11 @@ const CSP = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // La imagen corre en Debian (glibc, x64): las variantes musl y wasm32 de sharp
+  // que el rastreo copia no se usan nunca y suman ~27 MB.
+  outputFileTracingExcludes: {
+    "*": ["node_modules/@img/sharp-libvips-linuxmusl-*/**", "node_modules/@img/sharp-linuxmusl-*/**", "node_modules/@img/sharp-wasm32/**"],
+  },
   // Mismas URLs que WordPress (con barra final) para conservar el posicionamiento al migrar el DNS.
   trailingSlash: true,
   poweredByHeader: false,

@@ -30,8 +30,18 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# variables de entorno: nunca se versionan (solo la plantilla)
 .env*
+!.env.example
+
+# estándar DevSecOps: informes locales, claves y planes
+.security-reports/
+.deploy-log/
+*.pem
+*.key
+*TOKEN*.txt
+*-sa-key*.json
+tfplan*
 
 # vercel
 .vercel
