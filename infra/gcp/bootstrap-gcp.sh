@@ -20,7 +20,7 @@
 #
 # Uso:
 #   infra/gcp/bootstrap-gcp.sh --project ID --ambiente staging|production
-#       [--region us-central1] [--servicio walisuma-site] [--site-url URL]
+#       [--region us-east1] [--servicio walisuma-site] [--site-url URL]
 #       [--max-instancias N] [--min-instancias N] [--con-odoo]
 #       [--odoo-url URL --odoo-db DB --odoo-pricelist-id N
 #        --odoo-category-model product.public.category|product.category]
@@ -36,7 +36,7 @@
 set -euo pipefail
 
 SCRIPT_VERSION="1.0"
-PROYECTO="" AMBIENTE="" REGION="us-central1" SERVICIO="walisuma-site" SITE_URL=""
+PROYECTO="" AMBIENTE="" REGION="us-east1" SERVICIO="walisuma-site" SITE_URL=""
 MAX_INST="" MIN_INST="0" CON_ODOO=0 SIMULAR=0 SI=0
 ODOO_URL="" ODOO_DB="" ODOO_PRICELIST_ID="" ODOO_CATEGORY_MODEL="product.public.category"
 REPO_AR="apps"
