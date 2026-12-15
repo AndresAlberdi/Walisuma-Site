@@ -1,6 +1,6 @@
 # walisuma-site — memoria del proyecto para Claude Code
 
-Estándar DevSecOps v2.0 (2026-08-24). Stack: `node-cloudrun` · Proveedor: `cloudrun` · Modo: `B0` · Estándar local: `/home/andres-alberdi/SeguridadGeneral`
+Estándar DevSecOps v2.0 (2026-08-24). Stack: `node-cloudrun` · Proveedor: `cloudrun` · Modo: `A` · Estándar local: `/home/andres-alberdi/SeguridadGeneral`
 
 ## Descripción
 

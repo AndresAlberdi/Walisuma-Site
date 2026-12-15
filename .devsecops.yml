@@ -2,9 +2,7 @@
 # convenciones: 00-gobernanza/00-convenciones.md; generado por bootstrap-repo.sh v2.15)
 version: 1
 proyecto: walisuma-site
-modo: B0            # A | B | B0 (ver 00-gobernanza/03-ambientes-modos-y-aprobaciones.md)
-fecha_modo: "2026-12-15"   # obligatoria en B0: controla el límite de 30 días del modo transitorio
-aprobadores: [AndresAlberdi]  # logins de GitHub autorizados al workflow_dispatch de producción
+modo: A             # A | B | B0 (ver 00-gobernanza/03-ambientes-modos-y-aprobaciones.md); repositorio público
 cobertura_minima: 70
 componentes:
   - nombre: walisuma-site
