@@ -1,6 +1,6 @@
 # =============================================================================
 # codeql.yml — SAST avanzado con CodeQL (solo Modo A público o Modo B con GHAS)
-# Versión: 2.3 | Fecha: 2026-12-04
+# Versión: 2.4 | Fecha: 2026-12-15
 # -----------------------------------------------------------------------------
 # Por qué está separado de ci-*.yml: CodeQL solo funciona gratis en repositorios
 # públicos o con licencia "GitHub Code Security" (Modo B). En Modo B0 (privado
@@ -117,6 +117,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Dependency review
+        id: revision
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
+
+      - name: Explicar el fallo de la revisión de dependencias
+        if: failure() && steps.revision.outcome == 'failure'
+        run: |
+          echo "::error::La revisión de dependencias falló. Si el motivo es un 403 («Dependency review is not supported on this repository»), la causa habitual es el Dependency graph desactivado: actívelo en Settings → Code security → Dependency graph y vuelva a ejecutar el job. Si el motivo es una vulnerabilidad high o critical, revise el resumen del paso anterior."

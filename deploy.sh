@@ -2,7 +2,7 @@
 # ==============================================================================
 # deploy.sh v2 — Despliegue manual gobernado por el estándar DevSecOps
 # ==============================================================================
-# Versión: 2.4 | Fecha: 2026-12-04
+# Versión: 2.5 | Fecha: 2026-12-15
 # Documentos relacionados: 00-gobernanza/01-politica-cicd-devsecops.md,
 #   00-gobernanza/02-flujo-git-y-versionado.md, 01-seguridad/05-checklist-pase-a-produccion.md,
 #   02-pipelines/README.md, 03-scripts/security-local.sh
@@ -57,7 +57,7 @@ set -Eeuo pipefail
 # ------------------------------------------------------------------------------
 # Constantes y estado global
 # ------------------------------------------------------------------------------
-readonly SCRIPT_VERSION="2.4"
+readonly SCRIPT_VERSION="2.5"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly MANIFIESTO=".devsecops.yml"
@@ -824,7 +824,7 @@ desplegar_cloudrun() {
     --region "$C_REGION" \
     --project "$C_PROYECTO" \
     --platform managed \
-    --set-env-vars "APP_ENV=$AMBIENTE_MANIFIESTO" \
+    --update-env-vars "APP_ENV=$AMBIENTE_MANIFIESTO" \
     --quiet || die 7 "gcloud run deploy falló en '$C_NOMBRE'"
   if [[ -z "$C_URL" && "$DRY_RUN" -eq 0 ]]; then
     C_URL="$(gcloud run services describe "$C_SERVICIO" --region "$C_REGION" --project "$C_PROYECTO" --format='value(status.url)' 2>/dev/null || true)"
