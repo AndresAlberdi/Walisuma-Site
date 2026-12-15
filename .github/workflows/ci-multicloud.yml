@@ -1,6 +1,6 @@
 # =============================================================================
 # ci-multicloud.yml — Pipeline dirigido por el manifiesto .devsecops.yml
-# Versión: 2.22 | Fecha: 2026-12-10
+# Versión: 2.23 | Fecha: 2026-12-15
 # -----------------------------------------------------------------------------
 # Para monorepos o proyectos con varios componentes en distintas nubes
 # (p. ej. web en Firebase + api en Cloud Run + infra en OCI). Lee el manifiesto
@@ -508,8 +508,7 @@ jobs:
         env:
           PROVEEDOR: ${{ matrix.componente.proveedor }}
           NOMBRE: ${{ matrix.componente.nombre }}
-          # D4: `region` y `repositorio` del manifiesto con respaldo en vars (la imagen vive en
-          # el registro de staging; producción la lee de ahí para verificar la firma)
+          # D4: `repositorio` del manifiesto con respaldo en vars
           GAR: ${{ matrix.componente.staging.region || vars.GCP_REGION }}-docker.pkg.dev/${{ matrix.componente.staging.proyecto }}/${{ matrix.componente.staging.repositorio || vars.ARTIFACT_REGISTRY_REPO }}
           ECR_REPO: ${{ matrix.componente.staging.repositorio || vars.ECR_REPOSITORY }}
         run: |
