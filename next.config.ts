@@ -44,12 +44,19 @@ const nextConfig: NextConfig = {
     },
   },
   images: {
-    formats: ["image/avif", "image/webp"],
+    // Las fotos se convierten en el servidor (1 vCPU, 512 MiB). AVIF agota esa memoria con
+    // pocas fotos a la vez y el contenedor muere: solo WebP. Ninguna foto del sitio supera
+    // ~1.900 px de ancho, así que 2048 y 3840 px solo sumaban trabajo; 750 y 1080 px se
+    // cubren con 828 y 1200.
+    formats: ["image/webp"],
+    deviceSizes: [640, 828, 1200, 1920],
     localPatterns: [
       { pathname: "/media/**", search: "" },
       { pathname: "/api/media/**", search: "" },
     ],
     minimumCacheTTL: 2678400,
+    // En Cloud Run los archivos escritos ocupan la memoria de la instancia.
+    maximumDiskCacheSize: 64 * 1024 * 1024,
   },
   async redirects() {
     return [
