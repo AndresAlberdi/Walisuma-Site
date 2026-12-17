@@ -16,7 +16,7 @@ componentes:
     ambientes:
       staging:
         proyecto: walisuma-site-staging
-        url: https://walisuma-site-pendiente.us-east1.run.app   # PENDIENTE: URL real que imprime infra/gcp/bootstrap-gcp.sh
+        url: https://walisuma-site-pnequ4cota-ue.a.run.app
         region: us-east1
         servicio: walisuma-site
         repositorio: apps
