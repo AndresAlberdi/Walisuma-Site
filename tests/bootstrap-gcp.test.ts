@@ -1,0 +1,107 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+/**
+ * Ejecuta infra/gcp/bootstrap-gcp.sh con un `gcloud` falso: ninguna prueba llega a GCP.
+ * El falso registra cada llamada y responde a los `describe` según FALLO_SECRETO y FALLO_SERVICIO.
+ */
+const SCRIPT = path.resolve(import.meta.dirname, "../infra/gcp/bootstrap-gcp.sh");
+
+const GCLOUD_FALSO = `#!/usr/bin/env bash
+echo "$*" >> "$REGISTRO"
+fallar() {
+  case "$1" in
+    no_existe) echo "ERROR: (gcloud) NOT_FOUND: not found." >&2; exit 1 ;;
+    sin_servicio) echo "ERROR: (gcloud.run.services.describe) Cannot find service [x]" >&2; exit 1 ;;
+    permiso) echo "ERROR: (gcloud) PERMISSION_DENIED: denied (or it may not exist)." >&2; exit 1 ;;
+    api_deshabilitada) echo "ERROR: (gcloud) PERMISSION_DENIED: API has not been used in project 1 before or it is disabled. reason: SERVICE_DISABLED" >&2; exit 1 ;;
+    transitorio)
+      if [[ ! -e "$REGISTRO.fallo" ]]; then touch "$REGISTRO.fallo"; echo "ERROR: UNAVAILABLE" >&2; exit 1; fi ;;
+  esac
+}
+case "$*" in
+  "auth list"*) echo "prueba@example.com" ;;
+  "secrets describe"*) fallar "$FALLO_SECRETO" ;;
+  "secrets create"*) cat >/dev/null ;;
+  "run services describe"*"status.url"*) echo "https://prueba.example.com" ;;
+  "run services describe"*) fallar "$FALLO_SERVICIO" ;;
+  "artifacts repositories describe"*"immutableTags"*) echo "True" ;;
+esac
+exit 0
+`;
+
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "bootstrap-"));
+  writeFileSync(path.join(dir, "gcloud"), GCLOUD_FALSO);
+  chmodSync(path.join(dir, "gcloud"), 0o755);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function correr(fallos: { secreto?: string; servicio?: string } = {}, modo = "--si") {
+  const registro = path.join(dir, "registro");
+  const r = spawnSync("bash", [SCRIPT, "--project", "proyecto-prueba", "--ambiente", "staging", modo], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      REGISTRO: registro,
+      ESPERA_REINTENTO: "0",
+      FALLO_SECRETO: fallos.secreto ?? "",
+      FALLO_SERVICIO: fallos.servicio ?? "",
+    },
+  });
+  const llamadas = existsSync(registro) ? readFileSync(registro, "utf8").split("\n") : [];
+  return { ...r, con: (inicio: string) => llamadas.filter((l) => l.startsWith(inicio)) };
+}
+
+describe("bootstrap-gcp.sh: existencia de recursos", () => {
+  it("no toca los secretos ni la imagen si todo existe", () => {
+    const r = correr();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.con("secrets create")).toHaveLength(0);
+    expect(r.con("secrets versions add")).toHaveLength(0);
+    expect(r.con("run deploy")).toHaveLength(0);
+  });
+
+  it("crea los tres secretos y el servicio cuando Google confirma que no existen", () => {
+    const r = correr({ secreto: "no_existe", servicio: "sin_servicio" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.con("secrets create")).toHaveLength(3);
+    expect(r.con("run deploy")).toHaveLength(1);
+  });
+
+  it("reintenta un fallo transitorio sin rotar el secreto", () => {
+    const r = correr({ secreto: "transitorio" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.con("secrets create")).toHaveLength(0);
+    expect(r.con("secrets versions add")).toHaveLength(0);
+  });
+
+  it("se detiene, sin crear ni rotar, si no puede consultar un secreto", () => {
+    const r = correr({ secreto: "permiso" });
+    expect(r.status).toBe(3);
+    expect(r.con("secrets create")).toHaveLength(0);
+    expect(r.con("secrets versions add")).toHaveLength(0);
+    expect(r.con("run ")).toHaveLength(0);
+  });
+
+  it("se detiene, sin desplegar la imagen provisional, si no puede consultar el servicio", () => {
+    const r = correr({ servicio: "permiso" });
+    expect(r.status).toBe(3);
+    expect(r.con("run deploy")).toHaveLength(0);
+  });
+
+  it("en simulación muestra el plan de un proyecto nuevo con las API sin habilitar, sin escribir", () => {
+    const r = correr({ secreto: "api_deshabilitada", servicio: "api_deshabilitada" }, "--simular");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("[simulación] gcloud secrets create walisuma-order-token-secret");
+    expect(r.stdout).toContain("[simulación] gcloud run deploy walisuma-site");
+    expect(r.con("secrets create")).toHaveLength(0);
+    expect(r.con("run deploy")).toHaveLength(0);
+  });
+});
