@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { construirConfig } from "@/lib/config";
 import { formatoBob, formatoRangoUsd, formatoUsd, usdABob } from "@/lib/currency";
+import { limitar } from "@/lib/http";
 import { ipCliente, permitir } from "@/lib/security/rate-limit";
 import { tokenOrden, tokenOrdenValido } from "@/lib/security/token";
 
@@ -83,7 +84,29 @@ describe("seguridad", () => {
   });
 
   it("obtiene la IP del cliente", () => {
-    expect(ipCliente(new Headers({ "x-forwarded-for": "200.87.1.1, 10.0.0.1" }))).toBe("200.87.1.1");
+    expect(ipCliente(new Headers({ "x-forwarded-for": "200.87.1.1" }))).toBe("200.87.1.1");
     expect(ipCliente(new Headers())).toBe("desconocida");
+    expect(ipCliente(new Headers({ "x-forwarded-for": "203.0.113.1,  200.87.1.1 " }))).toBe("200.87.1.1");
+    expect(ipCliente(new Headers({ "x-forwarded-for": "203.0.113.1," }))).toBe("desconocida");
+  });
+
+  it.each([
+    ["2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64"],
+    ["2001:0DB8:0001:0002:1:2:3:4", "2001:db8:1:2::/64"],
+    ["2001:db8::1", "2001:db8:0:0::/64"],
+    ["::1", "0:0:0:0::/64"],
+    ["::ffff:200.87.1.1", "200.87.1.1"],
+  ])("agrupa IPv6 por red /64: %s", (ip, esperado) => {
+    expect(ipCliente(new Headers({ "x-forwarded-for": ip }))).toBe(esperado);
+  });
+
+  it("no deja evadir el límite enviando un X-Forwarded-For propio", () => {
+    // Cloud Run agrega la IP real al final de lo que haya enviado el visitante.
+    const ambito = `evasion-${Math.random()}`;
+    const solicitud = (falsa: string) =>
+      new Request("https://walisuma.test/", { headers: { "x-forwarded-for": `${falsa}, 200.87.1.1` } });
+    expect(limitar(solicitud("203.0.113.1"), ambito, 2, 60_000)).toBe(true);
+    expect(limitar(solicitud("203.0.113.2"), ambito, 2, 60_000)).toBe(true);
+    expect(limitar(solicitud("203.0.113.3"), ambito, 2, 60_000)).toBe(false);
   });
 });
