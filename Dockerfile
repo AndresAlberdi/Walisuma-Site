@@ -31,8 +31,14 @@ RUN npm run build
 
 FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533
 WORKDIR /app
+# MALLOC_ARENA_MAX: sin él, glibc retiene la memoria que usa sharp al convertir fotos y el
+# contenedor supera los 512 MiB de Cloud Run bajo carga.
+# VIPS_CONCURRENCY: sharp limita cada foto a 1 hilo solo si MALLOC_ARENA_MAX no está definida;
+# al definirla hay que fijar el límite aquí, o usaría un hilo por cada núcleo que vea.
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
+    MALLOC_ARENA_MAX=2 \
+    VIPS_CONCURRENCY=1 \
     PORT=8080 \
     HOSTNAME=0.0.0.0
 COPY --from=compilacion --chown=nonroot:nonroot /app/.next/standalone ./
