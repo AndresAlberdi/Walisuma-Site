@@ -2,7 +2,7 @@
 # ==============================================================================
 # bootstrap-gcp.sh — Infraestructura de walisuma.bo en un proyecto de GCP
 # ==============================================================================
-# Versión: 1.0 | Fecha: 2026-12-15
+# Versión: 1.1 | Fecha: 2026-12-16
 #
 # Complementa a setup-oidc-gcp.sh del estándar DevSecOps (que crea la federación
 # WIF y la SA de despliegue). Este script crea, de forma idempotente, lo que la
@@ -31,11 +31,11 @@
 #
 # Requisitos: gcloud autenticado con una cuenta que administre el proyecto
 # (Owner, o Editor + Security Admin + Secret Manager Admin), openssl.
-# Códigos de salida: 0 ok · 2 uso · 3 prerrequisito ausente.
+# Códigos de salida: 0 ok · 2 uso · 3 prerrequisito ausente o recurso que no se pudo consultar.
 # ==============================================================================
 set -euo pipefail
 
-SCRIPT_VERSION="1.0"
+SCRIPT_VERSION="1.1"
 PROYECTO="" AMBIENTE="" REGION="us-east1" SERVICIO="walisuma-site" SITE_URL=""
 MAX_INST="" MIN_INST="0" CON_ODOO=0 SIMULAR=0 SI=0
 ODOO_URL="" ODOO_DB="" ODOO_PRICELIST_ID="" ODOO_CATEGORY_MODEL="product.public.category"
@@ -97,6 +97,23 @@ SA_EMAIL="${SA_NOMBRE}@${PROYECTO}.iam.gserviceaccount.com"
 SECRETOS_GENERADOS=(ORDER_TOKEN_SECRET PAYMENT_WEBHOOK_SECRET REVALIDATE_SECRET)
 nombre_secreto() { echo "walisuma-$(echo "$1" | tr '[:upper:]_' '[:lower:]-')"; }
 
+# Indica si un recurso existe: 0 existe, 1 Google confirma que no existe. Cualquier
+# otro fallo (red, permisos, API aún sin propagar) se reintenta y, si persiste,
+# detiene el script: tratarlo como «no existe» rotaría un secreto vigente o
+# volvería a desplegar la imagen provisional sobre un servicio en uso.
+existe() { # $@ comando «describe»
+  local error intento
+  for intento in 1 2 3; do
+    if error="$("$@" 2>&1 >/dev/null)"; then return 0; fi
+    if grep -qE 'NOT_FOUND:|Cannot find service' <<<"$error"; then return 1; fi
+    # En simulación las API pueden estar sin habilitar (proyecto nuevo): solo se muestra el plan.
+    if [[ "$SIMULAR" -eq 1 ]] && grep -qE 'SERVICE_DISABLED|has not been used in project|is not enabled' <<<"$error"; then return 1; fi
+    [[ "$intento" -eq 3 ]] || sleep "${ESPERA_REINTENTO:-10}"
+  done
+  echo "$error" >&2
+  die 3 "No se pudo comprobar si el recurso existe ($*). No se modificó; repita el script"
+}
+
 # Ejecuta un comando que escribe; en simulación solo lo muestra.
 ejecutar() {
   if [[ "$SIMULAR" -eq 1 ]]; then printf '   [simulación] %s\n' "$*"; return 0; fi
@@ -133,7 +150,7 @@ ejecutar gcloud services enable run.googleapis.com artifactregistry.googleapis.c
 ok "APIs habilitadas"
 
 info "Artifact Registry (AR-01, AR-02, AR-03)"
-if gcloud artifacts repositories describe "$REPO_AR" --location "$REGION" --project "$PROYECTO" >/dev/null 2>&1; then
+if existe gcloud artifacts repositories describe "$REPO_AR" --location "$REGION" --project "$PROYECTO"; then
   inmutable="$(gcloud artifacts repositories describe "$REPO_AR" --location "$REGION" --project "$PROYECTO" --format='value(dockerConfig.immutableTags)')"
   [[ "${inmutable,,}" == "true" ]] || echo "   ! El repositorio $REPO_AR existe sin etiquetas inmutables (AR-02): corríjalo en la consola"
   ok "Repositorio $REPO_AR ya existía"
@@ -154,7 +171,7 @@ ejecutar gcloud artifacts repositories set-cleanup-policies "$REPO_AR" --locatio
 ok "Limpieza: 30 versiones recientes; el resto se borra a los 30 días"
 
 info "SA de runtime (CR-01)"
-if gcloud iam service-accounts describe "$SA_EMAIL" --project "$PROYECTO" >/dev/null 2>&1; then
+if existe gcloud iam service-accounts describe "$SA_EMAIL" --project "$PROYECTO"; then
   ok "$SA_EMAIL ya existía"
 else
   ejecutar gcloud iam service-accounts create "$SA_NOMBRE" --project "$PROYECTO" \
@@ -163,20 +180,16 @@ else
 fi
 
 info "Secretos (CR-04): los valores no se muestran ni se escriben en disco"
+# Solo crea: nunca agrega una versión. Si el secreto ya existe, gcloud falla y el script se detiene.
 crear_secreto() { # $1 nombre del secreto; el valor llega por stdin
-  if gcloud secrets describe "$1" --project "$PROYECTO" >/dev/null 2>&1; then
-    if [[ "$SIMULAR" -eq 1 ]]; then printf '   [simulación] gcloud secrets versions add %s --data-file=-\n' "$1"; cat >/dev/null; return 0; fi
-    gcloud secrets versions add "$1" --project "$PROYECTO" --data-file=- >/dev/null
-  else
-    if [[ "$SIMULAR" -eq 1 ]]; then printf '   [simulación] gcloud secrets create %s --data-file=-\n' "$1"; cat >/dev/null; return 0; fi
-    gcloud secrets create "$1" --project "$PROYECTO" --replication-policy=automatic \
-      --labels=app=walisuma-site --data-file=- >/dev/null
-  fi
+  if [[ "$SIMULAR" -eq 1 ]]; then printf '   [simulación] gcloud secrets create %s --data-file=-\n' "$1"; cat >/dev/null; return 0; fi
+  gcloud secrets create "$1" --project "$PROYECTO" --replication-policy=automatic \
+    --labels=app=walisuma-site --data-file=- >/dev/null
 }
 SECRETOS_SERVICIO=()
 for var in "${SECRETOS_GENERADOS[@]}"; do
   s="$(nombre_secreto "$var")"
-  if gcloud secrets describe "$s" --project "$PROYECTO" >/dev/null 2>&1; then
+  if existe gcloud secrets describe "$s" --project "$PROYECTO"; then
     ok "$s ya existía (no se rota)"
   else
     openssl rand -base64 48 | tr -d '\n' | crear_secreto "$s"
@@ -186,7 +199,7 @@ for var in "${SECRETOS_GENERADOS[@]}"; do
 done
 if [[ "$CON_ODOO" -eq 1 ]]; then
   s="$(nombre_secreto ODOO_API_KEY)"
-  if gcloud secrets describe "$s" --project "$PROYECTO" >/dev/null 2>&1; then
+  if existe gcloud secrets describe "$s" --project "$PROYECTO"; then
     ok "$s ya existía (para rotarla: gcloud secrets versions add $s --data-file=-)"
   else
     read -rsp "Clave API de Odoo (no se muestra): " clave; echo
@@ -217,7 +230,7 @@ COMUNES=(--project "$PROYECTO" --region "$REGION" --service-account "$SA_EMAIL"
   --cpu 1 --memory 512Mi --concurrency 80 --timeout 60 --cpu-boost --execution-environment gen2
   --min-instances "$MIN_INST" --max-instances "$MAX_INST" --ingress all --quiet)
 
-if gcloud run services describe "$SERVICIO" --region "$REGION" --project "$PROYECTO" >/dev/null 2>&1; then
+if existe gcloud run services describe "$SERVICIO" --region "$REGION" --project "$PROYECTO"; then
   ejecutar gcloud run services update "$SERVICIO" "${COMUNES[@]}" --update-env-vars "$VARS" --update-secrets "$SECRETOS_CSV"
   ok "Servicio $SERVICIO actualizado (la imagen no cambia)"
 else
