@@ -96,6 +96,16 @@ describe("seguridad", () => {
     ["2001:db8::1", "2001:db8:0:0::/64"],
     ["::1", "0:0:0:0::/64"],
     ["::ffff:200.87.1.1", "200.87.1.1"],
+    ["::ffff:c857:101", "200.87.1.1"],
+    ["::FFFF:C857:0101", "200.87.1.1"],
+    ["0:0:0:0:0:ffff:200.87.1.1", "200.87.1.1"],
+    ["0:0:0:0:0:ffff:c857:101", "200.87.1.1"],
+    ["::200.87.1.1", "0:0:0:0::/64"],
+    ["::ffff:0:200.87.1.1", "0:0:0:0::/64"],
+    ["1::5:6:7:200.87.1.1", "1:0:0:5::/64"],
+    ["2001:db8:1:2:3:4:200.87.1.1", "2001:db8:1:2::/64"],
+    ["2001:db8::", "2001:db8:0:0::/64"],
+    ["::", "0:0:0:0::/64"],
   ])("agrupa IPv6 por red /64: %s", (ip, esperado) => {
     expect(ipCliente(new Headers({ "x-forwarded-for": ip }))).toBe(esperado);
   });
@@ -108,5 +118,13 @@ describe("seguridad", () => {
     expect(limitar(solicitud("203.0.113.1"), ambito, 2, 60_000)).toBe(true);
     expect(limitar(solicitud("203.0.113.2"), ambito, 2, 60_000)).toBe(true);
     expect(limitar(solicitud("203.0.113.3"), ambito, 2, 60_000)).toBe(false);
+  });
+
+  it("una IPv4 y su forma mapeada comparten el límite", () => {
+    const ambito = `mapeada-${Math.random()}`;
+    const solicitud = (ip: string) => new Request("https://walisuma.test/", { headers: { "x-forwarded-for": ip } });
+    expect(limitar(solicitud("200.87.1.1"), ambito, 2, 60_000)).toBe(true);
+    expect(limitar(solicitud("::ffff:c857:101"), ambito, 2, 60_000)).toBe(true);
+    expect(limitar(solicitud("0:0:0:0:0:ffff:200.87.1.1"), ambito, 2, 60_000)).toBe(false);
   });
 });
