@@ -42,10 +42,19 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function correr(fallos: { secreto?: string; servicio?: string } = {}, modo = "--si") {
+const ODOO = ["--con-odoo", "--odoo-url", "https://erp.example.com", "--odoo-db", "walisuma", "--odoo-pricelist-id", "1"];
+const CLAVE = "k".repeat(40);
+
+function correr(
+  fallos: { secreto?: string; servicio?: string; version?: string } = {},
+  modo = "--si",
+  extra: string[] = [],
+  entrada = "",
+) {
   const registro = path.join(dir, "registro");
-  const r = spawnSync("bash", [SCRIPT, "--project", "proyecto-prueba", "--ambiente", "staging", modo], {
+  const r = spawnSync("bash", [SCRIPT, "--project", "proyecto-prueba", "--ambiente", "staging", modo, ...extra], {
     encoding: "utf8",
+    input: entrada,
     env: {
       ...process.env,
       PATH: `${dir}:${process.env.PATH}`,
@@ -53,10 +62,15 @@ function correr(fallos: { secreto?: string; servicio?: string } = {}, modo = "--
       ESPERA_REINTENTO: "0",
       FALLO_SECRETO: fallos.secreto ?? "",
       FALLO_SERVICIO: fallos.servicio ?? "",
+      VERSION_SECRETO: fallos.version ?? "ENABLED",
     },
   });
   const llamadas = existsSync(registro) ? readFileSync(registro, "utf8").split("\n") : [];
-  return { ...r, con: (inicio: string) => llamadas.filter((l) => l.startsWith(inicio)) };
+  return {
+    ...r,
+    llamadas,
+    con: (inicio: string) => llamadas.filter((l) => l.startsWith(inicio)),
+  };
 }
 
 describe("bootstrap-gcp.sh: existencia de recursos", () => {
@@ -103,5 +117,30 @@ describe("bootstrap-gcp.sh: existencia de recursos", () => {
     expect(r.stdout).toContain("[simulación] gcloud run deploy walisuma-site");
     expect(r.con("secrets create")).toHaveLength(0);
     expect(r.con("run deploy")).toHaveLength(0);
+  });
+
+  it("en simulación con Odoo no pide la clave y termina sin terminal", () => {
+    const r = correr({ secreto: "no_existe", servicio: "sin_servicio" }, "--simular", ODOO);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("[simulación] gcloud secrets create walisuma-odoo-api-key");
+    expect(r.stdout).toContain("se pediría la clave API de Odoo");
+    expect(r.stdout).toContain("COMMERCE_PROVIDER=odoo");
+    expect(r.con("secrets create")).toHaveLength(0);
+  });
+
+  it("con Odoo crea cuatro secretos y no deja la clave en el registro ni en la salida", () => {
+    const r = correr({ secreto: "no_existe", servicio: "sin_servicio" }, "--si", ODOO, `${CLAVE}\n`);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.con("secrets create")).toHaveLength(4);
+    expect(r.llamadas.join("\n")).not.toContain(CLAVE);
+    expect(r.stdout + r.stderr).not.toContain(CLAVE);
+  });
+
+  it("con Odoo y sin poder leer la clave termina con mensaje y código 2, sin crear su secreto", () => {
+    const r = correr({ secreto: "no_existe", servicio: "sin_servicio" }, "--si", ODOO, "");
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("No se pudo leer la clave API de Odoo");
+    expect(r.con("secrets create walisuma-odoo-api-key")).toHaveLength(0);
+    expect(r.con("run ")).toHaveLength(0);
   });
 });

@@ -121,9 +121,9 @@ ejecutar() {
 }
 
 if [[ "$CON_ODOO" -eq 1 ]]; then
-  [[ -n "$ODOO_URL" ]] || read -rp "URL de Odoo (https://...): " ODOO_URL
-  [[ -n "$ODOO_DB" ]] || read -rp "Base de datos de Odoo: " ODOO_DB
-  [[ -n "$ODOO_PRICELIST_ID" ]] || read -rp "Id de la lista de precios en USD: " ODOO_PRICELIST_ID
+  [[ -n "$ODOO_URL" ]] || read -rp "URL de Odoo (https://...): " ODOO_URL || true
+  [[ -n "$ODOO_DB" ]] || read -rp "Base de datos de Odoo: " ODOO_DB || true
+  [[ -n "$ODOO_PRICELIST_ID" ]] || read -rp "Id de la lista de precios en USD: " ODOO_PRICELIST_ID || true
   [[ "$ODOO_URL" =~ ^https://[^[:space:],]+$ ]] || die 2 "ODOO_URL debe empezar con https:// (sin espacios ni comas)"
   [[ "$ODOO_DB" =~ ^[A-Za-z0-9_.-]+$ ]] || die 2 "Nombre de base de datos no válido"
   [[ "$ODOO_PRICELIST_ID" =~ ^[0-9]+$ ]] || die 2 "ODOO_PRICELIST_ID debe ser numérico"
@@ -186,6 +186,15 @@ crear_secreto() { # $1 nombre del secreto; el valor llega por stdin
   gcloud secrets create "$1" --project "$PROYECTO" --replication-policy=automatic \
     --labels=app=walisuma-site --data-file=- >/dev/null
 }
+# Deja en CLAVE_ODOO la clave leída sin eco; en simulación no la pide.
+leer_clave_odoo() {
+  CLAVE_ODOO=""
+  if [[ "$SIMULAR" -eq 1 ]]; then echo "   [simulación] se pediría la clave API de Odoo (sin eco)"; return 0; fi
+  read -rsp "Clave API de Odoo (no se muestra): " CLAVE_ODOO || [[ -n "$CLAVE_ODOO" ]] \
+    || die 2 "No se pudo leer la clave API de Odoo: ejecute el script en una terminal"
+  echo
+  [[ ${#CLAVE_ODOO} -ge 16 ]] || die 2 "La clave de Odoo parece incompleta (mínimo 16 caracteres)"
+}
 SECRETOS_SERVICIO=()
 for var in "${SECRETOS_GENERADOS[@]}"; do
   s="$(nombre_secreto "$var")"
@@ -202,9 +211,8 @@ if [[ "$CON_ODOO" -eq 1 ]]; then
   if existe gcloud secrets describe "$s" --project "$PROYECTO"; then
     ok "$s ya existía (para rotarla: gcloud secrets versions add $s --data-file=-)"
   else
-    read -rsp "Clave API de Odoo (no se muestra): " clave; echo
-    [[ ${#clave} -ge 16 ]] || die 2 "La clave de Odoo parece incompleta (mínimo 16 caracteres)"
-    printf '%s' "$clave" | crear_secreto "$s"; unset clave
+    leer_clave_odoo
+    printf '%s' "$CLAVE_ODOO" | crear_secreto "$s"; unset CLAVE_ODOO
     ok "$s creado"
   fi
   SECRETOS_SERVICIO+=("ODOO_API_KEY=${s}:latest")
