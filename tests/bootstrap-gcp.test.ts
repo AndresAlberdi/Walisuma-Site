@@ -24,6 +24,13 @@ fallar() {
 }
 case "$*" in
   "auth list"*) echo "prueba@example.com" ;;
+  "secrets versions list"*)
+    case "$VERSION_SECRETO" in
+      sin) ;;
+      error) echo "ERROR: (gcloud) PERMISSION_DENIED: denied." >&2; exit 1 ;;
+      *) echo "$VERSION_SECRETO" ;;
+    esac ;;
+  "secrets versions add"*) cat >/dev/null ;;
   "secrets describe"*) fallar "$FALLO_SECRETO" ;;
   "secrets create"*) cat >/dev/null ;;
   "run services describe"*"status.url"*) echo "https://prueba.example.com" ;;
@@ -142,5 +149,44 @@ describe("bootstrap-gcp.sh: existencia de recursos", () => {
     expect(r.stderr).toContain("No se pudo leer la clave API de Odoo");
     expect(r.con("secrets create walisuma-odoo-api-key")).toHaveLength(0);
     expect(r.con("run ")).toHaveLength(0);
+  });
+
+  it("agrega la primera versión a un secreto existente sin versiones", () => {
+    const r = correr({ version: "sin" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.con("secrets versions add")).toHaveLength(3);
+    expect(r.con("secrets create")).toHaveLength(0);
+    expect(r.stdout).toContain("existía sin versiones");
+  });
+
+  it("en simulación muestra la versión que agregaría, sin escribir", () => {
+    const r = correr({ version: "sin" }, "--simular");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("[simulación] gcloud secrets versions add walisuma-order-token-secret");
+    expect(r.con("secrets versions add")).toHaveLength(0);
+  });
+
+  it("se detiene si la última versión está deshabilitada", () => {
+    const r = correr({ version: "DISABLED" });
+    expect(r.status).toBe(3);
+    expect(r.stderr).toContain("DISABLED");
+    expect(r.con("secrets versions add")).toHaveLength(0);
+    expect(r.con("run ")).toHaveLength(0);
+  });
+
+  it("se detiene, sin crear ni agregar, si no puede consultar las versiones", () => {
+    const r = correr({ version: "error" });
+    expect(r.status).toBe(3);
+    expect(r.con("secrets create")).toHaveLength(0);
+    expect(r.con("secrets versions add")).toHaveLength(0);
+    expect(r.con("run ")).toHaveLength(0);
+  });
+
+  it("con Odoo, un secreto sin versiones de la clave recibe la clave leída", () => {
+    const r = correr({ version: "sin" }, "--si", ODOO, `${CLAVE}\n`);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.con("secrets versions add")).toHaveLength(4);
+    expect(r.con("secrets versions add walisuma-odoo-api-key")).toHaveLength(1);
+    expect(r.llamadas.join("\n")).not.toContain(CLAVE);
   });
 });

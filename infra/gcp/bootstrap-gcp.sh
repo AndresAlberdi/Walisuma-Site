@@ -2,7 +2,7 @@
 # ==============================================================================
 # bootstrap-gcp.sh — Infraestructura de walisuma.bo en un proyecto de GCP
 # ==============================================================================
-# Versión: 1.1 | Fecha: 2026-12-16
+# Versión: 1.2 | Fecha: 2026-12-22
 #
 # Complementa a setup-oidc-gcp.sh del estándar DevSecOps (que crea la federación
 # WIF y la SA de despliegue). Este script crea, de forma idempotente, lo que la
@@ -12,7 +12,8 @@
 #   - SA de runtime dedicada sin roles de proyecto (CR-01).
 #   - Secretos generados aquí, sin mostrarse (ORDER_TOKEN_SECRET,
 #     PAYMENT_WEBHOOK_SECRET, REVALIDATE_SECRET) y, con --con-odoo, ODOO_API_KEY
-#     leída sin eco; acceso solo de la SA de runtime a cada secreto (CR-04).
+#     leída sin eco; acceso solo de la SA de runtime a cada secreto (CR-04). Un
+#     secreto existente sin versiones recibe su primera versión; nunca se rota uno vigente.
 #   - Servicio de Cloud Run con una imagen provisional, variables no secretas,
 #     secretos, límites de escala (CR-08) y acceso público (sitio web).
 # El pipeline reemplaza después la imagen; las variables y los límites que fija
@@ -35,7 +36,7 @@
 # ==============================================================================
 set -euo pipefail
 
-SCRIPT_VERSION="1.1"
+SCRIPT_VERSION="1.2"
 PROYECTO="" AMBIENTE="" REGION="us-east1" SERVICIO="walisuma-site" SITE_URL=""
 MAX_INST="" MIN_INST="0" CON_ODOO=0 SIMULAR=0 SI=0
 ODOO_URL="" ODOO_DB="" ODOO_PRICELIST_ID="" ODOO_CATEGORY_MODEL="product.public.category"
@@ -180,11 +181,29 @@ else
 fi
 
 info "Secretos (CR-04): los valores no se muestran ni se escriben en disco"
-# Solo crea: nunca agrega una versión. Si el secreto ya existe, gcloud falla y el script se detiene.
+# Crea el secreto si no existe; a uno existente sin versiones solo le agrega la primera.
+# Nunca rota uno vigente. Si la última versión está deshabilitada o destruida, se detiene.
 crear_secreto() { # $1 nombre del secreto; el valor llega por stdin
   if [[ "$SIMULAR" -eq 1 ]]; then printf '   [simulación] gcloud secrets create %s --data-file=-\n' "$1"; cat >/dev/null; return 0; fi
   gcloud secrets create "$1" --project "$PROYECTO" --replication-policy=automatic \
     --labels=app=walisuma-site --data-file=- >/dev/null
+}
+agregar_version() { # $1 nombre del secreto; el valor llega por stdin
+  if [[ "$SIMULAR" -eq 1 ]]; then printf '   [simulación] gcloud secrets versions add %s --data-file=-\n' "$1"; cat >/dev/null; return 0; fi
+  gcloud secrets versions add "$1" --project "$PROYECTO" --data-file=- >/dev/null
+}
+# Deja en ESTADO_SECRETO «vigente», «sin-versiones» o «no-existe». Se detiene si la última
+# versión (la que lee «:latest») está deshabilitada o destruida: decidirlo es de una persona.
+revisar_secreto() { # $1 nombre del secreto
+  if ! existe gcloud secrets describe "$1" --project "$PROYECTO"; then ESTADO_SECRETO="no-existe"; return 0; fi
+  local ultima
+  ultima="$(gcloud secrets versions list "$1" --project "$PROYECTO" --sort-by=~createTime --limit=1 --format='value(state)')" \
+    || die 3 "No se pudieron consultar las versiones de $1. No se modificó; repita el script"
+  case "$ultima" in
+    ENABLED) ESTADO_SECRETO="vigente" ;;
+    "") ESTADO_SECRETO="sin-versiones" ;;
+    *) die 3 "La última versión de $1 está $ultima y Cloud Run no podría leerla: habilítela o agregue una versión a mano (el script no rota secretos)" ;;
+  esac
 }
 # Deja en CLAVE_ODOO la clave leída sin eco; en simulación no la pide.
 leer_clave_odoo() {
@@ -198,23 +217,32 @@ leer_clave_odoo() {
 SECRETOS_SERVICIO=()
 for var in "${SECRETOS_GENERADOS[@]}"; do
   s="$(nombre_secreto "$var")"
-  if existe gcloud secrets describe "$s" --project "$PROYECTO"; then
-    ok "$s ya existía (no se rota)"
-  else
-    openssl rand -base64 48 | tr -d '\n' | crear_secreto "$s"
-    ok "$s creado con 48 bytes aleatorios"
-  fi
+  revisar_secreto "$s"
+  case "$ESTADO_SECRETO" in
+    vigente) ok "$s ya existía (no se rota)" ;;
+    sin-versiones)
+      openssl rand -base64 48 | tr -d '\n' | agregar_version "$s"
+      ok "$s existía sin versiones: se le agregó una con 48 bytes aleatorios" ;;
+    no-existe)
+      openssl rand -base64 48 | tr -d '\n' | crear_secreto "$s"
+      ok "$s creado con 48 bytes aleatorios" ;;
+  esac
   SECRETOS_SERVICIO+=("${var}=${s}:latest")
 done
 if [[ "$CON_ODOO" -eq 1 ]]; then
   s="$(nombre_secreto ODOO_API_KEY)"
-  if existe gcloud secrets describe "$s" --project "$PROYECTO"; then
-    ok "$s ya existía (para rotarla: gcloud secrets versions add $s --data-file=-)"
-  else
-    leer_clave_odoo
-    printf '%s' "$CLAVE_ODOO" | crear_secreto "$s"; unset CLAVE_ODOO
-    ok "$s creado"
-  fi
+  revisar_secreto "$s"
+  case "$ESTADO_SECRETO" in
+    vigente) ok "$s ya existía (para rotarla: gcloud secrets versions add $s --data-file=-)" ;;
+    sin-versiones)
+      leer_clave_odoo
+      printf '%s' "$CLAVE_ODOO" | agregar_version "$s"; unset CLAVE_ODOO
+      ok "$s existía sin versiones: se le agregó una con la clave leída" ;;
+    no-existe)
+      leer_clave_odoo
+      printf '%s' "$CLAVE_ODOO" | crear_secreto "$s"; unset CLAVE_ODOO
+      ok "$s creado" ;;
+  esac
   SECRETOS_SERVICIO+=("ODOO_API_KEY=${s}:latest")
 fi
 for par in "${SECRETOS_SERVICIO[@]}"; do
