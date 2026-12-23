@@ -1,10 +1,12 @@
 # =============================================================================
 # semgrep.yml — Reglas propias de Semgrep CE del estándar
-# Versión: 2.1 | Fecha: 2026-09-12 | Destino: .github/semgrep.yml
+# Versión: 2.2 | Fecha: 2026-12-22 | Destino: .github/semgrep.yml
 # -----------------------------------------------------------------------------
 # _reusable-security.yml las carga automáticamente si el archivo existe
 # (--config .github/semgrep.yml) además de p/ci, p/owasp-top-ten y p/secrets.
-# Severidad ERROR bloquea el pipeline; WARNING solo se reporta.
+# Severidad ERROR, HIGH o CRITICAL bloquea el pipeline; WARNING y menores solo se reportan.
+# Las reglas propias de cada repositorio van en .github/semgrep-propias.yml (opcional;
+# el estándar nunca lo copia ni lo sobrescribe), no en este archivo.
 # Probar localmente: semgrep scan --config .github/semgrep.yml --metrics=off .
 # =============================================================================
 rules:
