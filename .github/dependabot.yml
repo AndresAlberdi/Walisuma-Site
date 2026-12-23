@@ -11,7 +11,8 @@
 #   - Versiones mayores: en npm y pip quedan EXCLUIDAS (`ignore`) y se revisan
 #     una vez al mes, a mano, con notas de cambio, como fija la política
 #     (01-seguridad/04 §7.2). En github-actions, docker y terraform siguen
-#     llegando en PR individuales para revisarlos con cuidado.
+#     llegando en PR individuales para revisarlos con cuidado, salvo `node` en
+#     docker (ver ese bloque).
 #     Hasta la 2.0 este encabezado decía que las mayores llegaban siempre en
 #     PR individuales, lo contrario de la política; se corrigió el 2026-09-12.
 #   - OJO: el `ignore` también frena las actualizaciones de SEGURIDAD que
@@ -144,5 +145,13 @@ updates:
       default-days: 7
     open-pull-requests-limit: 3
     labels: [dependencias, docker, seguridad]
+    # Los saltos mayores de Node no se toman de Dependabot: propone subir solo
+    # la imagen de compilación del Dockerfile, mientras la de ejecución
+    # (distroless) y `engines` de package.json siguen en la versión anterior.
+    # Se suben a mano y juntos. Los parches y el digest de la misma versión
+    # mayor sí se siguen proponiendo.
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "chore(docker)"
