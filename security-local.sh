@@ -2,7 +2,7 @@
 # ==============================================================================
 # security-local.sh — Equivalente local de _reusable-security.yml
 # ==============================================================================
-# Versión: 2.14 | Fecha: 2026-12-11
+# Versión: 2.19 | Fecha: 2026-12-23
 # Documentos relacionados: 00-gobernanza/01-politica-cicd-devsecops.md (secciones 3.1, 6 y 8),
 #   02-pipelines/workflows/_reusable-security.yml, 02-pipelines/config/{gitleaks.toml,semgrep.yml,trivy.yaml}
 #
@@ -15,7 +15,7 @@
 # `seguridad-estatica` del pipeline: secretos (gitleaks), SAST (semgrep),
 # SCA (osv-scanner, npm/pnpm audit, pip-audit), IaC y Dockerfile (trivy, checkov).
 # Usa los mismos archivos de configuración que CI (.github/gitleaks.toml,
-# .github/semgrep.yml, .github/trivy.yaml) si existen, para que "en mi máquina pasaba" no ocurra.
+# .github/semgrep.yml, .github/semgrep-propias.yml, .github/trivy.yaml) si existen, para que "en mi máquina pasaba" no ocurra.
 #
 # Monorepos: los escáneres de composición analizan la raíz Y cada
 # `componentes[].ruta` del manifiesto, que es donde viven los lockfiles
@@ -58,11 +58,12 @@
 #   0  sin hallazgos por encima del umbral (o todos exceptuados)
 #   1  hay hallazgos ≥ umbral no exceptuados (BLOQUEA)
 #   2  uso incorrecto
-#   3  error de ejecución (dependencia faltante indispensable, ruta inválida)
+#   3  error de ejecución (dependencia faltante indispensable, ruta inválida,
+#      error de semgrep sin hallazgos que bloqueen)
 # ==============================================================================
 set -Eeuo pipefail
 
-readonly SCRIPT_VERSION="2.14"
+readonly SCRIPT_VERSION="2.19"
 readonly MANIFIESTO=".devsecops.yml"
 # Validador del manifiesto: el MISMO archivo que ejecuta el job `preparar` de
 # _reusable-security.yml. bootstrap-repo.sh lo copia desde
@@ -76,7 +77,7 @@ readonly TRIVY_VERSION="0.70.0"
 readonly OSV_SCANNER_VERSION="2.5.1"
 # Semgrep, Checkov y pip-audit se instalan con hashes desde los .txt que copia
 # bootstrap-repo.sh (generados en 02-pipelines/config/herramientas-python/).
-# Checkov es el de checkov-iac.txt (3.4.11, el de la imagen de checkov-action).
+# Checkov es el de checkov-iac.txt (3.4.14, el de la imagen de checkov-action).
 # Los .txt se buscan desde la raíz del repositorio de git (con respaldo al
 # directorio actual): la ayuda y --instalar no dependen de en qué subcarpeta se
 # invoque el script. HERRAMIENTAS_PY_REL es el nombre para los mensajes.
@@ -112,6 +113,7 @@ INFORME_DIR=""
 declare -a FALTANTES=()
 declare -a EJECUTADAS=()
 GUARDA_FALLO=0   # 1 si una guarda (pyproject de pip-audit) impidió analizar: el script termina con 3
+SEMGREP_FALLO=0  # 1 si semgrep terminó con error: el script termina con 3
 HAY_IAC=0   # hay archivos que activan el job iac de CI (checkov)
 # Directorios analizados (raíz + componentes del manifiesto) y, entre ellos,
 # los que tienen dependencias de cada ecosistema.
@@ -306,6 +308,73 @@ detectar_stack() {
 }
 
 # ------------------------------------------------------------------------------
+# validar_reglas_semgrep: la MISMA comprobación que hace el job `preparar` de CI.
+# Una regla propia con el mismo `id` que una del estándar anula esta última o le
+# baja la severidad, y dos reglas con el mismo `id` en un archivo se anulan entre sí
+# sin error (medido con semgrep 1.174.0): el análisis se detiene (código 3).
+# ------------------------------------------------------------------------------
+validar_reglas_semgrep() {
+  herramienta_activa semgrep || return 0
+  [[ -f .github/semgrep.yml || -f .github/semgrep-propias.yml ]] || return 0
+  if ! command -v python3 >/dev/null 2>&1; then
+    log_warn "python3 no disponible: no se validan las reglas de semgrep del repositorio (en CI sí se validan)"
+    return 0
+  fi
+  local rc=0
+  python3 - <<'PY' || rc=$?
+import collections, pathlib, sys
+try:
+    import yaml
+except ImportError:
+    sys.exit(2)
+
+PROPIAS = ".github/semgrep-propias.yml"
+ESTANDAR = ".github/semgrep.yml"
+
+def fallar(*mensajes, archivo=PROPIAS):
+    for mensaje in mensajes:
+        # El id viene del repositorio: sin caracteres de control en la salida.
+        mensaje = "".join(c if c.isprintable() else " " for c in mensaje)
+        print(f"[ERROR] {archivo}: {mensaje}", file=sys.stderr)
+    sys.exit(1)
+
+def reglas(ruta):
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            d = yaml.safe_load(f)
+    except (yaml.YAMLError, UnicodeDecodeError):
+        fallar("el archivo no es YAML válido.", archivo=ruta)
+    r = d.get("rules") if isinstance(d, dict) else None
+    return r if isinstance(r, list) else None
+
+def ids(ruta, lista):
+    cuenta = collections.Counter(str(r["id"]) for r in lista or [] if isinstance(r, dict) and "id" in r)
+    dobles = sorted(i for i, n in cuenta.items() if n > 1)
+    if dobles:
+        fallar(*(f"la regla {i} está repetida dentro del archivo; cada id debe ser único" for i in dobles),
+               archivo=ruta)
+    return set(cuenta)
+
+estandar = set()
+if pathlib.Path(ESTANDAR).is_file():
+    estandar = ids(ESTANDAR, reglas(ESTANDAR))
+if pathlib.Path(PROPIAS).is_file():
+    propias = reglas(PROPIAS)
+    if propias is None:
+        fallar("el archivo no tiene la lista rules.")
+    repetidos = sorted(ids(PROPIAS, propias) & estandar)
+    if repetidos:
+        fallar(*(f"la regla {i} repite un id del estándar; use el prefijo del proyecto" for i in repetidos))
+PY
+  case "$rc" in
+    0) return 0 ;;
+    2) log_warn "PyYAML no instalado: no se validan las reglas de semgrep del repositorio (en CI sí se validan)"
+       return 0 ;;
+    *) die 3 "Reglas de semgrep no válidas: no se analiza nada hasta corregirlas (el job \`preparar\` de CI falla con esto)." ;;
+  esac
+}
+
+# ------------------------------------------------------------------------------
 # Excepciones vigentes: genera desde .devsecops.yml los MISMOS artefactos que el
 # job `preparar` de _reusable-security.yml: .trivyignore.yaml, .gitleaksignore
 # y las listas para checkov (--skip-check), semgrep (--exclude-rule) y
@@ -329,6 +398,7 @@ validar_manifiesto() {
   # En CI este mismo caso FALLA el job: allí el repositorio siempre pasó por
   # bootstrap-repo.sh y el manifiesto se valida sí o sí. Aquí solo se avisa,
   # porque este script corre también en repositorios a medio equipar.
+  # Validador ausente: aquí solo se avisa y se sigue; en CI el mismo caso hace fallar el job.
   if [[ ! -f "$VALIDADOR_MANIFIESTO" ]]; then
     log_warn "Falta $VALIDADOR_MANIFIESTO: no se valida el manifiesto (en CI este caso falla el job)."
     log_warn "  Ejecute bootstrap-repo.sh para copiarlo."
@@ -675,21 +745,64 @@ correr_gitleaks() {
   registrar_ejecucion gitleaks "$INFORME_DIR/gitleaks.json"
 }
 
+# errores_semgrep <codigo> <json>: muestra los errors[] de semgrep y devuelve 1 si
+# la corrida no vale: código distinto de 0 y de 1 (1 = hay hallazgos) o algún error
+# con level error. Los avisos solo se muestran. Mismo criterio que el reusable.
+errores_semgrep() {
+  local codigo="$1" archivo="$2" rc=0
+  if command -v python3 >/dev/null 2>&1 && [[ -s "$archivo" ]]; then
+    python3 - "$archivo" <<'PY' || rc=1
+import json, sys
+
+def limpio(texto):
+    return "".join(c if c.isprintable() else " " for c in str(texto))
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        errores = json.load(f).get("errors") or []
+except (OSError, ValueError, AttributeError):
+    print("[ERROR] semgrep: el JSON de resultados no es legible.", file=sys.stderr)
+    sys.exit(1)
+fatales = 0
+for e in errores:
+    tipo = e.get("type")
+    if isinstance(tipo, list):
+        tipo = tipo[0] if tipo else ""
+    mensaje = e.get("message") or e.get("long_msg") or e.get("short_msg") or ""
+    fatal = e.get("level") == "error"
+    fatales += fatal
+    print(f"[{'ERROR' if fatal else 'WARN'}] semgrep {limpio(tipo)}: {limpio(mensaje)}", file=sys.stderr)
+sys.exit(1 if fatales else 0)
+PY
+  fi
+  [[ "$codigo" -eq 0 || "$codigo" -eq 1 ]] || rc=1
+  return "$rc"
+}
+
 correr_semgrep() {
   herramienta_activa semgrep || return 0
   log_seccion "semgrep (SAST)"
   disponible semgrep || { log_warn "semgrep no disponible: $(comando_instalacion semgrep)"; return 0; }
-  # Mismos rulesets que el workflow reusable; las reglas propias del proyecto en .github/semgrep.yml.
+  # Mismos rulesets que el workflow reusable; las reglas del estándar en .github/semgrep.yml y las propias
+  # del repositorio en .github/semgrep-propias.yml (opcional; el estándar nunca lo copia).
   local -a args=(scan --config p/ci --config p/owasp-top-ten --config p/secrets --json --metrics=off --quiet -o "$INFORME_DIR/semgrep.json")
   [[ -f .github/semgrep.yml ]] && args+=(--config .github/semgrep.yml)
+  [[ -f .github/semgrep-propias.yml ]] && args+=(--config .github/semgrep-propias.yml)
   # Excepciones vigentes del manifiesto: "--exclude-rule id ..."
   if [[ -n "$SEMGREP_EXCLUDE" ]]; then
     local -a excl=()
     read -r -a excl <<< "$SEMGREP_EXCLUDE"
     args+=("${excl[@]}")
   fi
-  semgrep "${args[@]}" . >"$INFORME_DIR/semgrep.log" 2>&1 || true   # devuelve 1 si hay hallazgos; se evalúan después
-  registrar_ejecucion semgrep "$INFORME_DIR/semgrep.json"
+  # Devuelve 1 si hay hallazgos, que se evalúan después; cualquier otro error no aprueba.
+  local rc=0
+  semgrep "${args[@]}" . >"$INFORME_DIR/semgrep.log" 2>&1 || rc=$?
+  if errores_semgrep "$rc" "$INFORME_DIR/semgrep.json"; then
+    registrar_ejecucion semgrep "$INFORME_DIR/semgrep.json"
+  else
+    SEMGREP_FALLO=1
+    no_ejecutada semgrep . "terminó con error (código $rc); revise semgrep.log"
+  fi
 }
 
 correr_osv() {
@@ -755,7 +868,7 @@ correr_checkov() {
   # (openapi, secrets…) y, como aquí sus hallazgos bloquean, daría bloqueos que
   # CI no tiene. --soft-fail solo evita que el código de salida corte el
   # script: el bloqueo lo decide la consolidación, con cualquier umbral.
-  # Omisión de worktrees anidados: Checkov 3.4.7 y 3.4.11 (filter_ignored_paths, en
+  # Omisión de worktrees anidados: Checkov 3.4.7, 3.4.11 y 3.4.14 (filter_ignored_paths, en
   # checkov/common/runners/base_runner.py) trata un patrón que empieza con «.»
   # como literal escapado y además prueba «p in full_path». La raíz del análisis
   # es relativa («./») en dockerfile, kubernetes y github_actions, y absoluta en
@@ -865,7 +978,8 @@ correr_pip_audit() {
   for d in "${DIRS_PYTHON[@]}"; do
     s="$(slug "$d")"
     json="$INFORME_DIR/pip-audit-$s.json"; log="${json%.json}.log"
-    local -a args=(-f json -o "$json" --progress-spinner off "${ign[@]}")
+    # --strict (igual que CI): si una dependencia no se puede auditar, pip-audit falla en vez de omitirla.
+    local -a args=(-f json -o "$json" --progress-spinner off --strict "${ign[@]}")
     if [[ -f "$d/uv.lock" ]]; then
       disponible uv || { log_warn "uv no disponible: $(comando_instalacion uv)"; continue; }
       fuente="$d/uv.lock"
@@ -999,10 +1113,12 @@ if isinstance(d, list):
             f"{x.get('File')}:{x.get('StartLine')}", x.get("Description", "Secreto detectado"),
             claves=(x.get("Fingerprint"),), ruta=x.get("File"), alcance="repo")
 
-# semgrep: ERROR -> HIGH, WARNING -> MEDIUM, INFO -> LOW
+# semgrep: ERROR -> HIGH, HIGH -> HIGH, CRITICAL -> CRITICAL, MEDIUM -> MEDIUM, WARNING -> MEDIUM,
+# LOW -> LOW, INFO -> LOW (en CI bloquean ERROR, HIGH y CRITICAL; aquí, lo que alcance el umbral)
 d = cargar("semgrep.json")
 if isinstance(d, dict):
-    mapa = {"ERROR": "HIGH", "WARNING": "MEDIUM", "INFO": "LOW"}
+    mapa = {"ERROR": "HIGH", "HIGH": "HIGH", "CRITICAL": "CRITICAL",
+            "MEDIUM": "MEDIUM", "WARNING": "MEDIUM", "LOW": "LOW", "INFO": "LOW"}
     for r in d.get("results", []):
         extra = r.get("extra", {})
         add("semgrep", r.get("check_id"), mapa.get(str(extra.get("severity", "")).upper(), "MEDIUM"),
@@ -1220,6 +1336,8 @@ if os.path.isfile(manifiesto):
         with open(manifiesto, encoding="utf-8") as f:
             m = yaml.safe_load(f) or {}
         seg = m.get("seguridad") or {}
+        # bloquear_en con MEDIUM o LOW baja el umbral local por debajo del de la línea de
+        # comandos (lo mismo que el CI con seguridad.bloquear_en); nunca lo sube.
         bloquear = [str(x).upper() for x in (seg.get("bloquear_en") or [])]
         if "MEDIUM" in bloquear and NIVEL[umbral] > NIVEL["MEDIUM"]:
             umbral = "MEDIUM"
@@ -1455,6 +1573,7 @@ main() {
   verificar_gancho_precommit
   detectar_stack
   validar_manifiesto
+  validar_reglas_semgrep
   generar_excepciones
   correr_gitleaks
   correr_semgrep
@@ -1496,6 +1615,9 @@ main() {
   if [[ $rc -eq 0 && "$GUARDA_FALLO" -eq 1 ]]; then
     # Un hallazgo bloqueante (rc 1) prevalece; sin él, un análisis incompleto no aprueba.
     log_error "Análisis incompleto: una guarda impidió auditar dependencias (ver arriba). No es una aprobación."
+    exit 3
+  elif [[ $rc -eq 0 && "$SEMGREP_FALLO" -eq 1 ]]; then
+    log_error "Análisis incompleto: semgrep terminó con error (ver arriba). No es una aprobación."
     exit 3
   elif [[ $rc -eq 0 ]]; then
     log_ok "Sin hallazgos por encima del umbral $UMBRAL"
