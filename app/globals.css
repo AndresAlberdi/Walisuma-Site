@@ -6,7 +6,8 @@
   --color-cafe: #47312f;
   --color-cafe-700: #5b413e;
   --color-cafe-100: #efe9e7;
-  --color-texto: #7a7a7a;
+  /* #7a7a7a de walisuma.bo oscurecido al mínimo que cumple WCAG AA (4,5:1) también sobre los paneles cafe-100. */
+  --color-texto: #707070;
   --color-tinta: #333333;
   --color-arena: #eeeeee;
   --color-terracota: #b5412f;
@@ -53,7 +54,7 @@
     @apply inline-flex items-center justify-center border border-white px-7 py-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-white transition-colors hover:bg-white hover:text-cafe;
   }
   .campo {
-    @apply w-full border-0 border-b border-linea bg-transparent px-0 py-2 text-tinta placeholder:text-texto/70 focus:border-cafe focus:outline-none focus:ring-0;
+    @apply w-full border-0 border-b border-linea bg-transparent px-0 py-2 text-tinta placeholder:text-texto focus:border-cafe focus:outline-none focus:ring-0;
   }
   .etiqueta {
     @apply text-[13px] text-texto;
