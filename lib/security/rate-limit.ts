@@ -33,18 +33,29 @@ export function permitir(clave: string, maximo: number, ventanaMs: number, ahora
  * cambiando la cabecera en cada solicitud. Si se antepone un balanceador HTTPS, este agrega
  * además su propia IP y hay que ajustar la posición (docs/ARQUITECTURA.md §5).
  * En IPv6 se usa la red /64: un mismo visitante dispone de todas las direcciones de la suya.
+ * Una IPv4 mapeada (`::ffff:0:0/96`, en cualquiera de sus escrituras) cuenta como la propia IPv4.
+ * Se descarta el identificador de zona (`%...`): `isIPv6` lo admite, pero el balanceador nunca lo escribe.
  */
 export function ipCliente(headers: Headers): string {
   const ip = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  if (!ip) return "desconocida";
-  return isIPv6(ip) ? redIPv6(ip) : ip;
+  const sinZona = ip?.split("%")[0];
+  if (!sinZona) return "desconocida";
+  return isIPv6(sinZona) ? redIPv6(sinZona) : sinZona;
 }
 
 function redIPv6(ip: string): string {
-  const ipv4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)?.[1];
-  if (ipv4) return ipv4;
-  const [izquierda, derecha] = ip.split("::").map((p) => (p ? p.split(":") : []));
+  const g = expandirIPv6(ip);
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    return [g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff].join(".");
+  }
+  return `${g.slice(0, 4).map((x) => x.toString(16)).join(":")}::/64`;
+}
+
+/** Ocho grupos de 16 bits de una IPv6 ya validada con isIPv6; una IPv4 final punteada ocupa dos grupos. */
+function expandirIPv6(ip: string): number[] {
+  const hex = ip.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_, a: string, b: string, c: string, d: string) =>
+    `${((Number(a) << 8) | Number(b)).toString(16)}:${((Number(c) << 8) | Number(d)).toString(16)}`);
+  const [izquierda, derecha] = hex.split("::").map((p) => (p ? p.split(":") : []));
   const ceros = derecha ? Array<string>(8 - izquierda.length - derecha.length).fill("0") : [];
-  const grupos = [...izquierda, ...ceros, ...(derecha ?? [])];
-  return `${grupos.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":")}::/64`;
+  return [...izquierda, ...ceros, ...(derecha ?? [])].map((x) => parseInt(x, 16));
 }
