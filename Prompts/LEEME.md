@@ -5,4 +5,4 @@ en una sesión nueva de este proyecto.
 
 | Archivo | Para qué |
 |---|---|
-| `relevo-sitio-walisuma.md` | Relevo de la sesión local del sitio (staging), 20/12/2026 |
+| `relevo-sitio-walisuma.md` | Relevo de la sesión local del sitio (staging), al 23/12/2026 |

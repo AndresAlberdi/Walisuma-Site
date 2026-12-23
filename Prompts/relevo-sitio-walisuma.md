@@ -2,7 +2,8 @@
 
 > **CASO:** Walisuma (walisuma.bo). Es la instancia sobre la que se trabaja; su
 > configuración vive en `.devsecops.yml`, `.env.example` y `lib/content/`.
-> Relevo escrito el 20/12/2026 a pedido de Andres (vía FinOps Sesión Principal).
+> Relevo escrito el 20/12/2026 a pedido de Andres (vía FinOps Sesión Principal);
+> actualizado el 23/12/2026.
 > Sin secretos ni valores: solo dónde viven.
 
 Eres la sesión local dedicada al sitio de exposición y venta de Walisuma
@@ -20,36 +21,55 @@ Hay copia de este archivo en `~/CLAUDE_DESCARGAS/`.
 ## 1. Estado real, con evidencia
 
 ### Verificado por esta sesión
-- **Staging en línea y publicado.** Servicio `walisuma-site` en Cloud Run,
-  revisión `walisuma-site-00008-svb`, commit `ed9d7b7`. La URL está en
-  `.devsecops.yml`. `/health/` respondió 200 el 20/12/2026.
-- **Fusionado y publicado en staging** (repositorio `AndresAlberdi/Walisuma-Site`):
+- **Staging en línea y publicado.** Servicio `walisuma-site` en Cloud Run; la URL
+  está en `.devsecops.yml`. `/health/` devuelve la revisión y el commit en curso:
+  compruébelo al empezar.
+- **Fusionado en `main`** (repositorio `AndresAlberdi/Walisuma-Site`):
   - PR 6 (`16ac0de`): URL real de staging en `.devsecops.yml`.
   - PR 7 (`92fdf47`): `infra/gcp/bootstrap-gcp.sh` v1.1, ya no rota secretos ni
-    reemplaza la imagen si falla una consulta a GCP; `tests/bootstrap-gcp.test.ts`.
+    reemplaza la imagen si falla una consulta a GCP.
   - PR 8 (`7a2943f`): memoria de imágenes. `next.config.ts` (solo WebP, anchos
     hasta 1920, caché de 64 MiB) y `Dockerfile` (`MALLOC_ARENA_MAX=2`,
-    `VIPS_CONCURRENCY=1`). Medido en local con 512 MB y 80 concurrentes: `main`
-    anterior moría por falta de memoria a los ~7 s; la imagen nueva sirvió
-    625/625 fotos en 3 corridas con pico de 52–54 %. En staging: pipeline en
-    verde y revisión sin reinicios.
-  - PR 9 (`ed9d7b7`): límite de intentos. `lib/security/rate-limit.ts` toma el
-    último valor de `X-Forwarded-For` y agrupa IPv6 por /64. Probado en staging:
-    con cabecera falsa distinta, 6 respuestas 422 y luego 429; un segundo
-    visitante por IPv6 tuvo su cupo propio.
-- **Pipeline `ci-multicloud.yml`:** verde en PR 8 y PR 9 (ZAP sin fallos nuevos).
+    `VIPS_CONCURRENCY=1`). Medido en local con 512 MB y 80 concurrentes: sirvió
+    625/625 fotos en 3 corridas con pico de 52–54 %.
+  - PR 9 (`ed9d7b7`): límite de intentos por el último valor de
+    `X-Forwarded-For`, IPv6 por /64. Probado en staging el 19/12.
+  - PR 10 (`57ba0f2`): este relevo.
+  - PR 11 (`2b8c555`, 22/12): Next.js 16.5.1 → 16.5.3. Corrige 5 avisos altos
+    publicados el 15/12 (dos tumban el optimizador de imágenes). Comprobado en
+    staging: salud, fotos en WebP con sus cabeceras, portada, tienda y búsqueda.
+  - PR 16 (`e6ab6b8`, 23/12): texto gris `#7a7a7a` → `#707070` (tono elegido por
+    Andres) y `tests/contraste.test.ts`. Comprobado en staging: la hoja de
+    estilos publicada trae el tono nuevo.
+  - PR 17 (`bd43eb6`, 23/12): workflows idénticos a las plantillas del estándar
+    y Checkov 3.4.14 en el CI y en local. Reemplazó al PR 13 de Dependabot.
+  - PR 14 (`5c10b50`, 23/12): la IPv4 mapeada en IPv6 cuenta como IPv4, la IPv4
+    punteada final ocupa dos grupos y se descarta el identificador de zona.
+  - PR 15 (`bd29350`, 23/12): bootstrap v1.2. La simulación con Odoo no pide la
+    clave; un secreto sin versiones recibe la primera; uno vigente nunca se rota.
+- **Cada PR del 22 y 23/12** pasó revisión de un agente que no lo escribió (y de
+  seguridad en el 14, 15 y 17), con pruebas alteradas a propósito para confirmar
+  que fallan cuando deben.
 - **Protecciones de GitHub:** PR obligatorio, 1 aprobación, rama al día, squash.
-- **Suites al fusionar:** 64/64 y 67/67 pruebas, ESLint y `tsc` sin errores,
-  `./security-local.sh` aprobado, gitleaks sin hallazgos.
 
 ### No verificado o con límites conocidos
-- **ZAP es intermitente con una sola instancia** (`maxScale=1`): el primer
-  intento del PR 9 falló por 8 respuestas 429 de Cloud Run mientras escalaba; el
-  reintento pasó. Puede repetirse.
-- **Límite de intentos con dominio propio:** falta repetir la prueba cuando se
-  asigne walisuma.bo (cambia la cadena de proxies).
-- **`redIPv6`:** formas raras de IPv4 embebida (`::ffff:c857:101`,
-  `::200.87.1.1`) caen todas en un mismo grupo. Riesgo bajo, sin corregir.
+- **Publicación en staging de los PR 17, 14 y 15:** fusionados; su despliegue no
+  se comprobó uno por uno. Compare `/health/` con `git log -1 origin/main`.
+- **Memoria con Next 16.5.3:** no se repitió la prueba de 80 concurrentes.
+- **Contraste:** verificado por cálculo y en la hoja publicada, no a ojo en cada
+  página. Fuera de la prueba: gris sobre `arena` (4,27) y sobre `cafe-100` sin
+  transparencia (4,12), que hoy no llevan texto; `text-white/50` en
+  `components/Pie.tsx:35` (4,29, defecto anterior).
+- **ZAP es intermitente con una sola instancia** (`maxScale=1`): Cloud Run
+  responde 429 mientras escala; el reintento pasa.
+- **Límite de intentos con dominio propio:** con un balanceador delante, el
+  último valor de `X-Forwarded-For` pasa a ser el del balanceador y todos
+  compartirían un cupo. Antes de asignar walisuma.bo: hacer configurable el
+  número de proxies confiables y probar en staging con dos clientes.
+- **Bootstrap contra GCP real:** la v1.2 solo corrió con el gcloud falso. Sin
+  `--si` y sin terminal, la confirmación inicial sale sin mensaje (defecto anterior).
+- **`github/codeql-action` 4.39.6** sigue en el rango de un aviso alto que no
+  aplica aquí (no se usan sus entradas afectadas); subirá cuando el estándar lo fije.
 - **Producción no existe.** No hay Environment `production`, ni tag `v*`, ni
   proyecto de producción. Nada de esto se tocó.
 - **Todo lo de NovuSitios** (sección 5) es informe de su sesión, no verificado aquí.
@@ -60,14 +80,14 @@ Hay copia de este archivo en `~/CLAUDE_DESCARGAS/`.
 |---|---|---|
 | Proveedor de QR real (`lib/config.ts` solo admite `mock`; bloquea producción) | Andres decide proveedor; sesión del sitio implementa | Sin fecha: antes de producción |
 | Conectar el Odoo real (`COMMERCE_PROVIDER=odoo`) | Sesión del sitio, con credenciales de Walisuma | Sin fecha: antes de producción |
-| Plazo de devolución (`lib/content/sitio.ts:261`) | Dato de Walisuma (Silvana) | Sin fecha |
-| Contraste del gris `#7a7a7a` | Sesión del sitio | Sin fecha |
-| Detalles del bootstrap (`--con-odoo --simular`, secreto sin versiones) | Sesión del sitio | Sin fecha |
-| PR 2, 3 y 4 de Dependabot abiertos sin revisar | Sesión del sitio; fusión con botón de Andres | Sin fecha |
-| Limpiar 4 worktrees y ramas ya fusionadas | Sesión del sitio; borrar pide botón | Sin fecha |
-| Traer `ed9d7b7` a la carpeta principal (`git merge --ff-only origin/main`) | Sesión del sitio | Al reanudar |
-| Fila del Tablero de proyectos y ficha en `~/Claude-Proyectos/proyectos/` | Sesión del sitio; escribir el Tablero pide botón | Sin fecha |
+| Plazo de devolución (`lib/content/sitio.ts`) | Dato de Walisuma (Silvana) | Sin fecha |
+| Proxies confiables configurables y prueba con dos clientes | Sesión del sitio | Antes de asignar walisuma.bo |
 | Environment `production` con revisor, antes de cualquier tag | Andres autoriza | Antes de producción |
+| PR 12 de Dependabot (Tailwind y ESLint, desarrollo): fusión autorizada el 23/12 si su CI queda en verde | Sesión del sitio | 23/12 |
+| Subida planificada de Node (compilación, ejecución, `engines` y CI juntos); el PR 2 se cerró por subir solo la compilación | Sesión del sitio, si Andres lo pide | Sin fecha |
+| `security-local.sh` 2.14 → 2.15 del estándar (solo comentarios) | Sesión del sitio | Sin fecha |
+| ESLint analiza `coverage/` y da 2 advertencias | Sesión del sitio | Sin fecha |
+| Avisar a SeguridadGeneral: fijar `codeql-action` 4.39.7 y un `ignore` de `checkov-action` en Dependabot | Sesión del sitio, por mensaje | Sin fecha |
 
 ## 3. Decisiones de Andres (no se rediscuten)
 
@@ -98,16 +118,18 @@ Otras:
 
 ## 4. PR abiertos y trabajo sin versionar
 
-- **PR abiertos:** solo los 3 de Dependabot (2, 3 y 4). Ninguno de esta sesión.
-- **`git status` (20/12):** carpeta principal en `main` (`7a2943f`), limpia y
-  una confirmación detrás de `origin/main`. Sin `stash`.
-- **Worktrees** (`.claude/worktrees/`, ignorados por git): `url-staging`,
-  `fix-bootstrap`, `memoria-imagenes`, `limite-intentos`. Los cuatro limpios y
-  con su rama ya fusionada: no guardan nada que no esté en GitHub.
+- **PR abiertos (23/12):** el 12 de Dependabot y el de esta actualización del
+  relevo. Cerrados sin fusionar: 2 (Node 26), 3 y 4 (los reemplazó Dependabot)
+  y 13 (lo reemplazó el 17).
+- **Carpeta principal:** en `main`, limpia y al día. Sin `stash`.
+- **Worktrees** (`.claude/worktrees/`, ignorados por git): todos con su rama ya
+  fusionada; Andres autorizó borrarlos el 23/12. No guardan nada fuera de GitHub.
 - **Sin versionar:** nada.
-- **Temporales:** el scratchpad de la sesión (39 MB) tiene solo registros y
-  copias de revisión ya reflejados en los PR. Nada que conservar.
-- **Imágenes Docker de prueba:** borradas.
+- **Temporales:** el scratchpad de la sesión tiene solo registros y copias de
+  revisión ya reflejados en los PR. Nada que conservar.
+- **Tablero de proyectos:** proyecto `walisuma-site` dado de alta el 23/12 con
+  tres filas (staging, mantenimiento, producción).
+- **Ficha:** `~/Claude-Proyectos/proyectos/walisuma-site.md`, creada el 22/12.
 
 ## 5. Sesión anidada: NovuSitios (CMS multitenant con IA)
 
