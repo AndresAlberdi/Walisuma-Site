@@ -1,6 +1,6 @@
 # =============================================================================
 # ci-multicloud.yml — Pipeline dirigido por el manifiesto .devsecops.yml
-# Versión: 2.26 | Fecha: 2026-12-23
+# Versión: 2.27 | Fecha: 2026-12-23
 # -----------------------------------------------------------------------------
 # Para monorepos o proyectos con varios componentes en distintas nubes
 # (p. ej. web en Firebase + api en Cloud Run + infra en OCI). Lee el manifiesto
@@ -622,7 +622,7 @@ jobs:
       # ---- ecs: imagen → ECR --------------------------------------------------
       - name: Credenciales AWS (OIDC)
         if: matrix.componente.proveedor == 'ecs' && env.PUBLICAR == 'true'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_STAGING }}
           aws-region: ${{ vars.AWS_REGION }}
@@ -853,7 +853,7 @@ jobs:
       # ---- AWS (ecs) -----------------------------------------------------------
       - name: Credenciales AWS (OIDC)
         if: matrix.componente.proveedor == 'ecs'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_STAGING }}
           aws-region: ${{ matrix.componente.staging.region || vars.AWS_REGION }}
@@ -1255,7 +1255,7 @@ jobs:
       # ---- AWS ------------------------------------------------------------------
       - name: Credenciales AWS (OIDC, rol de producción)
         if: matrix.componente.proveedor == 'ecs'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN_PROD }}
           aws-region: ${{ matrix.componente.production.region || vars.AWS_REGION }}
