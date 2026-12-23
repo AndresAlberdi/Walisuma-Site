@@ -106,8 +106,17 @@ describe("seguridad", () => {
     ["2001:db8:1:2:3:4:200.87.1.1", "2001:db8:1:2::/64"],
     ["2001:db8::", "2001:db8:0:0::/64"],
     ["::", "0:0:0:0::/64"],
+    ["1:2:3:4:5:6::7%a:b:c:d", "1:2:3:4::/64"],
+    ["::ffff:1.2.3.4%1.2.3.4", "1.2.3.4"],
+    ["::ffff:1.2.3.4%eth0", "1.2.3.4"],
+    ["fe80::1%eth0", "fe80:0:0:0::/64"],
+    ["::ffff:c857:101%eth0", "200.87.1.1"],
   ])("agrupa IPv6 por red /64: %s", (ip, esperado) => {
     expect(ipCliente(new Headers({ "x-forwarded-for": ip }))).toBe(esperado);
+  });
+
+  it("no lanza ante un identificador de zona con varios separadores", () => {
+    expect(() => ipCliente(new Headers({ "x-forwarded-for": "1:2:3:4:5:6::7%a:b:c:d" }))).not.toThrow();
   });
 
   it("no deja evadir el límite enviando un X-Forwarded-For propio", () => {

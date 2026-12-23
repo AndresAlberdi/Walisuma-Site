@@ -34,11 +34,13 @@ export function permitir(clave: string, maximo: number, ventanaMs: number, ahora
  * además su propia IP y hay que ajustar la posición (docs/ARQUITECTURA.md §5).
  * En IPv6 se usa la red /64: un mismo visitante dispone de todas las direcciones de la suya.
  * Una IPv4 mapeada (`::ffff:0:0/96`, en cualquiera de sus escrituras) cuenta como la propia IPv4.
+ * Se descarta el identificador de zona (`%...`): `isIPv6` lo admite, pero el balanceador nunca lo escribe.
  */
 export function ipCliente(headers: Headers): string {
   const ip = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  if (!ip) return "desconocida";
-  return isIPv6(ip) ? redIPv6(ip) : ip;
+  const sinZona = ip?.split("%")[0];
+  if (!sinZona) return "desconocida";
+  return isIPv6(sinZona) ? redIPv6(sinZona) : sinZona;
 }
 
 function redIPv6(ip: string): string {
