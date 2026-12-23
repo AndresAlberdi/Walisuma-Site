@@ -144,5 +144,13 @@ updates:
       default-days: 7
     open-pull-requests-limit: 3
     labels: [dependencias, docker, seguridad]
+    # Los saltos mayores de Node no se toman de Dependabot: propone subir solo
+    # la imagen de compilación del Dockerfile, mientras la de ejecución
+    # (distroless) y `engines` de package.json siguen en la versión anterior.
+    # Se suben a mano y juntos. Los parches y el digest de la misma versión
+    # mayor sí se siguen proponiendo.
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "chore(docker)"
