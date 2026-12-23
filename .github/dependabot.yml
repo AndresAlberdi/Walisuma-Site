@@ -54,6 +54,17 @@ updates:
     groups:
       actions-minor-patch:
         update-types: [minor, patch]
+    # `bridgecrewio/checkov-action` queda fuera: no tiene release vigente y se
+    # fija al SHA de `master`. El PR de Dependabot cambia el SHA sin el
+    # comentario de versión ni `checkov-iac.txt`, y rompe la paridad entre el CI
+    # y `security-local.sh` (motivo: estándar SeguridadGeneral,
+    # 02-pipelines/README.md §8, «Acciones sin release vigente»).
+    # Se actualiza a mano, todo en el mismo PR: el SHA y el comentario
+    # `# master @ AAAA-MM-DD (tag …, checkov X.Y.Z)` del workflow, y
+    # `checkov==X.Y.Z` con sus hashes en `checkov-iac.txt`.
+    # `ignore` no puede quedar como lista vacía (ver el bloque de npm).
+    ignore:
+      - dependency-name: "bridgecrewio/checkov-action"
 
   # ---- npm (Node / React / Vite) ---------------------------------------------
   - package-ecosystem: npm

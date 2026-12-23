@@ -1,6 +1,6 @@
 # =============================================================================
 # _reusable-security.yml — Fase 2 "seguridad-estatica" (workflow reutilizable)
-# Versión: 2.21 | Fecha: 2026-12-19
+# Versión: 2.26 | Fecha: 2026-12-23
 # -----------------------------------------------------------------------------
 # Propósito: concentrar en un solo lugar todas las comprobaciones de seguridad
 # estática que corren en TODOS los modos (A público, B privado con licencias,
@@ -43,7 +43,9 @@ on:
         type: string
         default: 'auto'
       bloquear_en:
-        description: Severidades que bloquean (lista separada por comas)
+        description: >-
+          Solo sin .devsecops.yml; con manifiesto manda seguridad.bloquear_en
+          (lista separada por comas)
         type: string
         default: 'CRITICAL,HIGH'
       subir_sarif:
@@ -77,6 +79,10 @@ on:
       SNYK_TOKEN:
         description: Token de Snyk (opcional; activa el job snyk)
         required: false
+    outputs:
+      bloquear_en:
+        description: Umbral efectivo (CSV ordenado), para el Trivy image del caller
+        value: ${{ jobs.preparar.outputs.bloquear_en }}
 
 # Permisos mínimos a nivel de workflow. Cada job eleva solo lo que necesita.
 # Nota: en un workflow reutilizable los permisos efectivos nunca superan los
@@ -104,6 +110,7 @@ jobs:
       hay_python: ${{ steps.detectar.outputs.hay_python }}
       hay_iac: ${{ steps.detectar.outputs.hay_iac }}
       snyk_disponible: ${{ steps.snyk.outputs.disponible }}
+      bloquear_en: ${{ steps.umbral.outputs.bloquear_en }}
       config_semgrep: ${{ steps.detectar.outputs.config_semgrep }}
       # Excepciones vigentes (D5): listas listas para pasar a cada herramienta
       checkov_skip: ${{ steps.excepciones.outputs.checkov_skip }}
@@ -148,9 +155,11 @@ jobs:
             elif [[ -n "$(find . -name '*.tf' -print -quit)" ]]; then stack=terraform
             else stack=desconocido; fi
           fi
-          # Reglas propias de Semgrep (bootstrap-repo.sh las copia a .github/)
+          # Reglas del estándar (bootstrap-repo.sh las copia a .github/semgrep.yml) y reglas
+          # propias del repositorio (.github/semgrep-propias.yml, opcional; el estándar nunca lo copia)
           config_semgrep=""
           [[ -f "$GITHUB_WORKSPACE/.github/semgrep.yml" ]] && config_semgrep="--config .github/semgrep.yml"
+          [[ -f "$GITHUB_WORKSPACE/.github/semgrep-propias.yml" ]] && config_semgrep="$config_semgrep --config .github/semgrep-propias.yml"
           {
             echo "stack=$stack"
             echo "hay_node=$hay_node"
@@ -159,6 +168,57 @@ jobs:
             echo "config_semgrep=$config_semgrep"
           } >> "$GITHUB_OUTPUT"
           echo "Stack detectado: $stack (node=$hay_node python=$hay_python iac=$hay_iac)"
+
+      # Una regla propia con el mismo `id` que una del estándar anula esta última o
+      # le baja la severidad, y dos reglas con el mismo `id` en un archivo se anulan
+      # entre sí sin error (medido con semgrep 1.174.0), así que se bloquea.
+      # security-local.sh hace la misma comprobación.
+      # Pruebas: 02-pipelines/pruebas-workflows/escaneres_unidos.py.
+      - name: Validar las reglas propias de Semgrep
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections, pathlib, sys, yaml
+
+          PROPIAS = ".github/semgrep-propias.yml"
+          ESTANDAR = ".github/semgrep.yml"
+
+          def fallar(*mensajes, archivo=PROPIAS):
+              for mensaje in mensajes:
+                  # Escapado de comandos de workflow: el id viene del archivo del PR.
+                  mensaje = mensaje.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                  print(f"::error file={archivo}::{mensaje}")
+              sys.exit(1)
+
+          def reglas(ruta):
+              try:
+                  with open(ruta, encoding="utf-8") as f:
+                      d = yaml.safe_load(f)
+              except (yaml.YAMLError, UnicodeDecodeError):
+                  fallar("el archivo no es YAML válido.", archivo=ruta)
+              r = d.get("rules") if isinstance(d, dict) else None
+              return r if isinstance(r, list) else None
+
+          def ids(ruta, lista):
+              cuenta = collections.Counter(str(r["id"]) for r in lista or [] if isinstance(r, dict) and "id" in r)
+              dobles = sorted(i for i, n in cuenta.items() if n > 1)
+              if dobles:
+                  fallar(*(f"la regla {i} está repetida dentro del archivo; cada id debe ser único" for i in dobles),
+                         archivo=ruta)
+              return set(cuenta)
+
+          estandar = set()
+          if pathlib.Path(ESTANDAR).is_file():
+              estandar = ids(ESTANDAR, reglas(ESTANDAR))
+          if pathlib.Path(PROPIAS).is_file():
+              propias = reglas(PROPIAS)
+              if propias is None:
+                  fallar("el archivo no tiene la lista rules.")
+              repetidos = sorted(ids(PROPIAS, propias) & estandar)
+              if repetidos:
+                  fallar(*(f"la regla {i} repite un id del estándar; use el prefijo del proyecto" for i in repetidos))
+          PY
 
       # Valida .devsecops.yml contra el esquema ANTES de leerlo. Un manifiesto
       # inválido se detectaba recién al fallar algo aguas abajo, o no se
@@ -215,6 +275,72 @@ jobs:
             exit 0
           fi
           exit $rc
+
+      # El umbral de bloqueo sale de seguridad.bloquear_en de .devsecops.yml
+      # (por omisión CRITICAL,HIGH); sin manifiesto se usa inputs.bloquear_en.
+      # vars.BLOQUEAR_EN está obsoleta: solo se compara para avisar.
+      # Pruebas: 02-pipelines/pruebas-workflows/umbral_manifiesto.py.
+      - name: Umbral de bloqueo (seguridad.bloquear_en)
+        id: umbral
+        shell: bash
+        env:
+          ENTRADA: ${{ inputs.bloquear_en }}
+          VAR_BLOQUEAR_EN: ${{ vars.BLOQUEAR_EN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, sys, yaml
+
+          ORDEN = ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
+
+          def fallar(mensaje, archivo=".devsecops.yml"):
+              print(f"::error file={archivo}::{mensaje}")
+              sys.exit(1)
+
+          def normalizar(valores):
+              vistos = []
+              for v in valores:
+                  v = str(v).strip().upper()
+                  if v == "":
+                      continue
+                  if v not in ORDEN:
+                      fallar(f"severidad '{v}' no permitida en el umbral de bloqueo (use {', '.join(ORDEN)}).")
+                  if v not in vistos:
+                      vistos.append(v)
+              return [v for v in ORDEN if v in vistos]
+
+          if pathlib.Path(".devsecops.yml").is_file():
+              with open(".devsecops.yml", encoding="utf-8") as f:
+                  m = yaml.safe_load(f) or {}
+              bruto = (m.get("seguridad") or {}).get("bloquear_en") or ["CRITICAL", "HIGH"]
+              if isinstance(bruto, str):
+                  bruto = bruto.split(",")
+          else:
+              bruto = os.environ.get("ENTRADA", "").split(",")
+          efectivo = normalizar(bruto)
+          if "CRITICAL" not in efectivo or "HIGH" not in efectivo:
+              fallar("el umbral de bloqueo debe incluir CRITICAL y HIGH (el estándar no permite relajarlas).")
+          csv = ",".join(efectivo)
+
+          # Variable obsoleta: nunca decide; solo se avisa si sigue definida.
+          crudo = os.environ.get("VAR_BLOQUEAR_EN", "")
+          if crudo.strip():
+              # Una variable ajena al conjunto permitido no debe abortar: se
+              # compara el texto saneado, no se valida.
+              var = [t.strip().upper() for t in crudo.replace("\n", ",").split(",") if t.strip()]
+              var_conjunto = {t for t in var if t in ORDEN}
+              var_txt = ",".join(t for t in ORDEN if t in var_conjunto) or "valor no válido"
+              if len(var_conjunto) == len(set(var)) and var_conjunto == set(efectivo):
+                  print("::notice::vars.BLOQUEAR_EN ya no se usa; puede borrarla.")
+              else:
+                  print(f"::warning::vars.BLOQUEAR_EN ({var_txt}) se ignora: el umbral sale de "
+                        f"seguridad.bloquear_en de .devsecops.yml ({csv}). Borre la variable en "
+                        "Settings > Secrets and variables > Actions.")
+
+          print(f"Umbral de bloqueo: {csv}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"bloquear_en={csv}\n")
+          PY
 
       # B0 (privado sin CodeQL ni secret scanning) es transitorio: 30 días,
       # con fallo a los 45 (03-ambientes-modos-y-aprobaciones.md §5.1). Hasta
@@ -518,24 +644,57 @@ jobs:
           rm -f semgrep.json semgrep.sarif
           # Un solo escaneo con dos salidas: SARIF (para Code Scanning/artifact)
           # y JSON (para decidir el bloqueo por severidad).
+          # El código de salida se conserva: una sola regla inválida apaga TODAS
+          # las configuraciones (medido con 1.174.0: código 7 y 0 resultados).
+          rc=0
           # shellcheck disable=SC2086
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e SEMGREP_SEND_METRICS=off \
             -v "$GITHUB_WORKSPACE:/src" -w /src semgrep/semgrep:1.174.0 \
             semgrep scan \
               --config p/ci --config p/owasp-top-ten --config p/secrets $CONFIG_PROPIA \
               $EXCLUIR --metrics=off --sarif-output=semgrep.sarif --json-output=semgrep.json --text \
-              "$RUTA" || true
-          # Bloqueo: cualquier hallazgo con severidad ERROR hace fallar el job
-          # (equivale a `--error` restringido a ERROR).
-          python3 - <<'PY'
+              "$RUTA" || rc=$?
+          # Bloqueo: un error de Semgrep (código distinto de 0 y de 1, que es «hay
+          # hallazgos», o un errors[] con level error) o cualquier hallazgo con severidad
+          # ERROR, HIGH o CRITICAL (las reglas del registro pueden traer HIGH o CRITICAL).
+          python3 - "$rc" <<'PY'
           import json, sys
-          datos = json.load(open("semgrep.json"))
-          errores = [r for r in datos.get("results", []) if r["extra"]["severity"] == "ERROR"]
-          avisos = [r for r in datos.get("results", []) if r["extra"]["severity"] != "ERROR"]
-          print(f"Semgrep: {len(errores)} hallazgos ERROR, {len(avisos)} WARNING/INFO")
-          for r in errores:
-              print(f"  ERROR {r['check_id']} {r['path']}:{r['start']['line']}")
-          sys.exit(1 if errores else 0)
+          BLOQUEA = {"ERROR", "HIGH", "CRITICAL"}
+          rc = int(sys.argv[1])
+
+          # Escapado de comandos de workflow: el mensaje puede citar archivos del PR.
+          def limpio(texto):
+              return str(texto).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          try:
+              with open("semgrep.json", encoding="utf-8") as f:
+                  datos = json.load(f)
+          except (OSError, ValueError):
+              print(f"::error::Semgrep terminó con código {rc} sin dejar un semgrep.json legible: no hay análisis.")
+              sys.exit(1)
+          fatales = 0
+          for e in datos.get("errors") or []:
+              tipo = e.get("type")
+              # En los avisos de análisis parcial, `type` es una lista [nombre, posiciones].
+              if isinstance(tipo, list):
+                  tipo = tipo[0] if tipo else ""
+              # InvalidRuleSchemaError no trae `message`, sino long_msg y short_msg.
+              mensaje = e.get("message") or e.get("long_msg") or e.get("short_msg") or ""
+              texto = f"Semgrep {limpio(tipo)}: {limpio(mensaje)}"
+              if e.get("level") == "error":
+                  fatales += 1
+                  print(f"::error::{texto}")
+              else:
+                  print(f"Aviso de {texto}")
+          bloqueantes = [r for r in datos.get("results", []) if str(r["extra"]["severity"]).upper() in BLOQUEA]
+          avisos = [r for r in datos.get("results", []) if str(r["extra"]["severity"]).upper() not in BLOQUEA]
+          print(f"Semgrep: {len(bloqueantes)} hallazgos ERROR/HIGH/CRITICAL, {len(avisos)} de menor severidad")
+          for r in bloqueantes:
+              print(f"  {r['extra']['severity']} {r['check_id']} {r['path']}:{r['start']['line']}")
+          if rc not in (0, 1) or fatales:
+              print(f"::error::Semgrep falló (código {rc}, {fatales} errores): el análisis está incompleto y no aprueba.")
+              sys.exit(1)
+          sys.exit(1 if bloqueantes else 0)
           PY
 
       # Semgrep omite del JSON los hallazgos exceptuados con `nosemgrep: <id>`,
@@ -581,7 +740,7 @@ jobs:
 
       - name: Subir SARIF de Semgrep a Code Scanning (Modo A/B)
         if: inputs.subir_sarif && always()
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           # Sin los exceptuados con nosemgrep (paso anterior).
           sarif_file: semgrep-code-scanning.sarif
@@ -633,7 +792,7 @@ jobs:
           # Excepciones vigentes del manifiesto (IDs CKV_* separados por comas)
           skip_check: ${{ needs.preparar.outputs.checkov_skip }}
 
-      - name: Trivy config (misconfiguraciones; bloquea en ${{ inputs.bloquear_en }})
+      - name: Trivy config (misconfiguraciones; bloquea en ${{ needs.preparar.outputs.bloquear_en }})
         id: trivy_config
         if: ${{ !cancelled() && needs.preparar.outputs.hay_iac == 'true' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -642,7 +801,7 @@ jobs:
         with:
           scan-type: config
           scan-ref: ${{ inputs.ruta }}
-          severity: ${{ inputs.bloquear_en }}
+          severity: ${{ needs.preparar.outputs.bloquear_en }}
           exit-code: '1'
           format: sarif
           # Ídem Trivy fs: sin esto `bloquear_en` no se aplica al generar SARIF.
@@ -657,7 +816,7 @@ jobs:
       # razón que nada tiene que ver con la seguridad del código.
       - name: Subir SARIF de Trivy config a Code Scanning (Modo A/B)
         if: inputs.subir_sarif && always() && needs.preparar.outputs.hay_iac == 'true' && hashFiles('trivy-config.sarif') != ''
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-config.sarif
           category: trivy-config${{ needs.preparar.outputs.sufijo_sarif }}
@@ -699,7 +858,7 @@ jobs:
 
       - name: Subir SARIF de Checkov a Code Scanning (Modo A/B)
         if: inputs.subir_sarif && always() && steps.sarif_checkov.outputs.archivo != ''
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ steps.sarif_checkov.outputs.archivo }}
           category: checkov${{ needs.preparar.outputs.sufijo_sarif }}
@@ -800,7 +959,7 @@ jobs:
 
       - name: Subir SARIF de los workflows a Code Scanning (Modo A/B)
         if: inputs.subir_sarif && always() && hashFiles('resultados-workflows/resultados.sarif') != ''
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: resultados-workflows/resultados.sarif
           category: checkov-workflows${{ needs.preparar.outputs.sufijo_sarif }}
@@ -818,7 +977,7 @@ jobs:
       # informativo.
       # Nota: OSV-Scanner oficial se distribuye como workflow reutilizable, que no
       # puede anidarse aquí; se ejecuta su contenedor solo con fines de informe.
-      - name: Trivy fs (vulnerabilidades en lockfiles; bloquea en ${{ inputs.bloquear_en }})
+      - name: Trivy fs (vulnerabilidades en lockfiles; bloquea en ${{ needs.preparar.outputs.bloquear_en }})
         id: trivy_fs
         if: ${{ !cancelled() }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -832,7 +991,7 @@ jobs:
           scan-type: fs
           scan-ref: ${{ inputs.ruta }}
           scanners: vuln
-          severity: ${{ inputs.bloquear_en }}
+          severity: ${{ needs.preparar.outputs.bloquear_en }}
           ignore-unfixed: true
           exit-code: '1'
           format: sarif
@@ -1087,7 +1246,7 @@ jobs:
 
       - name: Subir SARIF de Trivy fs a Code Scanning (Modo A/B)
         if: inputs.subir_sarif && always()
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs${{ needs.preparar.outputs.sufijo_sarif }}
@@ -1117,7 +1276,7 @@ jobs:
           R_PNPM_AUDIT: ${{ steps.pnpm_audit.outcome }}
           R_PIP_AUDIT: ${{ steps.pip_audit.outcome }}
           STACK: ${{ needs.preparar.outputs.stack }}
-          BLOQUEAR_EN: ${{ inputs.bloquear_en }}
+          BLOQUEAR_EN: ${{ needs.preparar.outputs.bloquear_en }}
           HAY_EXCEPCIONES: ${{ needs.preparar.outputs.hay_excepciones }}
         run: |
           {
