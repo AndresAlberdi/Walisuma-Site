@@ -1,6 +1,6 @@
 # =============================================================================
 # ci-multicloud.yml — Pipeline dirigido por el manifiesto .devsecops.yml
-# Versión: 2.25 | Fecha: 2026-12-19
+# Versión: 2.26 | Fecha: 2026-12-23
 # -----------------------------------------------------------------------------
 # Para monorepos o proyectos con varios componentes en distintas nubes
 # (p. ej. web en Firebase + api en Cloud Run + infra en OCI). Lee el manifiesto
@@ -369,8 +369,53 @@ jobs:
           fi
           ruff check . && ruff format --check .
           pytest --cov=. --cov-report=term --cov-fail-under="$COVERAGE_MIN" -q
+          # Excepciones vigentes de pip-audit (seguridad.excepciones[] de .devsecops.yml), con
+          # el mismo criterio que el paso «Generar excepciones vigentes» de _reusable-security.yml:
+          # vence >= hoy y del componente cuya `ruta` es la de este paso (o sin `componente`).
+          # Sin esto, un aviso exceptuado bloqueaba calidad aunque el SCA lo aceptara. PyYAML
+          # sale del mismo .txt con hashes que ya exige el reusable cuando hay manifiesto: el
+          # python3 de setup-python no lo trae.
+          IGNORAR=()
+          if [[ -f "$GITHUB_WORKSPACE/.devsecops.yml" ]]; then
+            req="$GITHUB_WORKSPACE/.github/herramientas-python/validar-manifiesto.txt"
+            if [[ ! -f "$req" ]]; then
+              echo "::error::Falta .github/herramientas-python/validar-manifiesto.txt (PyYAML fijado con hashes), así que no se pueden leer las excepciones de .devsecops.yml. Ejecute bootstrap-repo.sh para copiarlo desde 02-pipelines/config/herramientas-python/."
+              exit 1
+            fi
+            venv="$RUNNER_TEMP/herramientas/validar-manifiesto"
+            python3 -m venv --clear "$venv"
+            "$venv/bin/python" -m pip install --quiet --require-hashes --only-binary :all: -r "$req"
+            # A un archivo, no con <(...): así un fallo de la lectura detiene el paso.
+            "$venv/bin/python" - > "$RUNNER_TEMP/pip-audit-ignorar.txt" <<'PY'
+          import datetime as dt, os, sys, yaml
+          hoy = dt.date.today()
+          # La ruta del componente es el directorio del paso, relativo a la raíz.
+          ruta = os.path.relpath(os.path.realpath(os.getcwd()), os.path.realpath(os.environ["GITHUB_WORKSPACE"]))
+          with open(os.path.join(os.environ["GITHUB_WORKSPACE"], ".devsecops.yml"), encoding="utf-8") as f:
+              m = yaml.safe_load(f) or {}
+          nombre = None
+          for c in m.get("componentes", []) or []:
+              if os.path.normpath(c.get("ruta", "./")) == ruta:
+                  nombre = c.get("nombre")
+          for e in (m.get("seguridad", {}) or {}).get("excepciones", []) or []:
+              if e.get("herramienta") != "pip-audit":
+                  continue
+              if e.get("componente") and e["componente"] != nombre:
+                  continue
+              vence = e.get("vence")
+              if not isinstance(vence, dt.date):
+                  vence = dt.date.fromisoformat(str(vence))
+              if vence < hoy:
+                  print(f"::warning::Excepción vencida descartada: {e['id']} (pip-audit, venció {vence})", file=sys.stderr)
+                  continue
+              print(f"Excepción vigente de pip-audit: {e['id']} (vence {vence})", file=sys.stderr)
+              print("--ignore-vuln")
+              print(e["id"])
+          PY
+            mapfile -t IGNORAR < "$RUNNER_TEMP/pip-audit-ignorar.txt"
+          fi
           # pip-audit vive en su venv y audita el Python del job (por su ruta, no por el PATH), donde están las dependencias.
-          PIPAPI_PYTHON_LOCATION="$PYTHON_JOB" pip-audit --strict
+          PIPAPI_PYTHON_LOCATION="$PYTHON_JOB" pip-audit --strict "${IGNORAR[@]}"
 
       # ---- terraform ---------------------------------------------------------
       - name: Terraform
