@@ -88,6 +88,7 @@ describe("seguridad", () => {
     expect(ipCliente(new Headers())).toBe("desconocida");
     expect(ipCliente(new Headers({ "x-forwarded-for": "203.0.113.1,  200.87.1.1 " }))).toBe("200.87.1.1");
     expect(ipCliente(new Headers({ "x-forwarded-for": "203.0.113.1," }))).toBe("desconocida");
+    expect(ipCliente(new Headers({ "x-forwarded-for": "%eth0" }))).toBe("desconocida");
   });
 
   it.each([
