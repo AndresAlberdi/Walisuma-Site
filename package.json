@@ -23,7 +23,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/turbopack": "4.3.3",
+    "@tailwindcss/turbopack": "4.3.5",
     "@types/node": "22.20.8",
     "@types/qrcode": "1.5.6",
     "@types/react": "^19",
@@ -31,9 +31,9 @@
     "@types/sanitize-html": "2.16.2",
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "^10",
-    "eslint-config-next": "16.5.1",
+    "eslint-config-next": "16.5.3",
     "sharp": "0.35.6",
-    "tailwindcss": "4.3.3",
+    "tailwindcss": "4.3.5",
     "typescript": "^5",
     "vitest": "5.1.2"
   },
