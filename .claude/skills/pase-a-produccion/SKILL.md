@@ -24,6 +24,7 @@ Claude Code recorre el checklist, reúne evidencia y redacta el acta. **Claude C
 
 - [ ] `./security-local.sh` reciente (≤ 24 h) sin CRITICAL/HIGH no exceptuados; ruta del informe.
 - [ ] Excepciones vigentes en `.devsecops.yml`: listar `id`, `vence`; ninguna vencida; las que vencen en ≤ 30 días se marcan para renovación o cierre.
+- [ ] OPS-10, registro de vencimientos: cada excepción de `.devsecops.yml` tiene su fila en `05-vencimientos/registro.yml` con el mismo `vence`. Actualice el estándar y corra el cruce (paso local: el registro es privado y el reusable no lo ve): `git -C /home/andres-alberdi/SeguridadGeneral pull --ff-only && python3 /home/andres-alberdi/SeguridadGeneral/.github/scripts/cruzar-excepciones-registro.py --manifiesto .devsecops.yml --registro /home/andres-alberdi/SeguridadGeneral/05-vencimientos/registro.yml --proyecto <proyecto>`. Registre en el acta el código 0; con 1, falta una fila o el `vence` difiere: envíe las filas a Seguridad General (convención del id en `/home/andres-alberdi/SeguridadGeneral/05-vencimientos/README.md` §5). Verifique también que lo que vence o se agota del proyecto (certificados, tokens, saldos, QR) tenga su fila.
 - [ ] Alertas de Dependabot / Code Scanning abiertas de severidad alta: `gh api repos/{owner}/{repo}/dependabot/alerts?state=open&severity=high,critical` (si el plan lo permite; en B0 usar el informe OSV).
 - [ ] Reglas de Firestore/Storage y políticas IAM: sin cambios desde el último release, o revisadas por el agente `seguridad` (adjuntar informe).
 - [ ] Imagen (si aplica): escaneada, firmada (cosign) y con SBOM en el artefacto del run.
@@ -90,7 +91,7 @@ Cada fila del checklist debe tener evidencia verificable (salida de comando, rut
 
 ## 6. Preparar el tag y ejecutarlo solo con el «sí»
 
-Pida en el chat la autorización concreta (qué cambia, costo y cómo se deshace). Antes de crear el tag o lanzar el dispatch, registre en el acta la autorización: fecha y texto del «sí». Sin el «sí», deje el acta y estos comandos preparados y deténgase. Con el «sí», ejecute en este orden:
+Pida la autorización concreta con un botón (`AskUserQuestion`), cada vez (qué cambia, costo y cómo se deshace). Antes de crear el tag o lanzar el dispatch, registre en el acta la autorización: fecha y texto del «sí». Sin el «sí», deje el acta y estos comandos preparados y deténgase. Con el «sí», ejecute en este orden:
 
 ```bash
 git checkout main && git pull --ff-only
@@ -106,4 +107,4 @@ git push origin vX.Y.Z
 #   (el actor debe estar en vars.APROBADORES_PROD)
 ```
 
-Indique si `user.signingkey` no está configurada y cómo configurarla (GPG o SSH) antes de crear el tag. Si el acta tiene ítems en "no cumple", diga explícitamente que el pase **no debe proceder** hasta resolverlos, aunque exista un «sí» de la persona: con un «no cumple» no se ejecuta ninguno de estos comandos. Con el acta sin «no cumple» y el «sí» explícito, Claude Code los ejecuta e informa el resultado real; sin el «sí», no ejecuta ninguno.
+Si `user.signingkey` no está configurada, dígalo antes de crear el tag y muestre qué hace la configuración (GPG o SSH): Claude la ejecuta con el botón de Andres (`AskUserQuestion`). Si el acta tiene ítems en "no cumple", diga explícitamente que el pase **no debe proceder** hasta resolverlos, aunque exista un «sí» de la persona: con un «no cumple» no se ejecuta ninguno de estos comandos. Con el acta sin «no cumple» y el «sí» explícito, Claude Code los ejecuta e informa el resultado real; sin el «sí», no ejecuta ninguno.
