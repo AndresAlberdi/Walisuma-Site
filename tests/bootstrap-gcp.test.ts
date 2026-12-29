@@ -40,6 +40,13 @@ case "$*" in
   "run services describe"*"status.url"*) echo "https://prueba.example.com" ;;
   "run services describe"*) fallar "$FALLO_SERVICIO" ;;
   "artifacts repositories describe"*"immutableTags"*) echo "True" ;;
+  "projects get-ancestors"*)
+    [[ "$ANCESTROS" == "error" ]] && { echo "ERROR: (gcloud) PERMISSION_DENIED: denied." >&2; exit 1; }
+    printf 'project\tproyecto-prueba\n%b' "$ANCESTROS" ;;
+  "billing projects describe"*) printf '%b\n' "$FACTURACION" ;;
+  "billing budgets list"*)
+    [[ "$PRESUPUESTOS" == "error" ]] && { echo "ERROR: (gcloud) PERMISSION_DENIED: denied." >&2; exit 1; }
+    [[ -z "$PRESUPUESTOS" ]] || echo "$PRESUPUESTOS" ;;
 esac
 exit 0
 `;
@@ -58,13 +65,21 @@ const CLAVE = "k".repeat(40);
 const GENERADOS = ["walisuma-order-token-secret", "walisuma-payment-webhook-secret", "walisuma-revalidate-secret"];
 
 function correr(
-  fallos: { secreto?: string; servicio?: string; version?: string } = {},
+  fallos: {
+    secreto?: string;
+    servicio?: string;
+    version?: string;
+    ancestros?: string;
+    facturacion?: string;
+    presupuestos?: string;
+  } = {},
   modo = "--si",
   extra: string[] = [],
   entrada = "",
+  ambiente = "staging",
 ) {
   const registro = path.join(dir, "registro");
-  const r = spawnSync("bash", [SCRIPT, "--project", "proyecto-prueba", "--ambiente", "staging", modo, ...extra], {
+  const r = spawnSync("bash", [SCRIPT, "--project", "proyecto-prueba", "--ambiente", ambiente, modo, ...extra], {
     encoding: "utf8",
     input: entrada,
     env: {
@@ -75,6 +90,9 @@ function correr(
       FALLO_SECRETO: fallos.secreto ?? "",
       FALLO_SERVICIO: fallos.servicio ?? "",
       VERSION_SECRETO: fallos.version ?? "ENABLED",
+      ANCESTROS: fallos.ancestros ?? "organization\t123456789",
+      FACTURACION: fallos.facturacion ?? "True\tbillingAccounts/0A1B2C-3D4E5F-6A7B8C",
+      PRESUPUESTOS: fallos.presupuestos ?? "",
     },
   });
   const llamadas = existsSync(registro) ? readFileSync(registro, "utf8").split("\n") : [];
@@ -214,5 +232,118 @@ describe("bootstrap-gcp.sh: existencia de recursos", () => {
     esperarValoresGenerados(r);
     expect(r.llamadas.join("\n")).not.toContain(CLAVE);
     expect(r.stdout + r.stderr).not.toContain(CLAVE);
+  });
+});
+
+const ORG = "123456789";
+const CUENTA_FACT = "0A1B2C-3D4E5F-6A7B8C";
+const TITULAR = ["--organizacion", ORG, "--cuenta-facturacion", CUENTA_FACT, "--presupuesto", "50"];
+const OPERADORES = ["--grupo-operadores", "operadores@novuchat.example"];
+
+/** Producción con Odoo, titular y presupuesto; la clave de Odoo llega por la entrada estándar. */
+function correrProduccion(fallos: Parameters<typeof correr>[0] = {}, extra: string[] = [], modo = "--si") {
+  return correr({ secreto: "no_existe", servicio: "sin_servicio", ...fallos }, modo, [...ODOO, ...extra], `${CLAVE}\n`, "production");
+}
+
+describe("bootstrap-gcp.sh: producción en la cuenta del titular", () => {
+  it("exige organización, cuenta de facturación y presupuesto en producción", () => {
+    const sinTitular = correr({}, "--si", ODOO, `${CLAVE}\n`, "production");
+    expect(sinTitular.status).toBe(2);
+    expect(sinTitular.stderr).toContain("--organizacion y --cuenta-facturacion");
+    expect(sinTitular.llamadas.filter((l) => l !== "")).toHaveLength(0);
+
+    const sinPresupuesto = correr({}, "--si", [...ODOO, "--organizacion", ORG, "--cuenta-facturacion", CUENTA_FACT], `${CLAVE}\n`, "production");
+    expect(sinPresupuesto.status).toBe(2);
+    expect(sinPresupuesto.stderr).toContain("--presupuesto");
+  });
+
+  it("rechaza un operador que no sea grupo y datos de titular mal formados", () => {
+    for (const extra of [
+      ["--grupo-operadores", "user:alguien@example.com"],
+      ["--organizacion", "organizations/123"],
+      ["--cuenta-facturacion", "abc"],
+      ["--presupuesto", "0"],
+    ]) {
+      const r = correrProduccion({}, [...TITULAR, ...extra]);
+      expect(r.status, extra.join(" ")).toBe(2);
+      expect(r.con("services enable"), extra.join(" ")).toHaveLength(0);
+    }
+  });
+
+  it("no escribe nada si el proyecto no cuelga de la organización del titular", () => {
+    for (const ancestros of ["organization\t999999999", "", "error"]) {
+      const r = correrProduccion({ ancestros }, TITULAR);
+      expect(r.status, ancestros).toBe(3);
+      expect(r.con("services enable"), ancestros).toHaveLength(0);
+      expect(r.con("secrets create"), ancestros).toHaveLength(0);
+    }
+  });
+
+  it("no escribe nada si el proyecto factura a otra cuenta o sin facturación activa", () => {
+    for (const facturacion of ["True\tbillingAccounts/FFFFFF-FFFFFF-FFFFFF", `False\tbillingAccounts/${CUENTA_FACT}`, ""]) {
+      const r = correrProduccion({ facturacion }, TITULAR);
+      expect(r.status, facturacion).toBe(3);
+      expect(r.con("services enable"), facturacion).toHaveLength(0);
+    }
+  });
+
+  it("crea el presupuesto con alertas a 50/90/100 % y por previsión", () => {
+    const nuevo = correrProduccion({}, TITULAR);
+    expect(nuevo.status, nuevo.stderr).toBe(0);
+    const creados = nuevo.con("billing budgets create");
+    expect(creados).toHaveLength(1);
+    expect(creados[0]).toContain(`--billing-account ${CUENTA_FACT}`);
+    expect(creados[0]).toContain("--budget-amount 50USD");
+    expect(creados[0]).toContain("percent=1.0,basis=forecasted-spend");
+    expect(creados[0]).toContain("--filter-projects projects/proyecto-prueba");
+  });
+
+  it("no cambia un presupuesto que ya existe", () => {
+    const existente = correrProduccion({ presupuestos: "billingAccounts/x/budgets/1" }, TITULAR);
+    expect(existente.status, existente.stderr).toBe(0);
+    expect(existente.con("billing budgets create")).toHaveLength(0);
+  });
+
+  it("se detiene sin crear el presupuesto si no puede consultarlos", () => {
+    const r = correrProduccion({ presupuestos: "error" }, TITULAR);
+    expect(r.status).toBe(3);
+    expect(r.con("billing budgets create")).toHaveLength(0);
+    expect(r.con("secrets create")).toHaveLength(0);
+  });
+
+  it("da al grupo operador run.admin y lectura de registros, y solo agregar versiones a cada secreto", () => {
+    const r = correrProduccion({}, [...TITULAR, ...OPERADORES]);
+    expect(r.status, r.stderr).toBe(0);
+    const proyecto = r.con("projects add-iam-policy-binding");
+    expect(proyecto.map((l) => l.match(/--role (\S+)/)?.[1]).sort()).toEqual([
+      "roles/logging.viewer",
+      "roles/monitoring.viewer",
+      "roles/run.admin",
+    ]);
+    for (const l of proyecto) expect(l).toContain("--member group:operadores@novuchat.example");
+    const secretos = r.con("secrets add-iam-policy-binding").filter((l) => l.includes("group:"));
+    expect(secretos).toHaveLength(4);
+    for (const l of secretos) expect(l).toContain("--role roles/secretmanager.secretVersionAdder");
+    expect(r.llamadas.join("\n")).not.toMatch(/roles\/(owner|editor|secretmanager\.secretAccessor)\b.*group:|group:.*roles\/(owner|editor|secretmanager\.secretAccessor)\b/);
+  });
+
+  it("en simulación muestra el plan completo sin escribir y el siguiente paso con --modo A", () => {
+    const r = correrProduccion({ presupuestos: "error" }, [...TITULAR, ...OPERADORES], "--simular");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("[simulación] gcloud billing budgets create");
+    expect(r.stdout).toContain("[simulación] gcloud projects add-iam-policy-binding");
+    expect(r.stdout).toContain("--ambiente prod --modo A");
+    expect(r.con("billing budgets create")).toHaveLength(0);
+    expect(r.con("projects add-iam-policy-binding")).toHaveLength(0);
+    expect(r.con("stdin ")).toHaveLength(0);
+  });
+});
+
+describe("bootstrap-gcp.sh: confirmación", () => {
+  it("sin --si ni terminal termina con mensaje y sin escribir", () => {
+    const r = correr({}, "--region", ["us-east1"]);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("Sin terminal no se puede pedir la confirmación");
+    expect(r.con("services enable")).toHaveLength(0);
   });
 });

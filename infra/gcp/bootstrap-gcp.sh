@@ -2,7 +2,7 @@
 # ==============================================================================
 # bootstrap-gcp.sh — Infraestructura de walisuma.bo en un proyecto de GCP
 # ==============================================================================
-# Versión: 1.2 | Fecha: 2026-12-22
+# Versión: 1.3 | Fecha: 2026-12-29
 #
 # Complementa a setup-oidc-gcp.sh del estándar DevSecOps (que crea la federación
 # WIF y la SA de despliegue). Este script crea, de forma idempotente, lo que la
@@ -16,6 +16,15 @@
 #     secreto existente sin versiones recibe su primera versión; nunca se rota uno vigente.
 #   - Servicio de Cloud Run con una imagen provisional, variables no secretas,
 #     secretos, límites de escala (CR-08) y acceso público (sitio web).
+#   - Con --organizacion y --cuenta-facturacion (obligatorios en producción):
+#     comprueba, antes de escribir nada, que el proyecto cuelga de la organización
+#     del titular (Walisuma) y factura a su cuenta; no a la del proveedor.
+#   - Con --presupuesto (obligatorio en producción, GCP-07): presupuesto mensual
+#     del proyecto con alertas a 50/90/100 % y por previsión.
+#   - Con --grupo-operadores: el grupo del operador (NovuChat) recibe roles/run.admin,
+#     roles/logging.viewer y roles/monitoring.viewer en el proyecto y
+#     roles/secretmanager.secretVersionAdder sobre cada secreto del servicio (puede
+#     rotarlos sin leerlos). Nunca owner/editor (GCP-02) ni lectura de secretos.
 # El pipeline reemplaza después la imagen; las variables y los límites que fija
 # este script se conservan en cada despliegue.
 #
@@ -25,20 +34,24 @@
 #       [--max-instancias N] [--min-instancias N] [--con-odoo]
 #       [--odoo-url URL --odoo-db DB --odoo-pricelist-id N
 #        --odoo-category-model product.public.category|product.category]
+#       [--organizacion ORG_ID --cuenta-facturacion XXXXXX-XXXXXX-XXXXXX]
+#       [--presupuesto USD] [--grupo-operadores GRUPO@DOMINIO]
 #       [--simular] [--si]
 #
 #   --simular  muestra los comandos sin ejecutar nada que escriba.
 #   --si       no pide confirmación.
 #
 # Requisitos: gcloud autenticado con una cuenta que administre el proyecto
-# (Owner, o Editor + Security Admin + Secret Manager Admin), openssl.
+# (Owner, o Editor + Security Admin + Secret Manager Admin), openssl. Con
+# --presupuesto, además, Billing Account Administrator (o Costs Manager) en la cuenta.
 # Códigos de salida: 0 ok · 2 uso · 3 prerrequisito ausente o recurso que no se pudo consultar.
 # ==============================================================================
 set -euo pipefail
 
-SCRIPT_VERSION="1.2"
+SCRIPT_VERSION="1.3"
 PROYECTO="" AMBIENTE="" REGION="us-east1" SERVICIO="walisuma-site" SITE_URL=""
 MAX_INST="" MIN_INST="0" CON_ODOO=0 SIMULAR=0 SI=0
+ORGANIZACION="" CUENTA_FACT="" PRESUPUESTO="" GRUPO_OPERADORES=""
 ODOO_URL="" ODOO_DB="" ODOO_PRICELIST_ID="" ODOO_CATEGORY_MODEL="product.public.category"
 REPO_AR="apps"
 SA_NOMBRE="walisuma-site-run"
@@ -64,6 +77,10 @@ while [[ $# -gt 0 ]]; do
     --odoo-db) ODOO_DB="${2:?}"; shift 2 ;;
     --odoo-pricelist-id) ODOO_PRICELIST_ID="${2:?}"; shift 2 ;;
     --odoo-category-model) ODOO_CATEGORY_MODEL="${2:?}"; shift 2 ;;
+    --organizacion) ORGANIZACION="${2:?}"; shift 2 ;;
+    --cuenta-facturacion) CUENTA_FACT="${2:?}"; shift 2 ;;
+    --presupuesto) PRESUPUESTO="${2:?}"; shift 2 ;;
+    --grupo-operadores) GRUPO_OPERADORES="${2:?}"; shift 2 ;;
     --simular) SIMULAR=1; shift ;;
     --si) SI=1; shift ;;
     --version) echo "$SCRIPT_VERSION"; exit 0 ;;
@@ -86,6 +103,22 @@ done
 if [[ "$AMBIENTE" == "production" && "$CON_ODOO" -eq 0 ]]; then
   die 2 "Producción requiere --con-odoo: el catálogo semilla solo es para staging"
 fi
+[[ -z "$ORGANIZACION" || "$ORGANIZACION" =~ ^[0-9]{6,20}$ ]] || die 2 "--organizacion debe ser el ID numérico de la organización"
+[[ -z "$CUENTA_FACT" || "$CUENTA_FACT" =~ ^[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}$ ]] || die 2 "--cuenta-facturacion debe tener el formato XXXXXX-XXXXXX-XXXXXX"
+[[ -z "$PRESUPUESTO" || "$PRESUPUESTO" =~ ^[1-9][0-9]{0,5}$ ]] || die 2 "--presupuesto debe ser un monto entero en USD"
+[[ -z "$PRESUPUESTO" || -n "$CUENTA_FACT" ]] || die 2 "--presupuesto requiere --cuenta-facturacion"
+# Solo grupos: el acceso de personas a producción va por grupo, nunca por usuario suelto (GCP-02).
+[[ -z "$GRUPO_OPERADORES" || "$GRUPO_OPERADORES" =~ ^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$ ]] \
+  || die 2 "--grupo-operadores debe ser la dirección de un grupo de Google (grupo@dominio)"
+if [[ "$AMBIENTE" == "production" ]]; then
+  # Producción vive en la organización y la facturación del titular (docs/HOSTING-WALISUMA.md).
+  [[ -n "$ORGANIZACION" && -n "$CUENTA_FACT" ]] \
+    || die 2 "Producción requiere --organizacion y --cuenta-facturacion del titular (Walisuma)"
+  [[ -n "$PRESUPUESTO" ]] || die 2 "Producción requiere --presupuesto (GCP-07)"
+fi
+if [[ "$SI" -eq 0 && "$SIMULAR" -eq 0 && ! -t 0 ]]; then
+  die 2 "Sin terminal no se puede pedir la confirmación: use --simular para ver el plan o --si para aplicarlo"
+fi
 
 command -v gcloud >/dev/null || die 3 "No se encontró gcloud"
 command -v openssl >/dev/null || die 3 "No se encontró openssl"
@@ -93,6 +126,22 @@ CUENTA="$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/d
 [[ -n "$CUENTA" ]] || die 3 "gcloud no tiene una cuenta activa: ejecute 'gcloud auth login'"
 gcloud projects describe "$PROYECTO" --format='value(projectId)' >/dev/null 2>&1 \
   || die 3 "El proyecto $PROYECTO no existe o la cuenta $CUENTA no tiene acceso"
+
+# Titularidad (solo lectura): el proyecto debe colgar de la organización indicada y
+# facturar a la cuenta indicada. Evita aprovisionar producción en la cuenta del proveedor.
+if [[ -n "$ORGANIZACION" ]]; then
+  ancestros="$(gcloud projects get-ancestors "$PROYECTO" --format='value(type,id)' 2>/dev/null)" \
+    || die 3 "No se pudieron leer los ancestros de $PROYECTO. No se modificó; repita el script"
+  grep -qxE "organization[[:space:]]+${ORGANIZACION}" <<<"$ancestros" \
+    || die 3 "El proyecto $PROYECTO no pertenece a la organización $ORGANIZACION: no se aprovisiona fuera de la organización del titular"
+fi
+if [[ -n "$CUENTA_FACT" ]]; then
+  facturacion="$(gcloud billing projects describe "$PROYECTO" --format='value(billingEnabled,billingAccountName)' 2>/dev/null)" \
+    || die 3 "No se pudo leer la facturación de $PROYECTO. No se modificó; repita el script"
+  read -r fact_activa fact_cuenta <<<"$facturacion" || true
+  [[ "${fact_activa,,}" == "true" && "$fact_cuenta" == "billingAccounts/${CUENTA_FACT}" ]] \
+    || die 3 "El proyecto $PROYECTO no factura a la cuenta $CUENTA_FACT (o no tiene la facturación activa)"
+fi
 
 SA_EMAIL="${SA_NOMBRE}@${PROYECTO}.iam.gserviceaccount.com"
 SECRETOS_GENERADOS=(ORDER_TOKEN_SECRET PAYMENT_WEBHOOK_SECRET REVALIDATE_SECRET)
@@ -137,6 +186,9 @@ walisuma.bo · bootstrap de GCP v${SCRIPT_VERSION}
   Proyecto:   ${PROYECTO}   Región: ${REGION}   Ambiente: ${AMBIENTE}
   Servicio:   ${SERVICIO}   Instancias: ${MIN_INST}..${MAX_INST}
   SA runtime: ${SA_EMAIL}
+  Titular:    $([[ -n "$ORGANIZACION" ]] && echo "organización ${ORGANIZACION}, facturación ${CUENTA_FACT}" || echo "sin comprobar (solo staging)")
+  Presupuesto:$([[ -n "$PRESUPUESTO" ]] && echo " ${PRESUPUESTO} USD/mes" || echo " no")
+  Operadores: ${GRUPO_OPERADORES:-ninguno}
   Odoo:       $([[ "$CON_ODOO" -eq 1 ]] && echo "${ODOO_URL} (${ODOO_DB})" || echo "no (catálogo semilla)")
   Modo:       $([[ "$SIMULAR" -eq 1 ]] && echo "SIMULACIÓN (no escribe)" || echo "APLICAR")
 RESUMEN
@@ -148,7 +200,30 @@ fi
 info "APIs"
 ejecutar gcloud services enable run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com \
   iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com --project "$PROYECTO" --quiet
+[[ -z "$PRESUPUESTO" ]] || ejecutar gcloud services enable billingbudgets.googleapis.com --project "$PROYECTO" --quiet
 ok "APIs habilitadas"
+
+if [[ -n "$PRESUPUESTO" ]]; then
+  info "Presupuesto (GCP-07)"
+  NOMBRE_PRESUPUESTO="${PROYECTO} mensual"
+  if presupuestos="$(gcloud billing budgets list --billing-account "$CUENTA_FACT" \
+      --filter "displayName=\"${NOMBRE_PRESUPUESTO}\"" --format='value(name)' 2>/dev/null)"; then
+    :
+  elif [[ "$SIMULAR" -eq 1 ]]; then
+    presupuestos=""   # proyecto nuevo con la API sin habilitar: solo se muestra el plan
+  else
+    die 3 "No se pudieron consultar los presupuestos de la cuenta $CUENTA_FACT. No se modificó; repita el script"
+  fi
+  if [[ -n "$presupuestos" ]]; then
+    ok "El presupuesto «${NOMBRE_PRESUPUESTO}» ya existía (no se cambia su monto)"
+  else
+    ejecutar gcloud billing budgets create --billing-account "$CUENTA_FACT" --display-name "$NOMBRE_PRESUPUESTO" \
+      --budget-amount "${PRESUPUESTO}USD" --threshold-rule percent=0.5 --threshold-rule percent=0.9 \
+      --threshold-rule percent=1.0 --threshold-rule percent=1.0,basis=forecasted-spend \
+      --filter-projects "projects/${PROYECTO}"
+    ok "Presupuesto de ${PRESUPUESTO} USD/mes con alertas a 50/90/100 % y por previsión"
+  fi
+fi
 
 info "Artifact Registry (AR-01, AR-02, AR-03)"
 if existe gcloud artifacts repositories describe "$REPO_AR" --location "$REGION" --project "$PROYECTO"; then
@@ -252,6 +327,20 @@ for par in "${SECRETOS_SERVICIO[@]}"; do
 done
 ok "La SA de runtime lee solo sus ${#SECRETOS_SERVICIO[@]} secretos"
 
+if [[ -n "$GRUPO_OPERADORES" ]]; then
+  info "Operador: group:${GRUPO_OPERADORES} (sin owner/editor ni lectura de secretos)"
+  for rol in roles/run.admin roles/logging.viewer roles/monitoring.viewer; do
+    ejecutar gcloud projects add-iam-policy-binding "$PROYECTO" --member "group:${GRUPO_OPERADORES}" \
+      --role "$rol" --condition=None --quiet --format=none
+  done
+  for par in "${SECRETOS_SERVICIO[@]}"; do
+    s="${par#*=}"; s="${s%:latest}"
+    ejecutar gcloud secrets add-iam-policy-binding "$s" --project "$PROYECTO" \
+      --member "group:${GRUPO_OPERADORES}" --role roles/secretmanager.secretVersionAdder --condition=None --quiet --format=none
+  done
+  ok "Operador con run.admin, registros y métricas; agrega versiones a ${#SECRETOS_SERVICIO[@]} secretos sin leerlos"
+fi
+
 info "Cloud Run (CR-01, CR-04, CR-08)"
 VARS="APP_ENV=${AMBIENTE},EXCHANGE_RATE_USD_BOB=6.96,PAYMENT_QR_EXPIRY_MINUTES=30"
 if [[ "$CON_ODOO" -eq 1 ]]; then
@@ -299,7 +388,7 @@ $(for p in "${SECRETOS_SERVICIO[@]}"; do printf '     %s\n' "$p"; done)
 
 == Siguiente paso: federación WIF y SA de despliegue (script del estándar):
    setup-oidc-gcp.sh --project ${PROYECTO} --owner AndresAlberdi --repo Walisuma-Site \\
-     --ambiente $([[ "$AMBIENTE" == "staging" ]] && echo staging || echo prod) --sin-firebase \\
+     --ambiente $([[ "$AMBIENTE" == "staging" ]] && echo staging || echo "prod --modo A") --sin-firebase \\
      --sa-runtime ${SA_EMAIL} --secretos ${SECRETOS_LISTA%,}
 
    URL del servicio: ${URL}
