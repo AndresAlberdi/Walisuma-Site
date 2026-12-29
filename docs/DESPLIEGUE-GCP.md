@@ -132,7 +132,7 @@ infra/gcp/bootstrap-gcp.sh --project walisuma-bo-prod --ambiente production \
   --con-odoo --site-url https://walisuma.bo --min-instancias 1 --simular
 ```
 
-`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). Después: `setup-oidc-gcp.sh --ambiente prod --modo A …` (sin `--sin-firebase`) y el pase con la skill `pase-a-produccion` (tag `vX.Y.Z` creado por una persona).
+`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). Después: `setup-oidc-gcp.sh --ambiente prod --modo A …` (sin `--sin-firebase`) y el pase con la skill `pase-a-produccion` (el tag `vX.Y.Z` lo crea Claude solo con el «sí» explícito de Andres, según `CLAUDE.md`).
 
 ## 9. Dominio walisuma.bo ⚠️
 
