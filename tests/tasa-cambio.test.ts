@@ -55,6 +55,27 @@ describe("tasa desde Odoo (res.currency.rate)", () => {
     expect(JSON.stringify(consulta?.body)).toContain("2026-12-15");
   });
 
+  it("cobra el valor de la misma tasa cuya fecha informa, aunque res.currency diga otra cosa", async () => {
+    const bd = bdEjemplo();
+    bd["res.currency"][1].rate = 0.1; // campo calculado por Odoo con la fecha del usuario técnico (10 Bs/USD)
+    const el15 = await proveedor({ ahora: "2026-12-15T15:00:00Z", bd }).p.getExchangeRate();
+    expect(el15.effectiveDate).toBe("2026-12-14");
+    expect(el15.usdToBob).toBeCloseTo(1 / 0.143678, 6);
+    // 23:30 del 15 en La Paz (ya 16 en UTC): aún rige la tasa del 14.
+    expect((await proveedor({ ahora: "2026-12-16T03:30:00Z", bd }).p.getExchangeRate()).effectiveDate).toBe("2026-12-14");
+    const el16 = await proveedor({ ahora: "2026-12-16T12:00:00Z", bd }).p.getExchangeRate();
+    expect(el16).toMatchObject({ effectiveDate: "2026-12-16", stale: false });
+    expect(el16.usdToBob).toBeCloseTo(1 / 0.143884, 6);
+  });
+
+  it("una tasa reciente de BOB no disimula una de USD vencida", async () => {
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const bd = bdEjemplo();
+    bd["res.currency.rate"].push({ id: 8, currency_id: [1, "BOB"], name: "2026-12-30", rate: 1, company_id: false });
+    expect(await proveedor({ ahora: "2026-12-30T15:00:00Z", bd }).p.getExchangeRate()).toMatchObject({ effectiveDate: "2026-12-16", stale: true });
+    aviso.mockRestore();
+  });
+
   it("marca vencida la tasa más antigua que EXCHANGE_RATE_MAX_AGE_DAYS y avisa en el registro", async () => {
     const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
     const bd = bdEjemplo();

@@ -66,7 +66,7 @@ Solo cuentan los ítems vigentes (fechas) con cantidad mínima ≤ 1.
 | Alerta | Desde el primer fallo: actividad para el grupo «Tipo de cambio BCB» y registro con nivel de error; el estado de la última sincronización queda visible en Ajustes |
 | Trazabilidad | En la tasa: origen (`bcb` / `manual`), número de tabla del BCB y momento de la descarga |
 
-**Lectura desde el sitio.** `getExchangeRate()` toma el valor de `res.currency` (`rate`, calculado por Odoo para hoy) y la **fecha de vigencia** de la última `res.currency.rate` de USD o BOB con `name ≤ hoy` (hora de Bolivia, UTC−4; con `ODOO_COMPANY_ID`, solo esa compañía o las compartidas). Caché de 10 minutos para mostrar montos referenciales; el cobro consulta la tasa sin caché.
+**Lectura desde el sitio.** `getExchangeRate()` toma **valor y fecha de vigencia del mismo registro**: la última `res.currency.rate` de USD (y de BOB, si la tiene) con `name ≤ hoy` en hora de Bolivia (UTC−4); con `ODOO_COMPANY_ID`, solo de esa compañía o compartidas. No usa el campo calculado `res.currency.rate`, que Odoo evalúa con la fecha y la compañía del usuario técnico: con su zona en UTC, entre las 20:00 y las 24:00 de La Paz ya devolvería el TCO de mañana. Si USD y BOB tienen tasas, la fecha informada es la más antigua. Requiere que `name` sea un campo fecha (Odoo 13 o superior). Caché de 10 minutos (hasta ~11 con la revalidación) para los montos referenciales que se muestran: en ese lapso la interfaz puede mostrar u ocultar el aproximado en BOB con un estado anterior, pero el cobro consulta la tasa sin caché y es el servidor el que lo rechaza.
 
 | Antigüedad de la tasa | Sitio |
 |---|---|

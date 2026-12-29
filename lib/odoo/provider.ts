@@ -131,8 +131,10 @@ export class OdooCommerceProvider implements CommerceProvider {
       return { usdToBob: this.c.EXCHANGE_RATE_USD_BOB, source: "fixed", at: ahora.toISOString(), effectiveDate: null, stale: false };
     }
     const monedas = await this.monedas();
-    const usdToBob = tasaUsdBob(monedas);
-    const effectiveDate = await this.fechaUltimaTasa(monedas, ahora);
+    const tasas = await this.ultimasTasas(monedas, ahora);
+    // Sin tasas registradas se conserva el valor de res.currency solo para informar; queda vencida.
+    const usdToBob = tasas ? tasas.usdToBob : tasaUsdBob(monedas);
+    const effectiveDate = tasas?.fecha ?? null;
     const { antiguedadDias, vencida } = vigenciaTasa(effectiveDate, ahora, this.c.EXCHANGE_RATE_MAX_AGE_DAYS);
     if (vencida) {
       console.warn(JSON.stringify({ severity: "WARNING", message: "Tipo de cambio de Odoo vencido", effectiveDate, antiguedadDias, maxDias: this.c.EXCHANGE_RATE_MAX_AGE_DAYS }));
@@ -141,21 +143,32 @@ export class OdooCommerceProvider implements CommerceProvider {
   }
 
   /**
-   * Fecha de la tasa más reciente (≤ hoy en Bolivia) de USD o BOB, la que no sea moneda de
-   * la compañía: es la fecha de vigencia del TCO que cargó el módulo walisuma_bcb_rate.
-   * `res.currency.rate` guarda una tasa por fecha y compañía (o compartida, sin compañía).
+   * Valor y fecha de vigencia salen de los mismos registros `res.currency.rate`: la última tasa
+   * de USD y de BOB con fecha ≤ hoy en Bolivia (con ODOO_COMPANY_ID, de esa compañía o
+   * compartida). No se usa el campo calculado `res.currency.rate`, que Odoo evalúa con la
+   * fecha y la compañía del usuario técnico (en UTC, por la noche ya sería «mañana» y se
+   * cobraría el TCO publicado la víspera). La moneda sin tasas (la de la compañía) vale 1.
+   * La fecha informada es la más antigua de las dos: la tasa es tan reciente como su parte
+   * más vieja. Devuelve null si ninguna de las dos tiene tasas.
    */
-  private async fechaUltimaTasa(monedas: MonedaOdoo[], ahora: Date): Promise<string | null> {
-    const ids = monedas.filter((m) => (m.name === "USD" || m.name === "BOB") && typeof m.id === "number").map((m) => m.id as number);
-    if (!ids.length) return null;
-    const dominio: unknown[] = [["currency_id", "in", ids], ["name", "<=", fechaBolivia(ahora)]];
-    if (this.c.ODOO_COMPANY_ID) dominio.push(["company_id", "in", [this.c.ODOO_COMPANY_ID, false]]);
-    const [ultima] = await this.odoo.searchRead<{ name: string | false }>("res.currency.rate", dominio, {
-      fields: ["name", "currency_id"],
-      order: "name desc",
-      limit: 1,
-    });
-    return ultima && typeof ultima.name === "string" ? ultima.name : null;
+  private async ultimasTasas(monedas: MonedaOdoo[], ahora: Date): Promise<{ usdToBob: number; fecha: string } | null> {
+    const hoy = fechaBolivia(ahora);
+    const ultima = async (codigo: "USD" | "BOB") => {
+      const m = monedas.find((x) => x.name === codigo && typeof x.id === "number");
+      if (!m) return null;
+      const dominio: unknown[] = [["currency_id", "=", m.id], ["name", "<=", hoy]];
+      if (this.c.ODOO_COMPANY_ID) dominio.push(["company_id", "in", [this.c.ODOO_COMPANY_ID, false]]);
+      const [r] = await this.odoo.searchRead<{ name: string | false; rate: number }>("res.currency.rate", dominio, {
+        fields: ["name", "rate"],
+        order: "name desc",
+        limit: 1,
+      });
+      return r && typeof r.name === "string" && r.rate > 0 ? { fecha: r.name.slice(0, 10), rate: r.rate } : null;
+    };
+    const [usd, bob] = await Promise.all([ultima("USD"), ultima("BOB")]);
+    if (!usd && !bob) return null;
+    const fechas = [usd?.fecha, bob?.fecha].filter((f): f is string => Boolean(f)).sort();
+    return { usdToBob: (bob?.rate ?? 1) / (usd?.rate ?? 1), fecha: fechas[0] };
   }
 
   private async socio(input: CreateOrderInput["customer"]): Promise<number> {
