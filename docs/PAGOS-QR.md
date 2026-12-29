@@ -66,7 +66,7 @@ Pasos técnicos:
 
 ## 4. Proveedor real: QR del Banco BISA vía ManejoQRSimple (`PAYMENT_PROVIDER=manejoqr`)
 
-**Decisión (Andres, 29/12/2026): opción (a).** El sitio no habla con el banco: llama al contrato para consumidores `/api/v1` de [ManejoQRSimple](https://github.com/segurolotengopy/ManejoQRSimple) (`docs/10-contrato-consumidores.md` de ese repositorio), y ManejoQRSimple emite el QR en BISA, lo concilia contra el banco y lo anula. Se descartó (b), hablar directo con BISA: dejaba las credenciales del banco en el Cloud Run del sitio y obligaba a reimplementar aquí la conciliación, la anulación con constancia, el cierre diario y la revisión manual.
+**Decisión (Andres, 29/12/2026): opción (a).** El sitio no habla con el banco: llama al contrato para consumidores `/api/v1` de [ManejoQRSimple](https://github.com/segurolotengopy/ManejoQRSimple) (`docs/10-contrato-consumidores.md` de ese repositorio). ManejoQRSimple emite el QR en el banco, lo concilia y lo anula; para Walisuma, el banco será BISA cuando exista su riel (§4.4). Se descartó (b), hablar directo con BISA: dejaba las credenciales del banco en el Cloud Run del sitio y obligaba a reimplementar aquí la conciliación, la anulación con constancia, el cierre diario y la revisión manual.
 
 ```
 Navegador ──► walisuma.bo (Cloud Run) ──Bearer──► ManejoQRSimple /api/v1 ──► API QR de BISA
@@ -78,12 +78,12 @@ Navegador ──► walisuma.bo (Cloud Run) ──Bearer──► ManejoQRSimple
 
 | Sitio (`QrPaymentProvider`) | ManejoQRSimple | Notas |
 |---|---|---|
-| `createQr` | `POST /api/v1/cobros` | `referenciaExterna` = referencia del pedido + `.` + sufijo aleatorio (ManejoQRSimple no recicla referencias y el sitio emite un QR nuevo al regenerar). `monto` en texto decimal desde centavos. `horasDeVigencia` = minutos del sitio redondeados hacia arriba a horas (mínimo 1). La imagen PNG llega en la respuesta. |
+| `createQr` | `POST /api/v1/cobros` | `referenciaExterna` = referencia del pedido + `.` + sufijo derivado de `idempotencyKey` (la transacción anterior de la orden, o `inicial`). Dos emisiones simultáneas de la misma orden comparten referencia y ManejoQRSimple devuelve **un solo QR**. Si esa referencia ya terminó sin pago (`ANULADO`, `VENCIDO`, `RECHAZADO`) se emite con un sufijo aleatorio; si tiene un pago, no se emite (409). `monto` en texto decimal desde centavos. `horasDeVigencia` = minutos del sitio redondeados hacia arriba a horas (mínimo 1). Si la creación no trae la imagen, se pide a `GET /cobros/:id/qr`. Si el sitio no puede usar el QR emitido (monto distinto, sin QR), lo **anula**. |
 | `getStatus` | `GET /api/v1/cobros/:id` | **Fuente de verdad.** No toca al banco: lee el estado que mantiene el satélite. |
-| `cancel` | `POST /api/v1/cobros/:id/anular` | Si responde `409 PAGADO_NO_SE_ANULA` o `PAGO_TARDIO_EN_REVISION`, el caso de uso **no emite otro QR**. |
+| `cancel` | `GET` y `POST /api/v1/cobros/:id/anular` | Un cobro ya terminado sin pago no se anula: no hace falta y ManejoQRSimple no lo admite. Cualquier 409 (`PAGADO_NO_SE_ANULA`, `PAGO_TARDIO_EN_REVISION`, `TRANSICION_*` en `PAGO_DETECTADO` o `EN_REVISION`) detiene al caso de uso, que **no emite otro QR**. |
 | `parseWebhook` | Aviso `cobro.confirmado` | Cabecera `X-MQS-Firma: t=<s>,v1=<hmac>`; HMAC-SHA256 sobre `<t>.<cuerpo crudo>`, comparación en tiempo constante, tolerancia de 300 s. Es un acelerador: el caso de uso vuelve a consultar `getStatus` antes de confirmar. URL a registrar: `https://walisuma.bo/api/pagos/webhook/manejoqr/`. |
 
-Estados: solo `CONFIRMADO` **con `pago.monto` igual a `cobro.monto`** es `paid`. Un cobro confirmado por menos (resolución manual en ManejoQRSimple) queda `pending` y deja un aviso `WARNING` en el registro: entregar o no lo decide una persona. `VENCIDO` → `expired`; `ANULADO` y `RECHAZADO` → `failed`; `BORRADOR`, `QR_ACTIVO`, `PAGO_DETECTADO` y `EN_REVISION` → `pending`.
+Estados: solo `CONFIRMADO` **con `pago.monto` igual a `cobro.monto`** es `paid`, y en producción (`APP_ENV=production`) nunca un pago del riel `simulado` (el demo de ManejoQRSimple: deja un `ERROR`). Un cobro confirmado por menos (resolución manual en ManejoQRSimple) o sin datos del pago queda `pending` y deja un `WARNING` en el registro: entregar o no lo decide una persona. `VENCIDO` → `expired`; `ANULADO` y `RECHAZADO` → `failed`; `BORRADOR`, `QR_ACTIVO`, `PAGO_DETECTADO` y `EN_REVISION` → `pending`.
 
 ### 4.2 Credenciales y configuración
 
@@ -93,21 +93,33 @@ Estados: solo `CONFIRMADO` **con `pago.monto` igual a `cobro.monto`** es `paid`.
 | `MANEJOQR_API_TOKEN` | Secret Manager del proyecto del sitio | `CONSUMIDOR_TOKEN_WALISUMA` |
 | `PAYMENT_WEBHOOK_SECRET` | Secret Manager del proyecto del sitio | `CONSUMIDOR_AVISO_SECRETO_WALISUMA` |
 | `MANEJOQR_TIMEOUT_MS` | Variable (10 000 por defecto) | — |
+| `MANEJOQR_MAX_QR_POR_HORA` | Variable (40 por defecto, por instancia) | Por debajo de `CONSUMIDOR_MAX_QRS_POR_HORA` (60) |
 
 Las credenciales de BISA viven **solo** en ManejoQRSimple (su archivo de cuenta, fuera de git). En ManejoQRSimple, el consumidor `walisuma` cobra en una única cuenta fija (`CONSUMIDOR_CUENTA_WALISUMA=<alias>`), la de BISA de Walisuma. Tiene además un cupo de QR por hora (60 por defecto).
 
 ### 4.3 Disponibilidad y conciliación
 
-- Si ManejoQRSimple no responde, el pago falla con 503 y no se crea ningún QR. El sitio no reintenta solo: la emisión es idempotente por referencia, pero cada intento gasta cupo.
+- Si ManejoQRSimple no responde, responde 429 o 5xx, o el banco rechaza la emisión, el cliente recibe un 503 con «El cobro con QR no está disponible en este momento». Un 409 recibe un mensaje propio («La orden ya fue pagada» o «El pago anterior está en revisión»). El código del contrato queda en el registro, nunca el token ni la URL. El sitio no reintenta solo: cada intento gasta cupo.
+- **Cupo:** ManejoQRSimple limita las emisiones por hora del consumidor. Para que un visitante no lo agote regenerando QR, el sitio aplica antes un tope propio (`MANEJOQR_MAX_QR_POR_HORA`) en cada instancia. Es en memoria: con varias instancias se multiplica por su número.
 - Conciliación: el estado de cada transacción sale de `GET /api/v1/cobros/:id`. Para un cierre, `GET /api/v1/cobros?desde=&hasta=` (aún no lo usa el sitio). El cierre diario contra el banco y los abonos sin cobro los resuelve ManejoQRSimple.
 - La referencia del pedido viaja como glosa opaca. ManejoQRSimple no recibe datos de la clienta.
 
 ### 4.4 Qué falta para usarlo en producción
 
-1. **ManejoQRSimple con riel BISA:** un adaptador `bisa-gateway` (`QrProvider` + `PaymentWatcher`) y su satélite. **No se puede escribir hasta tener la especificación de BISA**: esa regla de ManejoQRSimple prohíbe inventar endpoints.
+1. **ManejoQRSimple con riel BISA:**
+   - un adaptador `bisa-gateway` (`QrProvider` + `PaymentWatcher`), con origen `api-bisa`, y su satélite;
+   - que `crearCobro` del contrato tome el proveedor de la cuenta del consumidor: hoy fija `baneco` (`packages/functions/src/api/consumidores.ts`).
+
+   **No se puede escribir hasta tener la especificación de BISA**: esa regla de ManejoQRSimple prohíbe inventar endpoints.
 2. **ManejoQRSimple en producción** (sus decisiones 28 y 29, Cloud Run + Firebase; D3 a D12 pendientes).
 3. Alta del consumidor `walisuma` (token, cuenta y URL/secreto del aviso) y secretos en el Secret Manager del sitio.
 4. Pruebas en staging del §3, paso 5: pago aprobado, vencido, regenerado, aviso duplicado y aviso con firma inválida (401 sin efectos).
+5. Pendientes de la revisión de seguridad del 29/12/2026, con compromiso a 30 días y antes del paso 4:
+   - **(MEDIUM)** el tope local no se comparte entre instancias; falta:
+     - un contador compartido;
+     - devolver el mismo QR mientras siga vigente, en vez de emitir otro al regenerar;
+     - un tope persistente de regeneraciones por orden.
+   - **(LOW)** al confirmar, comparar `pago.amountBob` con el monto registrado en `attachPayment` (`lib/checkout/servicio.ts`). Hoy se compara con el monto que ManejoQRSimple informa del cobro.
 
 ## 5. Preguntas para el Banco BISA
 
