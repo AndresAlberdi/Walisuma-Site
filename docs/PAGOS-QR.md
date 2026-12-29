@@ -78,7 +78,7 @@ Navegador ──► walisuma.bo (Cloud Run) ──Bearer──► ManejoQRSimple
 
 | Sitio (`QrPaymentProvider`) | ManejoQRSimple | Notas |
 |---|---|---|
-| `createQr` | `POST /api/v1/cobros` | `referenciaExterna` = referencia del pedido + `.` + sufijo derivado de `idempotencyKey` (la transacción anterior de la orden, o `inicial`). Dos emisiones simultáneas de la misma orden comparten referencia y ManejoQRSimple devuelve **un solo QR**. Si esa referencia ya terminó sin pago (`ANULADO`, `VENCIDO`, `RECHAZADO`) se emite con un sufijo aleatorio; si tiene un pago, no se emite (409). `monto` en texto decimal desde centavos. `horasDeVigencia` = minutos del sitio redondeados hacia arriba a horas (mínimo 1). Si la creación no trae la imagen, se pide a `GET /cobros/:id/qr`. Si el sitio no puede usar el QR emitido (monto distinto, sin QR), lo **anula**. |
+| `createQr` | `POST /api/v1/cobros` | `referenciaExterna` = referencia del pedido + `.` + sufijo derivado de `idempotencyKey` (la transacción anterior de la orden, o `inicial`). Dos emisiones simultáneas de la misma orden comparten referencia y ManejoQRSimple devuelve **un solo QR**. Si esa referencia ya terminó sin pago (`ANULADO`, `VENCIDO`, `RECHAZADO`), se emite con otra también determinista (derivada de ese cobro) y no hay un tercer intento. Si tiene un pago, no se emite (409). Si se usó con otro monto (`409 IMPORTE_DISTINTO`, por un cambio de tasa), se emite con una referencia propia del monto; el QR anterior vence solo. `monto` en texto decimal desde centavos. `horasDeVigencia` = minutos del sitio redondeados hacia arriba a horas (mínimo 1). Si la creación no trae la imagen, se pide a `GET /cobros/:id/qr`. Si el sitio no puede usar el QR emitido (monto distinto, sin QR), lo **anula**. |
 | `getStatus` | `GET /api/v1/cobros/:id` | **Fuente de verdad.** No toca al banco: lee el estado que mantiene el satélite. |
 | `cancel` | `GET` y `POST /api/v1/cobros/:id/anular` | Un cobro ya terminado sin pago no se anula: no hace falta y ManejoQRSimple no lo admite. Cualquier 409 (`PAGADO_NO_SE_ANULA`, `PAGO_TARDIO_EN_REVISION`, `TRANSICION_*` en `PAGO_DETECTADO` o `EN_REVISION`) detiene al caso de uso, que **no emite otro QR**. |
 | `parseWebhook` | Aviso `cobro.confirmado` | Cabecera `X-MQS-Firma: t=<s>,v1=<hmac>`; HMAC-SHA256 sobre `<t>.<cuerpo crudo>`, comparación en tiempo constante, tolerancia de 300 s. Es un acelerador: el caso de uso vuelve a consultar `getStatus` antes de confirmar. URL a registrar: `https://walisuma.bo/api/pagos/webhook/manejoqr/`. |
@@ -115,7 +115,7 @@ Las credenciales de BISA viven **solo** en ManejoQRSimple (su archivo de cuenta,
 3. Alta del consumidor `walisuma` (token, cuenta y URL/secreto del aviso) y secretos en el Secret Manager del sitio.
 4. Pruebas en staging del §3, paso 5: pago aprobado, vencido, regenerado, aviso duplicado y aviso con firma inválida (401 sin efectos).
 5. Pendientes de la revisión de seguridad del 29/12/2026, con compromiso a 30 días y antes del paso 4:
-   - **(MEDIUM)** el tope local no se comparte entre instancias; falta:
+   - **(MEDIUM)** un solo visitante puede agotar el tope local (unas 36 emisiones por hora en el checkout y 30 por orden al regenerar), y entonces la instancia deja de cobrar hasta el final de la hora; el tope tampoco se comparte entre instancias. Falta:
      - un contador compartido;
      - devolver el mismo QR mientras siga vigente, en vez de emitir otro al regenerar;
      - un tope persistente de regeneraciones por orden.
