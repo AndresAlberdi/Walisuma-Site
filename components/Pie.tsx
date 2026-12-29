@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { CONTACTO } from "@/lib/content/sitio";
 import { IconoReloj, IconoUbicacion } from "./Iconos";
+import { BotonWhatsapp, RedesSociales } from "./Redes";
 
 export function Pie() {
   return (
@@ -15,8 +16,8 @@ export function Pie() {
             <li><Link href="/tienda/" className="hover:text-white">Tienda</Link></li>
             <li><Link href="/contactenos/" className="hover:text-white">Contáctanos</Link></li>
             <li><Link href="/privacy-policy/" className="hover:text-white">Cambios y devoluciones</Link></li>
-            <li><a href={CONTACTO.facebook} target="_blank" rel="noopener noreferrer" className="hover:text-white">Facebook</a></li>
           </ul>
+          <RedesSociales className="mt-3 justify-center text-white/80 [&_a:hover]:text-white" />
         </nav>
         <div className="flex flex-col items-center gap-2">
           <IconoUbicacion />
@@ -35,6 +36,7 @@ export function Pie() {
       <div className="border-t border-white/10 py-4 text-center text-[11px] text-white/50">
         © Walisuma — Lo mejor de Bolivia.
       </div>
+      <BotonWhatsapp />
     </footer>
   );
 }
