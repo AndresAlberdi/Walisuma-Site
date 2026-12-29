@@ -412,3 +412,37 @@ describe("configuración del proveedor", () => {
     expect(c.MANEJOQR_MAX_QR_POR_HORA).toBe(40);
   });
 });
+
+describe("reintentos deterministas de la emisión", () => {
+  it("con la referencia terminada, dos emisiones simultáneas siguen dando un solo QR", async () => {
+    const falso = new ManejoQrFalso(() => AHORA);
+    const p = proveedor(falso);
+    const a = await p.createQr(solicitud("WS-1-A", "k"));
+    await p.cancel(a.transactionId);
+    const [b, c] = await Promise.all([p.createQr(solicitud("WS-1-A", "k")), p.createQr(solicitud("WS-1-A", "k"))]);
+    expect(b.transactionId).toBe(c.transactionId);
+    expect([...falso.cobros.values()].filter((x) => x.estado === "QR_ACTIVO")).toHaveLength(1);
+  });
+
+  it("no hace un tercer intento si la segunda referencia también terminó", async () => {
+    const falso = new ManejoQrFalso(() => AHORA);
+    const p = proveedor(falso);
+    const a = await p.createQr(solicitud("WS-1-A", "k"));
+    await p.cancel(a.transactionId);
+    const b = await p.createQr(solicitud("WS-1-A", "k"));
+    await p.cancel(b.transactionId);
+    await expect(p.createQr(solicitud("WS-1-A", "k"))).rejects.toMatchObject({ status: 503, codigo: "REFERENCIA_TERMINADA" });
+    expect(falso.cobros.size).toBe(2);
+  });
+
+  it("si la referencia del intento se usó con otro monto, emite con una propia del monto", async () => {
+    const falso = new ManejoQrFalso(() => AHORA);
+    const p = proveedor(falso);
+    await p.createQr(solicitud("WS-1-A", "k"));
+    const otro = await p.createQr({ ...solicitud("WS-1-A", "k"), amountBob: 11 });
+    expect(falso.cobros.get(otro.transactionId)?.monto).toBe("11.00");
+    const [x, y] = await Promise.all([p.createQr({ ...solicitud("WS-1-A", "k"), amountBob: 11 }), p.createQr({ ...solicitud("WS-1-A", "k"), amountBob: 11 })]);
+    expect(x.transactionId).toBe(otro.transactionId);
+    expect(y.transactionId).toBe(otro.transactionId);
+  });
+});

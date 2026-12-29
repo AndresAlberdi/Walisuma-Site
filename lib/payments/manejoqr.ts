@@ -250,12 +250,24 @@ export class ManejoQrProvider implements QrPaymentProvider {
       // El contrato vige por horas; el banco vence por día y ManejoQRSimple anula al vencer.
       horasDeVigencia: Math.max(1, Math.ceil(s.expiresInMinutes / 60)),
     };
+    // Sin clave, sufijo aleatorio; con clave, todas las referencias de este intento son deterministas,
+    // para que dos emisiones simultáneas terminen siempre en el mismo QR.
+    const clave = s.idempotencyKey;
+    const ref = (extra?: string) => referenciaExterna(s.orderRef, sufijoEmision(clave && (extra ? `${clave}:${extra}` : clave)));
     let c: Cobro;
     let imagen: string | null | undefined;
-    ({ c, imagen } = await this.crear({ ...solicitud, referenciaExterna: referenciaExterna(s.orderRef, sufijoEmision(s.idempotencyKey)) }));
+    try {
+      ({ c, imagen } = await this.crear({ ...solicitud, referenciaExterna: ref() }));
+    } catch (e) {
+      if (!clave || !(e instanceof ErrorManejoQr) || e.codigo !== "IMPORTE_DISTINTO_CON_MISMA_REFERENCIA") throw e;
+      // Un intento anterior con otro monto (cambió la tasa): se emite con una referencia propia del monto.
+      registrar("WARNING", "Referencia del intento usada con otro monto", {});
+      ({ c, imagen } = await this.crear({ ...solicitud, referenciaExterna: ref(`monto:${solicitud.monto}`) }));
+    }
     if (TERMINALES_SIN_PAGO.has(c.estado)) {
-      // La referencia de este intento ya se usó y su cobro terminó sin pago: se emite con otra.
-      ({ c, imagen } = await this.crear({ ...solicitud, referenciaExterna: referenciaExterna(s.orderRef) }));
+      // La referencia de este intento ya terminó sin pago: se emite con otra, derivada de ese cobro.
+      ({ c, imagen } = await this.crear({ ...solicitud, referenciaExterna: ref(c.id) }));
+      if (TERMINALES_SIN_PAGO.has(c.estado)) throw new ErrorManejoQr(NO_DISPONIBLE, 503, "REFERENCIA_TERMINADA");
     }
     if (c.estado === "BORRADOR") throw new ErrorManejoQr(NO_DISPONIBLE, 503, "BORRADOR");
     if (c.estado !== "QR_ACTIVO") {
