@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { firmarAviso } from "@/lib/payments/manejoqr";
 
 /**
  * ManejoQRSimple simulado: implementa en memoria el contrato `/api/v1` para consumidores
  * (`docs/10-contrato-consumidores.md` de ManejoQRSimple) con sus reglas: token Bearer,
- * idempotencia por referencia externa, 409 si cambia el importe, anulación que se niega
- * sobre un cobro pagado y errores con `{ error: { codigo } }`. Nunca se apunta a uno real.
+ * idempotencia por referencia externa (id `cons-<sha256>`), 409 si cambia el importe,
+ * anulación solo desde estados anulables, imagen que puede faltar en la creación y errores
+ * con `{ error: { codigo } }`. Nunca se apunta a uno real.
  */
 
 export const TOKEN_FALSO = "t".repeat(40);
@@ -34,7 +36,10 @@ export class ManejoQrFalso {
   readonly pedidos: Pedido[] = [];
   /** Respuesta forzada para la próxima llamada (simula fallas del servicio o del banco). */
   falla: { status: number; codigo: string } | "red" | null = null;
-  private n = 0;
+  /** Con `false`, la creación responde `imagenQrBase64: null` (PNG no archivado). */
+  conImagen = true;
+  /** Respuestas de anulación forzadas por id de cobro. */
+  readonly anulacionFalla = new Map<string, { status: number; codigo: string }>();
 
   constructor(private readonly reloj: () => number = Date.now) {}
 
@@ -58,17 +63,22 @@ export class ManejoQrFalso {
     if (metodo === "POST" && ruta === "/cobros") return this.crear(cuerpo as Record<string, unknown>);
     let m = /^\/cobros\/([^/]+)$/.exec(ruta);
     if (metodo === "GET" && m) return this.estado(decodeURIComponent(m[1]));
+    m = /^\/cobros\/([^/]+)\/qr$/.exec(ruta);
+    if (metodo === "GET" && m) {
+      const c = this.cobros.get(decodeURIComponent(m[1]));
+      return c ? Response.json({ imagenQrBase64: "iVBORw0KGgo=", venceEn: c.venceEn }) : this.error(404, "SIN_IMAGEN");
+    }
     m = /^\/cobros\/([^/]+)\/anular$/.exec(ruta);
     if (metodo === "POST" && m) return this.anular(decodeURIComponent(m[1]));
     return this.error(404, "NO_ENCONTRADO");
   };
 
   /** El banco informa el pago y ManejoQRSimple lo concilia. */
-  pagar(id: string, monto?: string, confirmadoPor = "automatico") {
+  pagar(id: string, monto?: string, confirmadoPor = "automatico", riel = "api-baneco") {
     const c = this.cobros.get(id)!;
     const ahora = new Date(this.reloj()).toISOString();
     c.estado = "CONFIRMADO";
-    c.pago = { confirmadoEn: ahora, ocurridoEn: ahora, monto: monto ?? c.monto, riel: "api-bisa", confirmadoPor };
+    c.pago = { confirmadoEn: ahora, ocurridoEn: ahora, monto: monto ?? c.monto, riel, confirmadoPor };
   }
 
   /** Cuerpo y cabecera del aviso `cobro.confirmado`, firmado como lo hace ManejoQRSimple. */
@@ -93,11 +103,11 @@ export class ManejoQrFalso {
     const existente = [...this.cobros.values()].find((c) => c.referenciaExterna === b.referenciaExterna);
     if (existente) {
       if (existente.monto !== b.monto) return this.error(409, "IMPORTE_DISTINTO_CON_MISMA_REFERENCIA");
-      return Response.json({ cobro: this.vista(existente), imagenQrBase64: "iVBORw0KGgo=" }, { status: 200 });
+      return Response.json({ cobro: this.vista(existente), imagenQrBase64: this.conImagen ? "iVBORw0KGgo=" : null }, { status: 200 });
     }
     const ahora = this.reloj();
     const c: CobroFalso = {
-      id: `cons-${++this.n}`,
+      id: `cons-${createHash("sha256").update(`walisuma:${b.referenciaExterna}`).digest("hex")}`,
       referenciaExterna: b.referenciaExterna,
       estado: "QR_ACTIVO",
       monto: b.monto,
@@ -107,7 +117,7 @@ export class ManejoQrFalso {
       pago: null,
     };
     this.cobros.set(c.id, c);
-    return Response.json({ cobro: this.vista(c), imagenQrBase64: "iVBORw0KGgo=" }, { status: 201 });
+    return Response.json({ cobro: this.vista(c), imagenQrBase64: this.conImagen ? "iVBORw0KGgo=" : null }, { status: 201 });
   }
 
   private estado(id: string): Response {
@@ -118,8 +128,12 @@ export class ManejoQrFalso {
   private anular(id: string): Response {
     const c = this.cobros.get(id);
     if (!c) return this.error(404, "NO_ENCONTRADO");
+    const forzada = this.anulacionFalla.get(id);
+    if (forzada) return this.error(forzada.status, forzada.codigo);
     if (c.estado === "CONFIRMADO") return this.error(409, "PAGADO_NO_SE_ANULA");
-    if (c.estado === "EN_REVISION") return this.error(409, "PAGO_TARDIO_EN_REVISION");
+    if (c.estado !== "ANULADO" && !["BORRADOR", "QR_ACTIVO", "VENCIDO"].includes(c.estado)) {
+      return this.error(409, `TRANSICION_${c.estado}_A_ANULADO`);
+    }
     c.estado = "ANULADO";
     return Response.json({ resultado: "ANULADO", cobro: this.vista(c) });
   }

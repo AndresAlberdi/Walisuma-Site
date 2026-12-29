@@ -103,6 +103,7 @@ export async function emitirQr(d: Dependencias, orden: Order): Promise<QrParaCli
     amountBob,
     description: `Walisuma ${orden.ref}`,
     expiresInMinutes: d.minutosQr,
+    idempotencyKey: orden.paymentReference ?? "inicial",
   });
   await d.commerce.attachPayment(orden.ref, {
     provider: d.payments.id,

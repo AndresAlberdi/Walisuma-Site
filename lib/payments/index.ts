@@ -21,6 +21,8 @@ export function getPayments(): QrPaymentProvider {
         token: c.MANEJOQR_API_TOKEN!,
         secretoAviso: c.PAYMENT_WEBHOOK_SECRET,
         timeoutMs: c.MANEJOQR_TIMEOUT_MS,
+        maxEmisionesPorHora: c.MANEJOQR_MAX_QR_POR_HORA,
+        produccion: c.APP_ENV === "production",
       });
       break;
   }

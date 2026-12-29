@@ -58,6 +58,7 @@ const esquema = z
     MANEJOQR_API_URL: z.url().optional(),
     MANEJOQR_API_TOKEN: z.string().min(32).optional(),
     MANEJOQR_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
+    MANEJOQR_MAX_QR_POR_HORA: z.coerce.number().int().min(1).max(500).default(40),
 
     ORDER_TOKEN_SECRET: z.string().min(32).optional(),
     REVALIDATE_SECRET: z.string().min(32).optional(),

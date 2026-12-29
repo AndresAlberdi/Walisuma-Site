@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { SeedCommerceProvider } from "@/lib/commerce/seed-provider";
 import { construirConfig } from "@/lib/config";
-import { consultarEstado, emitirQr, iniciarCheckout, procesarEvento, type Dependencias } from "@/lib/checkout/servicio";
+import { ErrorNegocio, consultarEstado, emitirQr, iniciarCheckout, procesarEvento, type Dependencias } from "@/lib/checkout/servicio";
 import {
   CABECERA_FIRMA_MQS,
   ManejoQrProvider,
@@ -13,6 +13,7 @@ import {
   firmarAviso,
   referenciaExterna,
   referenciaPedido,
+  sufijoEmision,
 } from "@/lib/payments/manejoqr";
 import { ManejoQrFalso, SECRETO_AVISO_FALSO, TOKEN_FALSO, URL_FALSA } from "./manejoqr-falso";
 
@@ -22,28 +23,42 @@ vi.mock("node:crypto", async (original) => {
 });
 
 const AHORA = Date.UTC(2026, 11, 29, 15, 0, 0);
+const ID = /^cons-[0-9a-f]{64}$/;
 
-function proveedor(falso: ManejoQrFalso, extra: { token?: string; secretoAviso?: string | undefined } = {}) {
+// Los registros del adaptador van a console.warn; se silencian y se inspeccionan donde importa.
+const registros = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+interface Extra {
+  token?: string;
+  secretoAviso?: string | undefined;
+  produccion?: boolean;
+  maxEmisionesPorHora?: number;
+  reloj?: () => number;
+}
+
+function proveedor(falso: ManejoQrFalso, extra: Extra = {}) {
   return new ManejoQrProvider({
     baseUrl: `${URL_FALSA}/`,
     token: extra.token ?? TOKEN_FALSO,
     secretoAviso: "secretoAviso" in extra ? extra.secretoAviso : SECRETO_AVISO_FALSO,
-    fetch: falso.fetch,
-    reloj: () => AHORA,
+    produccion: extra.produccion,
+    maxEmisionesPorHora: extra.maxEmisionesPorHora ?? 10_000,
+    fetch: (u, i) => falso.fetch(u, i),
+    reloj: extra.reloj ?? (() => AHORA),
   });
 }
 
-function deps(falso = new ManejoQrFalso(() => AHORA)) {
+function deps(extra: Extra = {}) {
+  const falso = new ManejoQrFalso(() => AHORA);
   const commerce = new SeedCommerceProvider({ EXCHANGE_RATE_USD_BOB: 6.96 });
-  const payments = proveedor(falso);
   const d: Dependencias = {
     commerce,
-    payments,
+    payments: proveedor(falso, extra),
     catalogo: () => commerce.loadCatalog(),
     envios: [{ id: "la-paz", label: "Envío La Paz", priceUsd: 5 }],
     minutosQr: 30,
   };
-  return { d, falso, payments, commerce };
+  return { d, falso };
 }
 
 const entrada = {
@@ -52,6 +67,8 @@ const entrada = {
   customer: { name: "Ana Pérez", email: "ana@ejemplo.bo", phone: "+591 70000000" },
   acceptTerms: true as const,
 };
+
+const solicitud = (orderRef = "WS-1-A", idempotencyKey?: string) => ({ orderRef, amountBob: 10, description: "x", expiresInMinutes: 30, idempotencyKey });
 
 describe("montos y referencias", () => {
   it("convierte montos sin pasar por punto flotante", () => {
@@ -67,24 +84,30 @@ describe("montos y referencias", () => {
     expect(() => decimalDesdeBob(Number.NaN)).toThrow(RangeError);
   });
 
-  it("deriva una referencia externa única por emisión y recupera la del pedido", () => {
+  it("deriva una referencia externa válida y reversible, estable por clave de emisión", () => {
     expect(referenciaExterna("WS-20261229-ABCD1234", "00ff")).toBe("WS-20261229-ABCD1234.00ff");
     expect(referenciaExterna("SO/2026/0001", "aa")).toBe("SO:2026:0001.aa");
     expect(referenciaPedido("SO:2026:0001.aa")).toBe("SO/2026/0001");
     expect(referenciaPedido("sin-sufijo")).toBeUndefined();
-    expect(referenciaExterna("WS-1")).not.toBe(referenciaExterna("WS-1"));
+    expect(sufijoEmision("inicial")).toBe(sufijoEmision("inicial"));
+    expect(sufijoEmision("inicial")).not.toBe(sufijoEmision("manejoqr:cons-1"));
+    expect(sufijoEmision()).not.toBe(sufijoEmision());
+    expect(referenciaExterna("SO/2026/0001")).toMatch(/^[A-Za-z0-9:_.-]{1,120}$/);
     expect(() => referenciaExterna("WS.1")).toThrow(RangeError);
     expect(() => referenciaExterna("x")).toThrow(RangeError);
   });
 
-  it("solo CONFIRMADO con el monto exacto es pagado", () => {
-    const pago = { confirmadoEn: "2026-12-29T15:00:00Z", monto: "10.00" };
+  it("solo CONFIRMADO con el monto exacto es pagado; en producción, nunca el riel simulado", () => {
+    const pago = { confirmadoEn: "2026-12-29T15:00:00Z", monto: "10.00", riel: "api-baneco" };
     expect(estadoDelSitio({ estado: "CONFIRMADO", monto: "10.00", pago })).toBe("paid");
     expect(estadoDelSitio({ estado: "CONFIRMADO", monto: "10.00", pago: { ...pago, monto: "9.99" } })).toBe("pending");
     expect(estadoDelSitio({ estado: "CONFIRMADO", monto: "10.00", pago: null })).toBe("pending");
-    expect(estadoDelSitio({ estado: "PAGO_DETECTADO", monto: "10.00", pago: null })).toBe("pending");
-    expect(estadoDelSitio({ estado: "EN_REVISION", monto: "10.00", pago: null })).toBe("pending");
-    expect(estadoDelSitio({ estado: "QR_ACTIVO", monto: "10.00", pago: null })).toBe("pending");
+    expect(estadoDelSitio({ estado: "CONFIRMADO", monto: "10.00", pago: { ...pago, riel: "simulado" } })).toBe("paid");
+    expect(estadoDelSitio({ estado: "CONFIRMADO", monto: "10.00", pago: { ...pago, riel: "simulado" } }, true)).toBe("pending");
+    expect(estadoDelSitio({ estado: "CONFIRMADO", monto: "10.00", pago }, true)).toBe("paid");
+    for (const e of ["PAGO_DETECTADO", "EN_REVISION", "QR_ACTIVO", "BORRADOR", "ESTADO_FUTURO"]) {
+      expect(estadoDelSitio({ estado: e, monto: "10.00", pago: null })).toBe("pending");
+    }
     expect(estadoDelSitio({ estado: "VENCIDO", monto: "10.00", pago: null })).toBe("expired");
     expect(estadoDelSitio({ estado: "ANULADO", monto: "10.00", pago: null })).toBe("failed");
     expect(estadoDelSitio({ estado: "RECHAZADO", monto: "10.00", pago: null })).toBe("failed");
@@ -122,26 +145,75 @@ describe("firma del aviso", () => {
 describe("proveedor ManejoQRSimple contra el servicio simulado", () => {
   it("emite el cobro con token, monto en texto y vigencia en horas", async () => {
     const falso = new ManejoQrFalso(() => AHORA);
-    const qr = await proveedor(falso).createQr({ orderRef: "WS-20261229-AB12CD34", amountBob: 1183.2, description: "Walisuma WS-20261229-AB12CD34", expiresInMinutes: 30 });
+    const qr = await proveedor(falso).createQr({ orderRef: "WS-20261229-AB12CD34", amountBob: 1183.2, description: "Walisuma WS-20261229-AB12CD34", expiresInMinutes: 30, idempotencyKey: "inicial" });
     const p = falso.pedidos[0];
     expect(p.ruta).toBe("/api/v1/cobros");
     expect(p.autorizacion).toBe(`Bearer ${TOKEN_FALSO}`);
-    expect(p.cuerpo).toMatchObject({ monto: "1183.20", horasDeVigencia: 1, concepto: "Walisuma WS-20261229-AB12CD34" });
-    expect((p.cuerpo as { referenciaExterna: string }).referenciaExterna).toMatch(/^WS-20261229-AB12CD34\.[0-9a-f]{8}$/);
-    expect(qr.transactionId).toBe("cons-1");
+    expect(p.cuerpo).toEqual({
+      referenciaExterna: `WS-20261229-AB12CD34.${sufijoEmision("inicial")}`,
+      concepto: "Walisuma WS-20261229-AB12CD34",
+      monto: "1183.20",
+      horasDeVigencia: 1,
+    });
+    expect(qr.transactionId).toMatch(ID);
     expect(qr.qrImage).toBe("data:image/png;base64,iVBORw0KGgo=");
     expect(qr.expiresAt).toBe(new Date(AHORA + 3_600_000).toISOString());
-    expect(await proveedor(falso).getStatus("cons-1")).toEqual({ transactionId: "cons-1", orderRef: "WS-20261229-AB12CD34", status: "pending" });
+    expect(await proveedor(falso).getStatus(qr.transactionId)).toEqual({ transactionId: qr.transactionId, orderRef: "WS-20261229-AB12CD34", status: "pending" });
+  });
+
+  it("dos emisiones simultáneas con la misma clave dan un solo QR", async () => {
+    const falso = new ManejoQrFalso(() => AHORA);
+    const p = proveedor(falso);
+    const [a, b] = await Promise.all([p.createQr(solicitud("WS-1-A", "inicial")), p.createQr(solicitud("WS-1-A", "inicial"))]);
+    expect(a.transactionId).toBe(b.transactionId);
+    expect(falso.cobros.size).toBe(1);
+  });
+
+  it("si la referencia del intento ya terminó sin pago, emite con otra; si tiene pago, no emite", async () => {
+    const falso = new ManejoQrFalso(() => AHORA);
+    const p = proveedor(falso);
+    const a = await p.createQr(solicitud("WS-1-A", "k"));
+    await p.cancel(a.transactionId);
+    const b = await p.createQr(solicitud("WS-1-A", "k"));
+    expect(b.transactionId).not.toBe(a.transactionId);
+    expect(falso.cobros.get(b.transactionId)?.estado).toBe("QR_ACTIVO");
+
+    const c = await p.createQr(solicitud("WS-2-B", "k"));
+    falso.pagar(c.transactionId);
+    await expect(p.createQr(solicitud("WS-2-B", "k"))).rejects.toMatchObject({ status: 409, codigo: "CONFIRMADO" });
+    expect([...falso.cobros.values()].filter((x) => x.referenciaExterna.startsWith("WS-2-B"))).toHaveLength(1);
+  });
+
+  it("pide la imagen aparte si la creación no la trae", async () => {
+    const falso = new ManejoQrFalso(() => AHORA);
+    falso.conImagen = false;
+    const qr = await proveedor(falso).createQr(solicitud());
+    expect(qr.qrImage).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(falso.pedidos.map((x) => `${x.metodo} ${x.ruta}`)).toEqual(["POST /api/v1/cobros", `GET /api/v1/cobros/${qr.transactionId}/qr`]);
+  });
+
+  it("anula el QR emitido si el sitio no lo puede usar", async () => {
+    const falso = new ManejoQrFalso(() => AHORA);
+    const otroMonto = vi.fn<typeof fetch>(async (u, i) => {
+      const r = await falso.fetch(u, i);
+      if (i?.method !== "POST" || !String(u).endsWith("/cobros")) return r;
+      const d = (await r.json()) as { cobro: { monto: string } };
+      d.cobro.monto = "11.00";
+      return Response.json(d, { status: r.status });
+    });
+    const p = new ManejoQrProvider({ baseUrl: URL_FALSA, token: TOKEN_FALSO, secretoAviso: undefined, maxEmisionesPorHora: 10_000, fetch: otroMonto });
+    await expect(p.createQr(solicitud())).rejects.toMatchObject({ status: 502, codigo: "RESPUESTA_NO_RECONOCIDA" });
+    expect([...falso.cobros.values()][0].estado).toBe("ANULADO");
   });
 
   it("informa el pago con el monto cobrado y la hora del banco", async () => {
     const falso = new ManejoQrFalso(() => AHORA);
     const p = proveedor(falso);
-    const qr = await p.createQr({ orderRef: "WS-1-A", amountBob: 50, description: "x", expiresInMinutes: 90 });
+    const qr = await p.createQr({ ...solicitud(), amountBob: 50, expiresInMinutes: 90 });
     expect((falso.pedidos[0].cuerpo as { horasDeVigencia: number }).horasDeVigencia).toBe(2);
     falso.pagar(qr.transactionId);
     expect(await p.getStatus(qr.transactionId)).toEqual({
-      transactionId: "cons-1",
+      transactionId: qr.transactionId,
       orderRef: "WS-1-A",
       status: "paid",
       paidAt: new Date(AHORA).toISOString(),
@@ -149,58 +221,91 @@ describe("proveedor ManejoQRSimple contra el servicio simulado", () => {
     });
   });
 
-  it("no da por pagado un cobro confirmado por menos y lo registra para revisión", async () => {
+  it("no da por pagado un cobro confirmado por menos ni, en producción, uno simulado", async () => {
     const falso = new ManejoQrFalso(() => AHORA);
-    const p = proveedor(falso);
-    const qr = await p.createQr({ orderRef: "WS-1-A", amountBob: 50, description: "x", expiresInMinutes: 30 });
-    falso.pagar(qr.transactionId, "49.00", "revision-manual");
-    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect((await p.getStatus(qr.transactionId)).status).toBe("pending");
-    expect(aviso).toHaveBeenCalledWith(expect.stringContaining("monto distinto"));
-    aviso.mockRestore();
+    const qr = await proveedor(falso).createQr(solicitud("WS-1-A", "uno"));
+    falso.pagar(qr.transactionId, "9.00", "revision-manual");
+    registros.mockClear();
+    expect((await proveedor(falso).getStatus(qr.transactionId)).status).toBe("pending");
+    expect(registros).toHaveBeenCalledWith(expect.stringContaining("monto distinto"));
+
+    const sim = await proveedor(falso).createQr(solicitud("WS-1-A", "dos"));
+    falso.pagar(sim.transactionId, undefined, "automatico", "simulado");
+    expect((await proveedor(falso).getStatus(sim.transactionId)).status).toBe("paid");
+    registros.mockClear();
+    expect((await proveedor(falso, { produccion: true }).getStatus(sim.transactionId)).status).toBe("pending");
+    expect(registros).toHaveBeenCalledWith(expect.stringMatching(/"ERROR".*riel simulado/));
   });
 
-  it("traduce errores sin exponer el token y no sigue redirecciones", async () => {
+  it("traduce los errores a mensajes para el cliente sin exponer el token ni el servicio", async () => {
     const falso = new ManejoQrFalso(() => AHORA);
-    const s = { orderRef: "WS-1-A", amountBob: 10, description: "x", expiresInMinutes: 30 };
-    await expect(proveedor(falso, { token: "otro".repeat(10) }).createQr(s)).rejects.toMatchObject({ status: 401, codigo: "NO_AUTORIZADO" });
+    const e401 = await proveedor(falso, { token: "otro".repeat(10) }).createQr(solicitud()).catch((x: unknown) => x);
+    expect(e401).toBeInstanceOf(ErrorNegocio);
+    expect(e401).toMatchObject({ status: 503, codigo: "NO_AUTORIZADO" });
+    falso.falla = { status: 429, codigo: "CUPO_POR_HORA_AGOTADO" };
+    await expect(proveedor(falso).createQr(solicitud())).rejects.toMatchObject({ status: 503, codigo: "CUPO_POR_HORA_AGOTADO" });
     falso.falla = { status: 502, codigo: "PROVEEDOR_RECHAZO" };
-    await expect(proveedor(falso).createQr(s)).rejects.toMatchObject({ status: 502, codigo: "PROVEEDOR_RECHAZO" });
+    await expect(proveedor(falso).createQr(solicitud())).rejects.toMatchObject({ status: 503, codigo: "PROVEEDOR_RECHAZO" });
     falso.falla = "red";
-    const e = (await proveedor(falso).createQr(s).catch((x: unknown) => x)) as Error;
-    expect(e).toMatchObject({ status: 503 });
-    expect(String(e.message)).not.toContain(TOKEN_FALSO);
+    const e = (await proveedor(falso).createQr(solicitud()).catch((x: unknown) => x)) as Error;
+    expect(e).toMatchObject({ status: 503, codigo: "SIN_RESPUESTA" });
+    for (const m of [e.message, (e401 as Error).message, ...registros.mock.calls.map((c) => String(c[0]))]) {
+      expect(m).not.toContain(TOKEN_FALSO);
+      expect(m).not.toContain("otro".repeat(10));
+      expect(m).not.toContain(URL_FALSA);
+    }
     const espia = vi.fn<typeof fetch>(async () => Response.json({}, { status: 500 }));
     await new ManejoQrProvider({ baseUrl: URL_FALSA, token: TOKEN_FALSO, secretoAviso: undefined, fetch: espia }).getStatus("cons-1").catch(() => {});
     expect(espia.mock.calls[0][1]).toMatchObject({ redirect: "error" });
   });
 
+  it("aplica un tope local de emisiones por hora antes de llamar al servicio", async () => {
+    const falso = new ManejoQrFalso(() => AHORA);
+    const reloj = () => AHORA + 50 * 3_600_000; // ventana propia de esta prueba
+    const p = proveedor(falso, { maxEmisionesPorHora: 2, reloj });
+    await p.createQr(solicitud("WS-1-A"));
+    await p.createQr(solicitud("WS-2-B"));
+    await expect(p.createQr(solicitud("WS-3-C"))).rejects.toMatchObject({ status: 503, codigo: "TOPE_LOCAL" });
+    expect(falso.pedidos).toHaveLength(2);
+  });
+
   it("rechaza respuestas que no cumplen el contrato o identificadores peligrosos", async () => {
     const raro = vi.fn<typeof fetch>(async () => Response.json({ cobro: { id: "cons-1", estado: "QR_ACTIVO", monto: 10 } }, { status: 201 }));
-    const p = new ManejoQrProvider({ baseUrl: URL_FALSA, token: TOKEN_FALSO, secretoAviso: undefined, fetch: raro });
-    await expect(p.createQr({ orderRef: "WS-1-A", amountBob: 10, description: "x", expiresInMinutes: 30 })).rejects.toMatchObject({ status: 502 });
+    const p = new ManejoQrProvider({ baseUrl: URL_FALSA, token: TOKEN_FALSO, secretoAviso: undefined, maxEmisionesPorHora: 10_000, fetch: raro });
+    await expect(p.createQr(solicitud())).rejects.toMatchObject({ status: 502 });
     await expect(p.getStatus("../dueño")).rejects.toThrow();
     expect(raro).toHaveBeenCalledTimes(1);
   });
 
-  it("anula un cobro pendiente y se niega a anular uno pagado", async () => {
+  it("anula un cobro pendiente, no toca uno terminado y se niega a anular uno pagado o en revisión", async () => {
     const falso = new ManejoQrFalso(() => AHORA);
     const p = proveedor(falso);
-    const a = await p.createQr({ orderRef: "WS-1-A", amountBob: 10, description: "x", expiresInMinutes: 30 });
+    const a = await p.createQr(solicitud("WS-1-A"));
     await p.cancel(a.transactionId);
     expect((await p.getStatus(a.transactionId)).status).toBe("failed");
-    const b = await p.createQr({ orderRef: "WS-1-A", amountBob: 10, description: "x", expiresInMinutes: 30 });
+
+    const r = await p.createQr(solicitud("WS-2-B"));
+    falso.cobros.get(r.transactionId)!.estado = "RECHAZADO";
+    const antes = falso.pedidos.length;
+    await p.cancel(r.transactionId);
+    expect(falso.pedidos.slice(antes).map((x) => x.metodo)).toEqual(["GET"]);
+
+    const b = await p.createQr(solicitud("WS-3-C"));
     falso.pagar(b.transactionId);
-    await expect(p.cancel(b.transactionId)).rejects.toMatchObject({ status: 409, codigo: "PAGADO_NO_SE_ANULA" });
+    await expect(p.cancel(b.transactionId)).rejects.toMatchObject({ status: 409, codigo: "PAGADO_NO_SE_ANULA", message: "La orden ya fue pagada" });
+
+    const c = await p.createQr(solicitud("WS-4-D"));
+    falso.cobros.get(c.transactionId)!.estado = "PAGO_DETECTADO";
+    await expect(p.cancel(c.transactionId)).rejects.toMatchObject({ status: 409, codigo: "TRANSICION_PAGO_DETECTADO_A_ANULADO" });
   });
 
   it("verifica el aviso firmado y rechaza el que no lo está", async () => {
     const falso = new ManejoQrFalso(() => AHORA);
     const p = proveedor(falso);
-    const qr = await p.createQr({ orderRef: "WS-1-A", amountBob: 10, description: "x", expiresInMinutes: 30 });
+    const qr = await p.createQr(solicitud());
     falso.pagar(qr.transactionId);
     const { cuerpo, headers } = falso.aviso(qr.transactionId);
-    expect(await p.parseWebhook(cuerpo, headers)).toMatchObject({ transactionId: "cons-1", orderRef: "WS-1-A", status: "paid", amountBob: 10 });
+    expect(await p.parseWebhook(cuerpo, headers)).toMatchObject({ transactionId: qr.transactionId, orderRef: "WS-1-A", status: "paid", amountBob: 10 });
 
     const otro = falso.aviso(qr.transactionId, "b".repeat(40));
     await expect(p.parseWebhook(otro.cuerpo, otro.headers)).rejects.toThrow("Firma inválida");
@@ -219,56 +324,72 @@ describe("proveedor ManejoQRSimple contra el servicio simulado", () => {
 });
 
 describe("flujo de compra con ManejoQRSimple", () => {
-  it("cobra el pedido, confirma solo tras consultar el estado y es idempotente", async () => {
+  it("cobra el pedido y lo confirma tras el aviso; el aviso repetido no cambia nada", async () => {
     const { d, falso } = deps();
     const { orden, qr } = await iniciarCheckout(d, entrada);
     expect(qr.simulated).toBe(false);
     expect(qr.image).toMatch(/^data:image\/png;base64,/);
     expect(falso.cobros.get(qr.transactionId)?.monto).toBe("1183.20");
-
     expect((await consultarEstado(d, orden.ref)).orden.status).toBe("pending_payment");
+
     falso.pagar(qr.transactionId);
     const { cuerpo, headers } = falso.aviso(qr.transactionId);
     const ev = await d.payments.parseWebhook(cuerpo, headers);
+    const antes = falso.pedidos.length;
     const r = await procesarEvento(d, ev);
-    expect(r?.orden.status).not.toBe("pending_payment");
-    // El aviso repetido no cambia nada.
-    expect((await procesarEvento(d, ev))?.orden.status ?? "sin-cambio").not.toBe("pending_payment");
-    // Lo que confirmó fue la consulta GET, no el aviso.
-    expect(falso.pedidos.some((p) => p.metodo === "GET" && p.ruta === `/api/v1/cobros/${qr.transactionId}`)).toBe(true);
+    expect(r?.orden.status).toBe("paid");
+    // Lo que confirmó fue una consulta GET posterior al aviso.
+    expect(falso.pedidos.slice(antes).map((p) => `${p.metodo} ${p.ruta}`)).toEqual([`GET /api/v1/cobros/${qr.transactionId}`]);
+    expect((await d.commerce.getOrder(orden.ref))?.status).toBe("paid");
+    const repetido = await procesarEvento(d, ev);
+    expect(repetido?.orden.status).toBe("paid");
+  });
+
+  it("un aviso bien firmado que contradice el estado del servicio no confirma", async () => {
+    const { d, falso } = deps();
+    const { orden, qr } = await iniciarCheckout(d, entrada);
+    // Aviso firmado con el secreto correcto, pero el cobro sigue QR_ACTIVO en el servicio.
+    falso.pagar(qr.transactionId);
+    const { cuerpo, headers } = falso.aviso(qr.transactionId);
+    const c = falso.cobros.get(qr.transactionId)!;
+    c.estado = "QR_ACTIVO";
+    c.pago = null;
+    const r = await procesarEvento(d, await d.payments.parseWebhook(cuerpo, headers));
+    expect(r?.orden.status).toBe("pending_payment");
+    expect((await d.commerce.getOrder(orden.ref))?.status).toBe("pending_payment");
   });
 
   it("un aviso válido de una transacción anterior no confirma el pedido", async () => {
     const { d, falso } = deps();
     const { orden, qr } = await iniciarCheckout(d, entrada);
     const nuevo = await emitirQr(d, (await d.commerce.getOrder(orden.ref))!);
+    expect(nuevo.transactionId).not.toBe(qr.transactionId);
     expect(falso.cobros.get(qr.transactionId)?.estado).toBe("ANULADO");
     // Aunque el anterior figurase pagado, el aviso no corresponde a la transacción vigente.
     falso.pagar(qr.transactionId);
     const { cuerpo, headers } = falso.aviso(qr.transactionId);
     expect(await procesarEvento(d, await d.payments.parseWebhook(cuerpo, headers))).toBeNull();
     expect((await consultarEstado(d, orden.ref)).orden.status).toBe("pending_payment");
-    expect(nuevo.transactionId).not.toBe(qr.transactionId);
   });
 
   it("no emite otro QR si el anterior no se pudo anular", async () => {
     const { d, falso } = deps();
-    const { orden } = await iniciarCheckout(d, entrada);
-    falso.falla = null;
-    const antes = falso.cobros.size;
-    const original = falso.fetch;
-    let llamadas = 0;
-    Object.assign(falso, {
-      fetch: async (u: RequestInfo | URL, i?: RequestInit) => {
-        llamadas++;
-        if (String(u).endsWith("/anular")) return Response.json({ error: { codigo: "PAGO_TARDIO_EN_REVISION" } }, { status: 409 });
-        return original(u, i);
-      },
-    });
-    const p = proveedor(falso);
-    await expect(emitirQr({ ...d, payments: p }, (await d.commerce.getOrder(orden.ref))!)).rejects.toMatchObject({ status: 409 });
-    expect(falso.cobros.size).toBe(antes);
-    expect(llamadas).toBe(2);
+    const { orden, qr } = await iniciarCheckout(d, entrada);
+    falso.anulacionFalla.set(qr.transactionId, { status: 409, codigo: "PAGO_TARDIO_EN_REVISION" });
+    const emisiones = () => falso.pedidos.filter((p) => p.metodo === "POST" && p.ruta === "/api/v1/cobros").length;
+    expect(emisiones()).toBe(1);
+    await expect(emitirQr(d, (await d.commerce.getOrder(orden.ref))!)).rejects.toMatchObject({ status: 409 });
+    expect(emisiones()).toBe(1);
+    expect(falso.cobros.size).toBe(1);
+  });
+
+  it("regenera tras un cobro rechazado sin intentar anularlo", async () => {
+    const { d, falso } = deps();
+    const { orden, qr } = await iniciarCheckout(d, entrada);
+    falso.cobros.get(qr.transactionId)!.estado = "RECHAZADO";
+    const nuevo = await emitirQr(d, (await d.commerce.getOrder(orden.ref))!);
+    expect(nuevo.transactionId).not.toBe(qr.transactionId);
+    expect(falso.pedidos.some((p) => p.ruta.endsWith("/anular"))).toBe(false);
   });
 });
 
@@ -288,5 +409,6 @@ describe("configuración del proveedor", () => {
     const c = construirConfig({ ...completo, APP_ENV: "production", MANEJOQR_API_URL: "https://mqs.ejemplo.bo" });
     expect(c.PAYMENT_PROVIDER).toBe("manejoqr");
     expect(c.MANEJOQR_TIMEOUT_MS).toBe(10000);
+    expect(c.MANEJOQR_MAX_QR_POR_HORA).toBe(40);
   });
 });

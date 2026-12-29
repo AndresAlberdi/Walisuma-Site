@@ -13,6 +13,12 @@ export interface SolicitudQr {
   amountBob: number;
   description: string;
   expiresInMinutes: number;
+  /**
+   * Clave estable de esta emisión (la transacción anterior de la orden, o «inicial»):
+   * dos emisiones simultáneas sobre el mismo estado de la orden comparten clave, y un
+   * proveedor idempotente las resuelve en un solo QR. Opcional para el proveedor.
+   */
+  idempotencyKey?: string;
 }
 
 export interface QrEmitido {
