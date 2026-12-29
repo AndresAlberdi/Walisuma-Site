@@ -4,6 +4,7 @@
 |---|---|---|
 | 1.0 | 2026-12-15 | Versión inicial: sitio headless sobre Next.js, integración con Odoo y cobro por QR |
 | 1.1 | 2026-12-17 | §5: el límite por IP usa la dirección que agrega Cloud Run, no la que envía el visitante |
+| 1.2 | 2026-12-29 | §1: tipo de cambio oficial del BCB desde Odoo; sin tasa fija en producción |
 
 ## 1. Contexto y objetivo
 
@@ -16,7 +17,7 @@ Decisiones tomadas con el propietario:
 | Arquitectura | Headless: Next.js en Cloud Run; Odoo es la fuente de verdad |
 | Odoo | Aún no desplegado: la integración se programó contra su API pública (JSON-2 y JSON-RPC) y se probó con un Odoo simulado |
 | Proveedor de QR | Por definir: interfaz abstracta y proveedor simulado |
-| Moneda | Precios en USD; el QR se emite en BOB con el tipo de cambio de Odoo (o uno fijo) |
+| Moneda | Precios en USD; el cobro es en BOB con el tipo de cambio oficial (TCO) del BCB que carga Odoo (`walisuma_bcb_rate`); con tasa vencida no se cobra (`INTEGRACION-ODOO.md` §2.2.1). Tasa fija solo fuera de producción |
 
 ## 2. Vista general
 
