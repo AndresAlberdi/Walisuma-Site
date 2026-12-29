@@ -123,6 +123,13 @@ describe("bootstrap-gcp.sh: existencia de recursos", () => {
     expect(r.con("run deploy")).toHaveLength(0);
   });
 
+  it("en staging el siguiente paso de WIF lleva --sin-firebase y no --modo", () => {
+    const r = correr();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("--ambiente staging --sin-firebase");
+    expect(r.stdout).not.toContain("--modo");
+  });
+
   it("crea los tres secretos y el servicio cuando Google confirma que no existen", () => {
     const r = correr({ secreto: "no_existe", servicio: "sin_servicio" });
     expect(r.status, r.stderr).toBe(0);
@@ -255,6 +262,13 @@ describe("bootstrap-gcp.sh: producción en la cuenta del titular", () => {
     const sinPresupuesto = correr({}, "--si", [...ODOO, "--organizacion", ORG, "--cuenta-facturacion", CUENTA_FACT], `${CLAVE}\n`, "production");
     expect(sinPresupuesto.status).toBe(2);
     expect(sinPresupuesto.stderr).toContain("--presupuesto");
+    expect(sinPresupuesto.con("services enable")).toHaveLength(0);
+  });
+
+  it("no acepta --presupuesto sin --cuenta-facturacion", () => {
+    const r = correr({}, "--si", ["--presupuesto", "50"]);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("--presupuesto requiere --cuenta-facturacion");
   });
 
   it("rechaza un operador que no sea grupo y datos de titular mal formados", () => {
@@ -296,6 +310,15 @@ describe("bootstrap-gcp.sh: producción en la cuenta del titular", () => {
     expect(creados[0]).toContain("--budget-amount 50USD");
     expect(creados[0]).toContain("percent=1.0,basis=forecasted-spend");
     expect(creados[0]).toContain("--filter-projects projects/proyecto-prueba");
+    expect(creados[0]).toContain("--billing-project proyecto-prueba");
+    expect(nuevo.con("billing budgets list")[0]).toContain("--billing-project proyecto-prueba");
+  });
+
+  it("acepta el grupo y la cuenta de facturación sin importar mayúsculas", () => {
+    const r = correrProduccion({}, ["--organizacion", ORG, "--cuenta-facturacion", CUENTA_FACT.toLowerCase(), "--presupuesto", "50",
+      "--grupo-operadores", "Operadores@NovuChat.example"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.con("projects add-iam-policy-binding")[0]).toContain("group:operadores@novuchat.example");
   });
 
   it("no cambia un presupuesto que ya existe", () => {
@@ -311,7 +334,7 @@ describe("bootstrap-gcp.sh: producción en la cuenta del titular", () => {
     expect(r.con("secrets create")).toHaveLength(0);
   });
 
-  it("da al grupo operador run.admin y lectura de registros, y solo agregar versiones a cada secreto", () => {
+  it("da al grupo operador run.admin y lectura de registros, y solo agregar versiones a la clave de Odoo", () => {
     const r = correrProduccion({}, [...TITULAR, ...OPERADORES]);
     expect(r.status, r.stderr).toBe(0);
     const proyecto = r.con("projects add-iam-policy-binding");
@@ -322,8 +345,11 @@ describe("bootstrap-gcp.sh: producción en la cuenta del titular", () => {
     ]);
     for (const l of proyecto) expect(l).toContain("--member group:operadores@novuchat.example");
     const secretos = r.con("secrets add-iam-policy-binding").filter((l) => l.includes("group:"));
-    expect(secretos).toHaveLength(4);
-    for (const l of secretos) expect(l).toContain("--role roles/secretmanager.secretVersionAdder");
+    expect(secretos).toHaveLength(1);
+    expect(secretos[0]).toMatch(/^secrets add-iam-policy-binding walisuma-odoo-api-key /);
+    expect(secretos[0]).toContain("--role roles/secretmanager.secretVersionAdder");
+    // Los secretos HMAC generados nunca son escribibles por el operador.
+    for (const s of GENERADOS) expect(secretos.join("\n")).not.toContain(s);
     expect(r.llamadas.join("\n")).not.toMatch(/roles\/(owner|editor|secretmanager\.secretAccessor)\b.*group:|group:.*roles\/(owner|editor|secretmanager\.secretAccessor)\b/);
   });
 
@@ -333,8 +359,9 @@ describe("bootstrap-gcp.sh: producción en la cuenta del titular", () => {
     expect(r.stdout).toContain("[simulación] gcloud billing budgets create");
     expect(r.stdout).toContain("[simulación] gcloud projects add-iam-policy-binding");
     expect(r.stdout).toContain("--ambiente prod --modo A");
-    expect(r.con("billing budgets create")).toHaveLength(0);
-    expect(r.con("projects add-iam-policy-binding")).toHaveLength(0);
+    expect(r.stdout).not.toContain("--sin-firebase");
+    expect(r.stdout).toContain("No se pudieron consultar los presupuestos");
+    expect(r.llamadas.join("\n")).not.toMatch(/ (create|add|update|deploy|enable|set-)|add-iam-policy-binding/);
     expect(r.con("stdin ")).toHaveLength(0);
   });
 });

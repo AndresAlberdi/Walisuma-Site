@@ -23,8 +23,9 @@
 #     del proyecto con alertas a 50/90/100 % y por previsión.
 #   - Con --grupo-operadores: el grupo del operador (NovuChat) recibe roles/run.admin,
 #     roles/logging.viewer y roles/monitoring.viewer en el proyecto y
-#     roles/secretmanager.secretVersionAdder sobre cada secreto del servicio (puede
-#     rotarlos sin leerlos). Nunca owner/editor (GCP-02) ni lectura de secretos.
+#     roles/secretmanager.secretVersionAdder solo sobre los secretos que recibe de
+#     terceros (hoy, la clave de Odoo). Los secretos generados aquí (HMAC) no: poder
+#     escribirlos equivale a conocerlos. Nunca owner/editor (GCP-02) ni lectura de secretos.
 # El pipeline reemplaza después la imagen; las variables y los límites que fija
 # este script se conservan en cada despliegue.
 #
@@ -78,9 +79,9 @@ while [[ $# -gt 0 ]]; do
     --odoo-pricelist-id) ODOO_PRICELIST_ID="${2:?}"; shift 2 ;;
     --odoo-category-model) ODOO_CATEGORY_MODEL="${2:?}"; shift 2 ;;
     --organizacion) ORGANIZACION="${2:?}"; shift 2 ;;
-    --cuenta-facturacion) CUENTA_FACT="${2:?}"; shift 2 ;;
+    --cuenta-facturacion) CUENTA_FACT="${2^^}"; shift 2 ;;
     --presupuesto) PRESUPUESTO="${2:?}"; shift 2 ;;
-    --grupo-operadores) GRUPO_OPERADORES="${2:?}"; shift 2 ;;
+    --grupo-operadores) GRUPO_OPERADORES="${2,,}"; shift 2 ;;
     --simular) SIMULAR=1; shift ;;
     --si) SI=1; shift ;;
     --version) echo "$SCRIPT_VERSION"; exit 0 ;;
@@ -186,7 +187,7 @@ walisuma.bo · bootstrap de GCP v${SCRIPT_VERSION}
   Proyecto:   ${PROYECTO}   Región: ${REGION}   Ambiente: ${AMBIENTE}
   Servicio:   ${SERVICIO}   Instancias: ${MIN_INST}..${MAX_INST}
   SA runtime: ${SA_EMAIL}
-  Titular:    $([[ -n "$ORGANIZACION" ]] && echo "organización ${ORGANIZACION}, facturación ${CUENTA_FACT}" || echo "sin comprobar (solo staging)")
+  Titular:    organización ${ORGANIZACION:-sin comprobar} · facturación ${CUENTA_FACT:-sin comprobar}
   Presupuesto:$([[ -n "$PRESUPUESTO" ]] && echo " ${PRESUPUESTO} USD/mes" || echo " no")
   Operadores: ${GRUPO_OPERADORES:-ninguno}
   Odoo:       $([[ "$CON_ODOO" -eq 1 ]] && echo "${ODOO_URL} (${ODOO_DB})" || echo "no (catálogo semilla)")
@@ -206,18 +207,21 @@ ok "APIs habilitadas"
 if [[ -n "$PRESUPUESTO" ]]; then
   info "Presupuesto (GCP-07)"
   NOMBRE_PRESUPUESTO="${PROYECTO} mensual"
-  if presupuestos="$(gcloud billing budgets list --billing-account "$CUENTA_FACT" \
+  # La API de presupuestos exige un proyecto de cuota con credenciales de usuario: --billing-project.
+  if presupuestos="$(gcloud billing budgets list --billing-account "$CUENTA_FACT" --billing-project "$PROYECTO" \
       --filter "displayName=\"${NOMBRE_PRESUPUESTO}\"" --format='value(name)' 2>/dev/null)"; then
     :
   elif [[ "$SIMULAR" -eq 1 ]]; then
-    presupuestos=""   # proyecto nuevo con la API sin habilitar: solo se muestra el plan
+    presupuestos=""
+    echo "   ! No se pudieron consultar los presupuestos (normal si la API aún no está habilitada); al aplicar se volverá a consultar"
   else
-    die 3 "No se pudieron consultar los presupuestos de la cuenta $CUENTA_FACT. No se modificó; repita el script"
+    die 3 "No se pudieron consultar los presupuestos de la cuenta $CUENTA_FACT (¿falta Billing Account Administrator o Costs Manager?). Solo se habilitaron APIs; repita el script"
   fi
   if [[ -n "$presupuestos" ]]; then
     ok "El presupuesto «${NOMBRE_PRESUPUESTO}» ya existía (no se cambia su monto)"
   else
-    ejecutar gcloud billing budgets create --billing-account "$CUENTA_FACT" --display-name "$NOMBRE_PRESUPUESTO" \
+    ejecutar gcloud billing budgets create --billing-account "$CUENTA_FACT" --billing-project "$PROYECTO" \
+      --display-name "$NOMBRE_PRESUPUESTO" \
       --budget-amount "${PRESUPUESTO}USD" --threshold-rule percent=0.5 --threshold-rule percent=0.9 \
       --threshold-rule percent=1.0 --threshold-rule percent=1.0,basis=forecasted-spend \
       --filter-projects "projects/${PROYECTO}"
@@ -333,12 +337,16 @@ if [[ -n "$GRUPO_OPERADORES" ]]; then
     ejecutar gcloud projects add-iam-policy-binding "$PROYECTO" --member "group:${GRUPO_OPERADORES}" \
       --role "$rol" --condition=None --quiet --format=none
   done
-  for par in "${SECRETOS_SERVICIO[@]}"; do
-    s="${par#*=}"; s="${s%:latest}"
+  # Solo los secretos que vienen de terceros. Los HMAC generados aquí (token de pedido,
+  # webhook, revalidación) quedan fuera: quien escribe su versión conoce el valor y
+  # podría fabricar tokens o firmar webhooks. Los rota el titular con este script.
+  SECRETOS_OPERADOR=()
+  [[ "$CON_ODOO" -eq 1 ]] && SECRETOS_OPERADOR+=("$(nombre_secreto ODOO_API_KEY)")
+  for s in "${SECRETOS_OPERADOR[@]}"; do
     ejecutar gcloud secrets add-iam-policy-binding "$s" --project "$PROYECTO" \
       --member "group:${GRUPO_OPERADORES}" --role roles/secretmanager.secretVersionAdder --condition=None --quiet --format=none
   done
-  ok "Operador con run.admin, registros y métricas; agrega versiones a ${#SECRETOS_SERVICIO[@]} secretos sin leerlos"
+  ok "Operador con run.admin, registros y métricas; agrega versiones, sin leerlas, solo a: ${SECRETOS_OPERADOR[*]:-ningún secreto}"
 fi
 
 info "Cloud Run (CR-01, CR-04, CR-08)"
@@ -388,7 +396,7 @@ $(for p in "${SECRETOS_SERVICIO[@]}"; do printf '     %s\n' "$p"; done)
 
 == Siguiente paso: federación WIF y SA de despliegue (script del estándar):
    setup-oidc-gcp.sh --project ${PROYECTO} --owner AndresAlberdi --repo Walisuma-Site \\
-     --ambiente $([[ "$AMBIENTE" == "staging" ]] && echo staging || echo "prod --modo A") --sin-firebase \\
+     --ambiente $([[ "$AMBIENTE" == "staging" ]] && echo staging || echo "prod --modo A") $([[ "$AMBIENTE" == "staging" ]] && echo "--sin-firebase ")\\
      --sa-runtime ${SA_EMAIL} --secretos ${SECRETOS_LISTA%,}
 
    URL del servicio: ${URL}
