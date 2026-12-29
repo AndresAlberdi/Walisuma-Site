@@ -1,5 +1,6 @@
 import "server-only";
 import { getConfig } from "../config";
+import { ManejoQrProvider } from "./manejoqr";
 import { MockQrProvider } from "./mock";
 import type { QrPaymentProvider } from "./types";
 
@@ -12,6 +13,15 @@ export function getPayments(): QrPaymentProvider {
   switch (c.PAYMENT_PROVIDER) {
     case "mock":
       instancia = new MockQrProvider(c.PAYMENT_WEBHOOK_SECRET);
+      break;
+    case "manejoqr":
+      // La validación de config exige URL, token y secreto del aviso con este proveedor.
+      instancia = new ManejoQrProvider({
+        baseUrl: c.MANEJOQR_API_URL!,
+        token: c.MANEJOQR_API_TOKEN!,
+        secretoAviso: c.PAYMENT_WEBHOOK_SECRET,
+        timeoutMs: c.MANEJOQR_TIMEOUT_MS,
+      });
       break;
   }
   return instancia!;

@@ -51,10 +51,13 @@ const esquema = z
     EXCHANGE_RATE_SOURCE: z.enum(["fixed", "odoo"]).optional(),
     EXCHANGE_RATE_USD_BOB: z.coerce.number().positive().default(6.96),
 
-    PAYMENT_PROVIDER: z.enum(["mock"]).default("mock"),
+    PAYMENT_PROVIDER: z.enum(["mock", "manejoqr"]).default("mock"),
     PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: booleano,
     PAYMENT_QR_EXPIRY_MINUTES: z.coerce.number().int().min(5).max(1440).default(30),
     PAYMENT_WEBHOOK_SECRET: z.string().min(32).optional(),
+    MANEJOQR_API_URL: z.url().optional(),
+    MANEJOQR_API_TOKEN: z.string().min(32).optional(),
+    MANEJOQR_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 
     ORDER_TOKEN_SECRET: z.string().min(32).optional(),
     REVALIDATE_SECRET: z.string().min(32).optional(),
@@ -78,6 +81,14 @@ const esquema = z
       }
       if (c.ODOO_PROTOCOL === "jsonrpc" && !c.ODOO_LOGIN) {
         ctx.addIssue({ code: "custom", path: ["ODOO_LOGIN"], message: "ODOO_LOGIN es obligatorio con ODOO_PROTOCOL=jsonrpc" });
+      }
+    }
+    if (c.PAYMENT_PROVIDER === "manejoqr") {
+      for (const k of ["MANEJOQR_API_URL", "MANEJOQR_API_TOKEN", "PAYMENT_WEBHOOK_SECRET"] as const) {
+        if (!c[k]) ctx.addIssue({ code: "custom", path: [k], message: `${k} es obligatorio con PAYMENT_PROVIDER=manejoqr` });
+      }
+      if (c.APP_ENV !== "local" && c.MANEJOQR_API_URL && !c.MANEJOQR_API_URL.startsWith("https://")) {
+        ctx.addIssue({ code: "custom", path: ["MANEJOQR_API_URL"], message: "MANEJOQR_API_URL debe usar https fuera de local" });
       }
     }
     if (c.APP_ENV !== "local" && !c.ORDER_TOKEN_SECRET) {
