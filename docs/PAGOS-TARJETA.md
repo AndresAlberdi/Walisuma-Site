@@ -3,6 +3,7 @@
 | Versión | Fecha | Cambio |
 |---|---|---|
 | 0.1 | 2026-12-29 | Borrador de diseño: generalización del contrato de pago, reglas de negocio y decisiones abiertas. La sección 2 (Libélula) espera el manual oficial |
+| 0.2 | 2026-12-29 | Decisiones de Andrés: Walisuma afiliada, cobro en BOB al tipo del BCB, comisión a cargo de Walisuma |
 
 > **Estado:** diseño propuesto, sin implementar en el flujo de compra. Ningún dato
 > de Libélula de este documento está verificado hasta que la sección 2 cite el
@@ -49,11 +50,11 @@ Preguntas a responder con el manual (cada una cambia el diseño):
 | Notificación | ¿Cómo autentica el callback (firma, token, IP)? ¿Reintenta? ¿Es GET o POST? | Si no hay firma, el callback solo **dispara** una consulta de estado (§4.4) |
 | Estado | ¿Hay consulta de estado por identificador? Estados posibles | Sondeo y conciliación |
 | Medios | ¿Se puede limitar la página a tarjeta? ¿O siempre ofrece todos los canales? | Solapamiento con el Frente 2 (QR BISA), §6 |
-| Moneda | ¿Cobra en BOB, en USD o en ambos? ¿Quién convierte? | Decisión de Andrés, §6 |
+| Moneda | ¿Acepta el monto en BOB para tarjetas internacionales? | Se cobra en BOB (§6); confirmar que no exige USD |
 | Anulación | ¿Se puede anular un cobro pendiente? | Cambio de medio de pago (§4.2) |
 | Reembolso | ¿API de reverso o solo desde el panel? Plazos | §4.6 |
 | Sandbox | URL, credenciales, tarjetas de prueba | Pruebas en staging |
-| Comercial | Comisión por medio, plazo de abono, requisitos de afiliación | Decisión de Andrés, §6 |
+| Comercial | Comisión por medio y plazo de abono (Walisuma ya está afiliada) | Costo para Walisuma, §6 |
 
 ## 3. Contrato actual y su límite
 
@@ -200,12 +201,19 @@ vigente: el dinero quedaría cobrado sin rastro en Odoo. Se propone:
   cambia el flujo de compra: eso espera el manual y la coordinación con el
   Frente 2.
 
-## 6. Decisiones abiertas (Andrés)
+## 6. Decisiones
+
+Tomadas por Andrés el 29/12/2026:
+
+| # | Decisión | Resultado |
+|---|---|---|
+| 1 | ¿Walisuma ya está afiliada a Libélula? | **Sí.** Se pueden pedir credenciales de sandbox |
+| 2 | Moneda del cobro con tarjeta | **BOB al tipo oficial del BCB**, calculado en el servidor como el QR |
+| 3 | ¿Quién asume la comisión? | **Walisuma.** El cliente paga el precio publicado, sin recargo |
+
+Abiertas:
 
 | # | Decisión | Opciones | Recomendación |
 |---|---|---|---|
-| 1 | ¿Walisuma ya está afiliada a Libélula? | Sí / no / en trámite | Sin afiliación no hay sandbox ni comisiones reales |
-| 2 | Moneda del cobro con tarjeta | BOB al tipo oficial del BCB (como el QR) / USD directo | **BOB al BCB**: un solo precio por pedido, misma conciliación que el QR y sin recargo cambiario del emisor para tarjetas nacionales; USD solo si Libélula lo exige para tarjetas internacionales |
-| 3 | ¿Quién asume la comisión? | Walisuma / el cliente (recargo) | **Walisuma**: un recargo por medio de pago complica el precio publicado y debe informarse antes del pago |
 | 4 | ¿Libélula también para el QR? | Solo tarjeta / tarjeta y QR | A decidir con el Frente 2 (BISA): si la página de Libélula siempre ofrece QR, el cliente vería dos QR distintos |
 | 5 | Reembolso de un pago sobrante | Manual / automático | **Manual** en la fase 1 |
