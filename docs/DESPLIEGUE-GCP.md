@@ -3,6 +3,7 @@
 | Versión | Fecha | Cambio |
 |---|---|---|
 | 1.0 | 2026-12-15 | Versión inicial: proyectos, bootstrap, federación WIF, pipeline del estándar y dominio |
+| 1.1 | 2026-12-29 | Producción pasa a la organización y la facturación de Walisuma, con Firebase Hosting delante (`HOSTING-WALISUMA.md`) |
 
 Guía paso a paso para la cuenta del propietario. Los comandos se ejecutan en **Cloud Shell** (ya trae `gcloud`, `gh`, `git`, `openssl`), autenticado como el administrador del proyecto. Los pasos marcados con ⚠️ requieren una decisión.
 
@@ -23,9 +24,9 @@ flowchart LR
 
 | # | Decisión | Recomendación | Por qué |
 |---|---|---|---|
-| 1 | Proyectos | **Dos** (decidido el 2026-12-15): `walisuma-site-staging` y el proyecto existente «Walisuma-Site» como producción | El estándar exige que el proyecto de producción sea exclusivo: la condición WIF es una por proyecto y la de producción es más estricta (solo tags `v*` del repositorio) |
+| 1 | Proyectos | **Dos**: `walisuma-site-staging` y, para producción, un proyecto nuevo en la **organización de Walisuma** (decidido el 2026-12-29; reemplaza al proyecto «Walisuma-Site» de NovuChat; ver `HOSTING-WALISUMA.md`) | El estándar exige que el proyecto de producción sea exclusivo: la condición WIF es una por proyecto y la de producción es más estricta (solo tags `v*` del repositorio) |
 | 2 | Región | **`us-east1`** (decidido el 2026-12-15) | Menor latencia desde Bolivia que `us-central1` y admite asignación de dominio de Cloud Run (verificar la lista vigente); las regiones de Sudamérica son más cercanas pero más caras y sin asignación de dominio |
-| 3 | Dominio | Asignación de dominio de Cloud Run para empezar | Sin costo fijo; la alternativa con balanceador HTTPS global añade CDN/WAF con costo mensual fijo (verificar tarifa) |
+| 3 | Dominio | **Firebase Hosting delante de Cloud Run** (decidido el 2026-12-29) | El mapeo de dominios de Cloud Run sigue en *preview* y Google no lo recomienda para producción (`HOSTING-WALISUMA.md` §6) |
 | 4 | Producción | Solo cuando Odoo y el proveedor de QR estén listos | La aplicación rechaza el pago simulado en producción (falla cerrado) |
 
 ## 2. Preparar Cloud Shell
@@ -122,14 +123,20 @@ gcloud artifacts repositories describe apps --location us-east1 --project walisu
 
 Requisitos: Odoo productivo con el catálogo cargado (`INTEGRACION-ODOO.md`), proveedor de QR integrado (`PAGOS-QR.md`) y Environment `production` en GitHub con revisores.
 
+El proyecto, la organización, la facturación y el acceso del operador se definen en `HOSTING-WALISUMA.md` (§§ 1, 4 y 12):
+
 ```bash
-infra/gcp/bootstrap-gcp.sh --project walisuma-site --ambiente production --con-odoo \
-  --site-url https://walisuma.bo --min-instancias 1 --simular
+infra/gcp/bootstrap-gcp.sh --project walisuma-bo-prod --ambiente production \
+  --organizacion <ID-ORG> --cuenta-facturacion <XXXXXX-XXXXXX-XXXXXX> --presupuesto 50 \
+  --grupo-operadores operadores-walisuma@walisuma.bo \
+  --con-odoo --site-url https://walisuma.bo --min-instancias 1 --simular
 ```
 
-`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). Después: `setup-oidc-gcp.sh --ambiente prod …` y el pase con la skill `pase-a-produccion` (tag `vX.Y.Z` creado por una persona).
+`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). Después: `setup-oidc-gcp.sh --ambiente prod --modo A …` (sin `--sin-firebase`) y el pase con la skill `pase-a-produccion` (tag `vX.Y.Z` creado por una persona).
 
 ## 9. Dominio walisuma.bo ⚠️
+
+> **Reemplazado (2026-12-29):** el dominio se publica con Firebase Hosting delante de Cloud Run (`HOSTING-WALISUMA.md` §6 y §9, pasos 7 y 8). Los pasos de abajo, con el mapeo de dominios de Cloud Run, quedan solo como referencia: Google no lo recomienda para producción. El TTL, la reversión por DNS y el envío del sitemap siguen valiendo.
 
 Paso de mayor impacto: cambia a dónde apunta el sitio público. Hágalo en un horario de bajo tráfico.
 
