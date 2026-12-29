@@ -1,6 +1,6 @@
 /**
  * Odoo falso en memoria para pruebas: atiende /json/2/<modelo>/<método> y /jsonrpc
- * con un subconjunto de dominios (=, !=, in, =ilike, child_of) y métodos
+ * con un subconjunto de dominios (=, !=, in, <=, >=, =ilike, child_of), orden por un campo y métodos
  * (search_read, read, create, write, action_confirm, message_post).
  */
 
@@ -39,6 +39,10 @@ function cumple(bd: Bd, modelo: string, r: Registro, dominio: unknown[]): boolea
         return v !== valor;
       case "in":
         return Array.isArray(v) ? v.some((x) => (valor as unknown[]).includes(x)) : (valor as unknown[]).includes(v);
+      case "<=":
+        return v !== false && v != null && (v as string | number) <= (valor as string | number);
+      case ">=":
+        return v !== false && v != null && (v as string | number) >= (valor as string | number);
       case "=ilike":
         return String(v).toLowerCase() === String(valor).toLowerCase();
       case "child_of": {
@@ -64,6 +68,15 @@ export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, meth
     switch (method) {
       case "search_read": {
         let res = tabla.filter((r) => cumple(bd, model, r, (kw.domain as unknown[]) ?? []));
+        if (kw.order) {
+          const [campo, sentido] = String(kw.order).split(/\s+/);
+          const signo = sentido?.toLowerCase() === "desc" ? -1 : 1;
+          res = [...res].sort((a, b) => {
+            const x = a[campo] as string | number;
+            const y = b[campo] as string | number;
+            return x === y ? 0 : x < y ? -signo : signo;
+          });
+        }
         if (kw.limit) res = res.slice(0, kw.limit as number);
         return res.map((r) => proyectar(r, kw.fields as string[]));
       }
@@ -170,6 +183,12 @@ export function bdEjemplo(): Bd {
     "res.currency": [
       { id: 1, name: "BOB", rate: 1 },
       { id: 2, name: "USD", rate: 0.143678 },
+    ],
+    // Una tasa por fecha de vigencia (la compañía está en BOB: solo el USD lleva tasas).
+    "res.currency.rate": [
+      { id: 1, currency_id: [2, "USD"], name: "2026-12-11", rate: 0.143472, company_id: false },
+      { id: 2, currency_id: [2, "USD"], name: "2026-12-14", rate: 0.143678, company_id: false },
+      { id: 3, currency_id: [2, "USD"], name: "2026-12-16", rate: 0.143884, company_id: false },
     ],
     "product.category": [
       { id: 1, name: "Todos", parent_id: false },

@@ -53,9 +53,24 @@ describe("configuración", () => {
   it("prohíbe el pago simulado en producción y exige el secreto de órdenes", () => {
     expect(() => construirConfig({ APP_ENV: "staging" })).toThrow(/ORDER_TOKEN_SECRET/);
     expect(() => construirConfig({ APP_ENV: "production", ORDER_TOKEN_SECRET: secreto })).toThrow(/simulado/);
-    expect(construirConfig({ APP_ENV: "production", ORDER_TOKEN_SECRET: secreto, PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: "true" }).APP_ENV).toBe(
-      "production",
-    );
+    const odoo = { COMMERCE_PROVIDER: "odoo", ODOO_URL: "https://e.com", ODOO_DB: "d", ODOO_API_KEY: "k".repeat(40) };
+    expect(
+      construirConfig({ APP_ENV: "production", ORDER_TOKEN_SECRET: secreto, PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: "true", ...odoo }).APP_ENV,
+    ).toBe("production");
+  });
+
+  it("prohíbe la tasa fija en producción y valida la antigüedad máxima de la tasa", () => {
+    const prod = { APP_ENV: "production", ORDER_TOKEN_SECRET: secreto, PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: "true" };
+    const odoo = { COMMERCE_PROVIDER: "odoo", ODOO_URL: "https://e.com", ODOO_DB: "d", ODOO_API_KEY: "k".repeat(40) };
+    expect(() => construirConfig(prod)).toThrow(/tasa fija está prohibida/);
+    expect(() => construirConfig({ ...prod, ...odoo, EXCHANGE_RATE_SOURCE: "fixed" })).toThrow(/EXCHANGE_RATE_SOURCE/);
+    expect(construirConfig({ ...prod, ...odoo }).exchangeRateSource).toBe("odoo");
+    // Fuera de producción la tasa fija sigue disponible (staging con catálogo semilla).
+    expect(construirConfig({ APP_ENV: "staging", ORDER_TOKEN_SECRET: secreto }).exchangeRateSource).toBe("fixed");
+    expect(construirConfig({}).EXCHANGE_RATE_MAX_AGE_DAYS).toBe(4);
+    expect(construirConfig({ EXCHANGE_RATE_MAX_AGE_DAYS: "7" }).EXCHANGE_RATE_MAX_AGE_DAYS).toBe(7);
+    expect(() => construirConfig({ EXCHANGE_RATE_MAX_AGE_DAYS: "30" })).toThrow(/EXCHANGE_RATE_MAX_AGE_DAYS/);
+    expect(() => construirConfig({ EXCHANGE_RATE_MAX_AGE_DAYS: "-1" })).toThrow(/EXCHANGE_RATE_MAX_AGE_DAYS/);
   });
 
   it("valida SHIPPING_METHODS", () => {
