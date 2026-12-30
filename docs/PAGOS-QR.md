@@ -33,7 +33,7 @@ Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas 
 
 | `alerta` | Cuándo | `motivo` |
 |---|---|---|
-| `pago_revisar` | Hay dinero sin aplicar a una orden. Una vez por pago; `sin_registrar` y `orden_inexistente` pueden repetirse | `orden_anulada`, `orden_ya_confirmada`, `no_vigente`, `monto_distinto`, `orden_inexistente`, `sin_registrar` |
+| `pago_revisar` | Hay dinero sin aplicar a una orden. Una vez por pago, salvo consultas simultáneas; `sin_registrar` y `orden_inexistente` pueden repetirse | `orden_anulada`, `orden_ya_confirmada`, `no_vigente`, `monto_distinto`, `orden_inexistente`, `sin_registrar` |
 | `aviso_pago_fallido` | Un aviso con firma válida terminó en error. Un fallo aislado se resuelve con el reintento | `error_al_procesar`, `aviso_no_reconocido` |
 | `cobro_por_verificar` | El cliente pide otro QR y su cobro anterior es de un proveedor no configurado. No prueba que haya dinero | `proveedor_no_configurado` |
 

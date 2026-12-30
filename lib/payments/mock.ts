@@ -85,7 +85,7 @@ export class MockQrProvider implements QrPaymentProvider {
     } catch {
       throw new AvisoNoReconocido();
     }
-    if (typeof d.transactionId !== "string" || d.status !== "paid") throw new AvisoNoReconocido();
+    if (typeof d.transactionId !== "string" || d.status !== "paid" || !transacciones.has(d.transactionId)) throw new AvisoNoReconocido();
     return this.simularPago(d.transactionId);
   }
 }

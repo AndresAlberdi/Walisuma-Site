@@ -107,6 +107,22 @@ describe("pago_revisar", () => {
     expect(alertas()).toMatchObject([{ alerta: "pago_revisar", ref: REF, tx, motivo: "orden_ya_confirmada" }]);
   });
 
+  it("avisa si el cliente pide otro QR y el anterior se pagó por otro monto", async () => {
+    const t = preparar();
+    const tx = await t.emitir();
+    await t.payments.simularPago(tx, 1);
+    await expect(t.emitir()).rejects.toMatchObject({ status: 409 });
+    expect(alertas()).toMatchObject([{ alerta: "pago_revisar", ref: REF, tx, motivo: "monto_distinto" }]);
+  });
+
+  it("avisa si se paga un cobro que ya no es el vigente", async () => {
+    const t = preparar();
+    const tx = await t.emitir();
+    t.so.reference = "mock:OTRO";
+    await avisar(tx);
+    expect(alertas()).toMatchObject([{ alerta: "pago_revisar", ref: REF, tx, motivo: "no_vigente" }]);
+  });
+
   it("un pago correcto y su aviso repetido no avisan", async () => {
     const t = preparar();
     const tx = await t.emitir();
@@ -165,7 +181,13 @@ describe("aviso_pago_fallido", () => {
   it("un aviso auténtico que no se reconoce avisa y sigue respondiendo 401", async () => {
     preparar();
     expect((await avisar("T1", SECRETO, { status: "otro" })).status).toBe(401);
-    expect(alertas()).toMatchObject([{ alerta: "aviso_pago_fallido", proveedor: "mock", motivo: "aviso_no_reconocido" }]);
+    expect((await avisar("T1")).status).toBe(401); // transacción que el simulador no conoce
+    const cuerpo = "no es json";
+    const headers = { [CABECERA_FIRMA]: firmar(cuerpo, SECRETO) };
+    const roto = new Request("https://walisuma.test/api/pagos/webhook/mock/", { method: "POST", headers, body: cuerpo });
+    expect((await webhook(roto, { params: Promise.resolve({ proveedor: "mock" }) })).status).toBe(401);
+    const esperada = { alerta: "aviso_pago_fallido", proveedor: "mock", motivo: "aviso_no_reconocido" };
+    expect(alertas()).toMatchObject([esperada, esperada, esperada]);
   });
 
   it("lo mismo con ManejoQRSimple", async () => {
@@ -236,7 +258,6 @@ describe("simular-pago con otro monto", () => {
   it("no existe en producción, ni con el simulador habilitado allí", async () => {
     const t = preparar();
     const tx = await t.emitir();
-    const token = tokenOrdenDeConfig(REF, getConfig());
     vi.stubEnv("APP_ENV", "production");
     vi.stubEnv("SITE_URL", "https://walisuma.test");
     vi.stubEnv("ORDER_TOKEN_SECRET", SECRETO);
@@ -250,8 +271,17 @@ describe("simular-pago con otro monto", () => {
     vi.stubEnv("ODOO_API_KEY", "clave-api-de-prueba-0123456789");
     reiniciarConfig();
     expect(getConfig().APP_ENV).toBe("production");
-    expect((await simular('{"montoBob":1}', { [CABECERA_TOKEN_PEDIDO]: token })).status).toBe(404);
+    // El token es válido en producción: lo que rechaza es la barrera, no la autorización.
+    const r = await simular('{"montoBob":1}');
+    expect([r.status, await r.json()]).toEqual([404, { error: "No disponible" }]);
     expect((await t.payments.getStatus(tx)).status).toBe("pending");
+  });
+
+  it("no existe con un proveedor real", async () => {
+    const t = preparar({ reference: "manejoqr:c1" });
+    t.d.payments = new ManejoQrProvider({ baseUrl: URL_FALSA, token: TOKEN_FALSO, secretoAviso: SECRETO_AVISO_FALSO, produccion: false });
+    const r = await simular();
+    expect([r.status, await r.json()]).toEqual([404, { error: "No disponible" }]);
   });
 
   it("sin el token de la orden o desde otro sitio no hace nada", async () => {
