@@ -274,7 +274,10 @@ P = {
     "Abra el pedido en Odoo y vea si quedó anulado. Busque en el proveedor de pago cada transacción que aparezca en sus notas. "
     "Si alguna está pagada, confirme el pedido o devuelva el dinero. Si ninguna lo está, no hay nada más que hacer.\n"
     "- `proveedor_no_configurado`: el cliente pidió otro QR, pero su cobro anterior es de un proveedor que el sitio ya no usa. "
-    "Busque la transacción en ese proveedor. Si está pagada, confirme el pedido en Odoo. Si no, contacte al cliente: el sitio no le deja pagar ese pedido.\n\n"
+    "Busque la transacción en ese proveedor. Si está pagada, confirme el pedido en Odoo. Si no, contacte al cliente: el sitio no le deja pagar ese pedido.\n"
+    "- `vencido_sin_verificar`: el QR del cliente venció, el banco no respondió al verificarlo y el sitio le dio otro. Si pagó tarde el primero, puede haber dos pagos del mismo pedido. "
+    "Busque en ManejoQRSimple la transacción anterior y la nueva; ambas están en las notas del pedido en Odoo. "
+    "Si solo está pagada la anterior, confirme el pedido. Si están pagadas las dos, devuelva una.\n\n"
     "**Puede haber más pedidos:** se avisa como máximo una vez por hora y el correo muestra uno solo. Para verlos todos, busque "
     "`cobro_por_verificar` en el Explorador de registros de Google Cloud.",
     registro("cobro_por_verificar"), "3600s"),

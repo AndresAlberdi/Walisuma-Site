@@ -244,8 +244,9 @@ describe("alertas-gcp.sh: alertas", () => {
     const texto = politica("cobro-por-verificar").documentation.content;
     const tipo = /cobro_por_verificar: ((?:"\w+"(?: \| )?)+);/.exec(readFileSync(path.join(RAIZ, "lib/alertas.ts"), "utf8"))![1];
     const motivos = [...tipo.matchAll(/"(\w+)"/g)].map((m) => m[1]);
+    const explicados = [...texto.matchAll(/^- `(\w+)`:/gm)].map((m) => m[1]);
     expect(motivos).toContain("proveedor_no_configurado");
-    for (const m of [...motivos, "anulacion_sin_comprobar"]) expect(texto).toContain(`- \`${m}\`:`);
+    expect(explicados.sort()).toEqual(motivos.sort());
     expect(texto).toContain("No prueba que haya dinero");
   });
 
