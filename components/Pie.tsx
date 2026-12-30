@@ -16,6 +16,7 @@ export function Pie() {
             <li><Link href="/tienda/" className="hover:text-white">Tienda</Link></li>
             <li><Link href="/contactenos/" className="hover:text-white">Contáctanos</Link></li>
             <li><Link href="/privacy-policy/" className="hover:text-white">Cambios y devoluciones</Link></li>
+            <li><Link href="/politica-de-privacidad/" className="hover:text-white">Política de privacidad</Link></li>
           </ul>
           <RedesSociales className="mt-3 justify-center text-white/80 [&_a:hover]:text-white" />
         </nav>
@@ -35,6 +36,13 @@ export function Pie() {
       </div>
       <div className="border-t border-white/10 py-4 text-center text-[11px] text-white/50">
         © Walisuma — Lo mejor de Bolivia.
+        {CONTACTO.razonSocial && (
+          <span className="block text-white/75 md:inline">
+            <span className="hidden md:inline"> · </span>
+            {CONTACTO.razonSocial}
+            {CONTACTO.nit && <> · NIT {CONTACTO.nit}</>}
+          </span>
+        )}
       </div>
       <BotonWhatsapp />
     </footer>
