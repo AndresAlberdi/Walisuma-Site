@@ -105,7 +105,7 @@ async function comprobarAnulado(d: Dependencias, p: PedidoSinPagar, proveedor: P
 
 async function limpiarPedido(d: Dependencias, limpieza: LimpiezaPedidos, p: PedidoSinPagar, restante: () => number, porVerificar: Map<string, Cobro | null>): Promise<Resultado> {
   if (p.rastro === "revisar") return "por_revisar";
-  // Hasta que exista la conciliación con la pasarela de tarjeta no se sabe si su enlace se pagó.
+  // Su enlace no se puede anular. La conciliación diaria busca esos pagos, pero falta probarla con la pasarela.
   if (p.rastro === "tarjeta") return "tarjeta";
   if (p.rastro === "desconocido") return "sin_rastro";
 
@@ -159,7 +159,7 @@ async function avisarPagoSinAplicar(d: Dependencias, p: PedidoSinPagar) {
 }
 
 /** Orden distinto cada día: así los pedidos que siempre gastan tiempo no tapan a los demás. */
-function mezclar<T>(lista: T[]): T[] {
+export function mezclar<T>(lista: T[]): T[] {
   const r = [...lista];
   for (let i = r.length - 1; i > 0; i--) {
     const j = randomInt(i + 1);

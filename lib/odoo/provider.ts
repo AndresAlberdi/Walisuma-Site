@@ -475,11 +475,13 @@ export class OdooCommerceProvider implements CommerceProvider {
         { fields: ["res_id", "body"], limit: MAX_LECTURA_PAGOS },
       ),
     );
+    const ordenesDe = Map.groupBy(ordenes, (o) => o.name);
+    const notasDe = Map.groupBy(notas, (n) => n.res_id);
     for (const { ref, transactionId } of pagos) {
-      const [orden, otra] = ordenes.filter((o) => o.name === ref);
+      const [orden, otra] = ordenesDe.get(ref) ?? [];
       if (!orden || otra) continue;
       const p = { provider, transactionId };
-      const tiene = (marca: string) => notas.some((n) => n.res_id === orden.id && (n.body || "").includes(marca));
+      const tiene = (marca: string) => (notasDe.get(orden.id) ?? []).some((n) => (n.body || "").includes(marca));
       const confirmada = !sinConfirmar(orden.state) && orden.state !== "cancel";
       if (tiene(marcaRevision(p)) || (confirmada && tiene(marcaPago(p)))) anotados.add(transactionId);
     }

@@ -90,6 +90,8 @@ export interface PagoRecibido {
   /** Total abonado. Ausente si la lista dice que fue en otra moneda. */
   amountBob?: number;
   requestedBob?: number;
+  /** Cuántos pagos suma `amountBob`. */
+  cantidad: number;
   paidAt?: string;
 }
 

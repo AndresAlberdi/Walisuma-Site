@@ -94,17 +94,19 @@ const consulta = z.object({
 
 type Deuda = z.infer<typeof consulta>["datos"];
 
+const MAX_PAGOS = 5_000;
+
 /** CONSULTAR PAGOS (p. 19 a 22). La tabla incluye `moneda`, pero el ejemplo no la trae. */
 const listaPagos = z.object({
   datos: z.array(
     z.object({
       identificador: z.union([z.string(), z.number()]).nullish(),
-      id_transaccion: z.string().nullish(),
+      id_transaccion: z.union([z.string(), z.number()]).nullish(),
       monto_pagado: centavos,
       moneda: z.string().nullish(),
       fecha_pago: z.string().nullish(),
     }),
-  ),
+  ).max(MAX_PAGOS),
 });
 
 // --- Identificador del intento -----------------------------------------------------------
@@ -323,24 +325,32 @@ export class LibelulaClient implements CardPaymentProvider {
       fecha_final: `${fechaBolivia(new Date(hasta.getTime() + 86_400_000))} 23:59:59`,
     }, { plazo });
     // La guía no dice cómo responde cuando no hay pagos: un error nunca se toma por «ninguno».
-    if (cab.error) throw this.falla("Libélula no devolvió los pagos", "PAGOS_RECHAZADOS", { mensaje: this.limpiar(cab.mensaje) });
+    if (cab.error) throw this.falla("Libélula no devolvió los pagos", "PAGOS_RECHAZADOS", {
+      // Los demás servicios no traen datos del comprador; este sí.
+      mensaje: this.limpiar(cab.mensaje)?.replace(/\d{5,}/g, "[número]"),
+    });
     const r = listaPagos.safeParse(datos);
     if (!r.success) throw this.falla("Respuesta de Libélula con forma inesperada", "RESPUESTA_INVALIDA", { ruta: RUTA_PAGOS });
     const lista = r.data.datos;
     // «24 pagos encontrados.» (p. 20). La guía no menciona páginas ni un tope: si faltan, se nota aquí.
     const anunciados = /^\s*(\d+) pagos?\b/i.exec(cab.mensaje ?? "")?.[1];
-    if (anunciados && Number(anunciados) !== lista.length) {
+    if (!anunciados) this.registrar("WARNING", "Libélula no dijo cuántos pagos trae la lista: no se puede saber si está completa", { recibidos: lista.length });
+    else if (Number(anunciados) !== lista.length) {
       throw this.falla("La lista de pagos de Libélula está incompleta", "PAGOS_INCOMPLETOS", { anunciados: Number(anunciados), recibidos: lista.length });
     }
 
     const vistos = new Set<string>();
     const pagos = new Map<string, PagoRecibido>();
     let deOtroAmbiente = 0;
+    let repetidas = 0;
     for (const [n, p] of lista.entries()) {
-      if (p.id_transaccion) {
-        if (vistos.has(p.id_transaccion)) continue;
-        vistos.add(p.id_transaccion);
+      // Solo se descarta una fila idéntica: `id_transaccion` podría ser de la deuda y no de cada pago.
+      const fila = JSON.stringify([p.id_transaccion, p.identificador, p.fecha_pago, p.monto_pagado, p.moneda]);
+      if (p.id_transaccion && vistos.has(fila)) {
+        repetidas++;
+        continue;
       }
+      vistos.add(fila);
       const intento = String(p.identificador ?? "");
       const i = leerIntento(this.o.ambiente, intento);
       // Los ambientes de prueba comparten llave. En producción no debe haber ninguno: se avisa.
@@ -352,13 +362,18 @@ export class LibelulaClient implements CardPaymentProvider {
       const paidAt = fechaPagoIso(p.fecha_pago);
       if (!i) {
         // El identificador es de otro sistema y podría ser un dato personal: se informa el de Libélula.
-        pagos.set(`ajeno ${n}`, { transactionId: p.id_transaccion ?? undefined, amountBob, paidAt });
+        pagos.set(`ajeno ${n}`, { transactionId: p.id_transaccion == null ? undefined : String(p.id_transaccion), amountBob, cantidad: 1, paidAt });
         continue;
       }
       const previo = pagos.get(intento);
-      if (!previo) pagos.set(intento, { transactionId: intento, orderRef: i.orderRef, amountBob, requestedBob: i.centavos / 100, paidAt });
-      else previo.amountBob = amountBob == null || previo.amountBob == null ? undefined : Math.round((previo.amountBob + amountBob) * 100) / 100;
+      if (!previo) {
+        pagos.set(intento, { transactionId: intento, orderRef: i.orderRef, amountBob, requestedBob: i.centavos / 100, cantidad: 1, paidAt });
+        continue;
+      }
+      previo.cantidad++;
+      previo.amountBob = amountBob == null || previo.amountBob == null ? undefined : Math.round((previo.amountBob + amountBob) * 100) / 100;
     }
+    if (repetidas) this.registrar("WARNING", "Libélula repitió filas idénticas en la lista de pagos", { cantidad: repetidas });
     if (deOtroAmbiente) console.log(JSON.stringify({ severity: "INFO", message: "Pagos de otro ambiente de prueba, sin revisar", proveedor: this.id, cantidad: deOtroAmbiente }));
     return [...pagos.values()];
   }

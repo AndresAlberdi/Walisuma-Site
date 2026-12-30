@@ -341,13 +341,17 @@ control de pagos por revisar y la limpieza de pedidos. Código: `lib/tareas/conc
 | Pago sin orden, o con un identificador que no es del sitio | Alerta `pago_revisar` con motivo `orden_inexistente` y termina bien: reintentar no lo arregla. El vigilante recibe la falla, igual que con un pago por revisar |
 
 Esa segunda alerta se repite en cada corrida, también en las que fallan, hasta que el pago sale de la
-ventana: no hay orden donde anotarlo y Cloud Scheduler no informa el número de intento. Si el
+ventana: no hay orden donde anotarlo y Cloud Scheduler no informa el número de intento.
+Por un solo pago son 3 corridas, o 4 si entró antes de las 06:30: 3 o 4 correos de «Pago por revisar». Si
+la tarea además falla por otra causa, la señal sale hasta 12 veces, y el límite de un correo cada
+5 minutos agrupa las seguidas. El vigilante recibe la falla en cada corrida. Si el
 identificador es ajeno, la alerta lleva el `id_transaccion` de Libélula, porque el otro podría ser un
 dato personal.
 
 **Tiempo.** El control y la conciliación comparten 30 s; el peor caso de la tarea sigue en 51 de los
 60 s de Cloud Run. Capacidad, **supuesta y sin medir** en el Odoo real: a 0,4 s por llamada y tres
-pagos a la vez, unos 25 a 35 pagos que revisar uno por uno en cada corrida. Los ya anotados no cuentan.
+pagos a la vez, unos 15 a 20 pagos que revisar uno por uno en cada corrida. Los ya anotados no cuentan.
+Si no alcanza, la corrida falla y el reintento sigue con los que faltan.
 
 **Qué se supone de Libélula** (falta confirmarlo, §7):
 
@@ -358,9 +362,13 @@ pagos a la vez, unos 25 a 35 pagos que revisar uno por uno en cada corrida. Los 
 | La lista llega entera. Si el mensaje anuncia otra cantidad, la tarea falla | Un recorte sin anuncio pasaría inadvertido |
 | Un pago aparece dentro de los tres días | Uno que aparezca más tarde con su fecha original no se vería |
 | `moneda` puede faltar, como en el ejemplo. Al revisar un pago, la moneda se comprueba con la consulta del cobro | — |
+| Si `moneda` viene, es «BOB» | Con «Bs», ningún pago pendiente se confirmaría: quedarían por revisar |
+| Dos filas iguales en todo son el mismo pago | Dos pagos idénticos hasta en la hora y el número se contarían como uno. Se registra cuántas filas se descartan |
+| Acepta una fecha final futura | La tarea falla todos los días |
 | La cuenta de Libélula es solo del sitio | Cada cobro ajeno daría una alerta diaria |
 
-**Límites.** Con la tarjeta apagada no concilia: vea «Al apagar» en §5.1. Si una persona confirma a mano
+**Límites.** Una nota por monto distinto no impide que el pedido se confirme después: la página y el aviso
+solo ven el valor de la deuda, no lo abonado. Con la tarjeta apagada no concilia: vea «Al apagar» en §5.1. Si una persona confirma a mano
 en Odoo una orden cuyo pago nadie anotó, sale un `pago_revisar` con motivo `orden_ya_confirmada`.
 
 ## 6. Decisiones
@@ -416,7 +424,7 @@ fusionarse apagado; **no se enciende** en producción hasta cerrar esta lista.
 | # | Estado al 30/12/2026 |
 |---|---|
 | C1 | Hecha la comprobación de modo y huella. Falta la compra real mínima |
-| C2 | Hecho el registro con alerta de pagos sobrantes, tardíos o por otro monto. Conciliación diaria construida (§5.2), sin probar contra Libélula. Falta que corra en producción y confirmar los supuestos. Guardar todos los intentos: el identificador de cada pago dice de qué orden es, así que la lista no hace falta para encontrarlo (en revisión de seguridad) |
+| C2 | Hecho el registro con alerta de pagos sobrantes, tardíos o por otro monto. Conciliación diaria construida (§5.2), sin probar contra Libélula. Falta que corra en producción y confirmar los supuestos. Guardar todos los intentos: reemplazado por la conciliación, que parte de los pagos de Libélula. La revisión de seguridad lo **aceptó con condiciones** (abajo) |
 | C3 | Hecha con el simulador. Faltan método, reintentos e IP reales |
 | C4 | Hecha: estado reutilizado 5 s, consultas unidas, pausa de 30 s tras tres fallas del servicio (por operación; un aviso auténtico la omite) y plazo total de 25 s. Vale por instancia |
 | C5 | **Abierta.** Antes de entregar el enlace se relee el pedido, lo que reduce la ventana de un doble cobro; no la cierra. Pedir QR y tarjeta a la vez puede emitir ambos: el pago sobrante queda registrado con alerta. Sin candado entre instancias: depende de cómo trate Libélula un identificador repetido (pregunta 6). Ya no falla si dos solicitudes confirman la misma orden |
@@ -426,6 +434,20 @@ fusionarse apagado; **no se enciende** en producción hasta cerrar esta lista.
 
 La búsqueda del cliente en Odoo por correo, que podía asociar el pedido a otra persona, ya no usa
 comodines (PR 52).
+
+**Condiciones de la revisión de seguridad sobre la conciliación (30/12/2026), antes de encender:**
+
+1. Respuesta escrita de Libélula a las preguntas 11 a 14, comprobada con la llave de pruebas. Si alguna no se
+   confirma, agregar el control inverso: consultar los cobros de las notas «Cobro con tarjeta emitido» de
+   órdenes sin pago.
+2. Que un pago que Odoo nunca deja aplicar no se deje de buscar a los tres días: ampliar la ventana o permitir
+   una corrida con fecha inicial. Mientras tanto, tras un corte de más de tres días se revisa a mano el panel
+   de Libélula.
+3. Que el correo de «Pago por revisar» diga que puede haber más pagos y dónde verlos: con varios sin orden
+   llega uno solo, y la alerta es su único rastro en el sitio.
+4. Alertas, vigilante y tarea programada creados en producción, y un `orden_inexistente` probado de punta a punta.
+5. La limpieza sigue saltando los pedidos que tuvieron tarjeta. Si eso cambia, se revisa de nuevo.
+6. La cuenta de Libélula es solo del sitio.
 
 **Falsa alarma conocida:** si Odoo confirma la orden pero se corta la respuesta, la orden queda pagada
 sin su nota, y después sale un `pago_revisar` con motivo `orden_ya_confirmada`. Quien lo revise debe comprobar
@@ -441,7 +463,7 @@ Detalle de cada condición:
 | # | Severidad | Condición |
 |---|---|---|
 | C1 | HIGH | Impedir que producción use una llave de pruebas (entregaría pedidos sin cobrar) y que otro ambiente use la real. Declarar por ambiente el modo de la llave y su huella SHA-256, y no atender si no coinciden. Repetir la compra real mínima en cada rotación. Tras rotar, una orden con un intento de la llave anterior no podrá pagar con tarjeta: ofrecer QR o revisión manual |
-| C2 | HIGH | Ningún pago real sin registro: guardar todos los intentos de la orden y no solo el último; registrar con alerta el pago sobrante, también en órdenes canceladas, con escritura **obligatoria** y no de mejor esfuerzo; que `LibelulaClient.getStatus` informe `inReview` con ambos montos en vez de lanzar `MONTO_DISTINTO` o `MONEDA_DISTINTA`, para que la base de pagos lo registre; dejar horas de margen antes de cancelar, porque algunos canales confirman «algunas horas después» (p. 18); y tener la conciliación diaria funcionando |
+| C2 | HIGH | Ningún pago real sin registro: encontrar los de cualquier intento de la orden y no solo del último (la condición original pedía guardar la lista de intentos; la reemplaza la conciliación, con las condiciones de arriba); registrar con alerta el pago sobrante, también en órdenes canceladas, con escritura **obligatoria** y no de mejor esfuerzo; que `LibelulaClient.getStatus` informe `inReview` con ambos montos en vez de lanzar `MONTO_DISTINTO` o `MONEDA_DISTINTA`, para que la base de pagos lo registre; dejar horas de margen antes de cancelar, porque algunos canales confirman «algunas horas después» (p. 18); y tener la conciliación diaria funcionando |
 | C3 | MEDIUM | Ruta del aviso: verificar la firma antes de cualquier llamada externa, limitar por IP y por intento, confirmar solo con `getStatus`, responder 5xx si la consulta falla y probar el identificador con «/» en la referencia |
 | C4 | MEDIUM | Sondeo: reutilizar unos segundos el estado de cada intento, unir consultas simultáneas, limitar por pedido y cortar las llamadas si Libélula falla. Fijar un plazo total: crear un cobro hace hasta tres llamadas de 15 s |
 | C5 | MEDIUM | Concurrencia: exclusión por orden que sirva entre instancias, para no registrar dos cobros ni confirmar dos veces. Probar con la llave de pruebas dos registros simultáneos |

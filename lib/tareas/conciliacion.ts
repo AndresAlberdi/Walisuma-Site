@@ -4,6 +4,7 @@ import { procesarEvento, type Dependencias } from "../checkout/servicio";
 import { registrar } from "../http";
 import type { CardPaymentProvider, PagoRecibido } from "../payments/types";
 import { conLimite } from "./limite";
+import { mezclar } from "./limpieza";
 
 /**
  * Conciliación diaria de la tarjeta (`docs/PAGOS-TARJETA.md` §8, C2). Pide a la pasarela los pagos de los
@@ -30,16 +31,24 @@ const esPropio = (p: PagoRecibido): p is PagoPropio => Boolean(p.transactionId &
 const centavos = (monto: number) => Math.round(monto * 100);
 const montoExacto = (p: PagoRecibido) => p.amountBob != null && p.requestedBob != null && centavos(p.amountBob) === centavos(p.requestedBob);
 
-async function revisarPago(d: Dependencias, proveedor: CardPaymentProvider, p: PagoPropio): Promise<"confirmados" | "por_revisar" | "sin_orden"> {
-  if (!(await d.commerce.getOrder(p.orderRef))) return "sin_orden";
+const anotados = (d: Dependencias, proveedor: CardPaymentProvider, pagos: PagoPropio[]) =>
+  d.commerce.pagosAnotados(proveedor.id, pagos.map((p) => ({ ref: p.orderRef, transactionId: p.transactionId })));
+
+async function revisarPago(d: Dependencias, proveedor: CardPaymentProvider, p: PagoPropio): Promise<"anotados" | "confirmados" | "por_revisar" | "sin_orden"> {
+  const orden = await d.commerce.getOrder(p.orderRef);
+  if (!orden) return "sin_orden";
   if (!montoExacto(p)) {
     // La consulta por cobro solo informa el valor de la deuda, no lo abonado: esto se ve únicamente aquí.
-    const pago = { provider: proveedor.id, medio: proveedor.medio, transactionId: p.transactionId, amountBob: p.amountBob, requestedBob: p.requestedBob, paidAt: p.paidAt };
+    // Otro pago de un cobro que ya está por revisar necesita su propia nota: hay más dinero que devolver.
+    const transactionId = p.cantidad > 1 ? `${p.transactionId}:${p.cantidad}-pagos` : p.transactionId;
+    const pago = { provider: proveedor.id, medio: proveedor.medio, transactionId, amountBob: p.amountBob, requestedBob: p.requestedBob, paidAt: p.paidAt };
     await guardarYAvisar({ ref: p.orderRef, proveedor: proveedor.id, tx: p.transactionId, motivo: "monto_distinto" }, () =>
       d.commerce.recordUnmatchedPayment(p.orderRef, { ...pago, reason: "monto_distinto" }),
     );
     return "por_revisar";
   }
+  // Quizá el aviso la confirmó después de la lectura agrupada.
+  if (orden.status === "paid" && (await anotados(d, proveedor, [p])).size) return "anotados";
   const estado = await proveedor.consultarAhora(p.transactionId);
   if (estado.status !== "paid" && !estado.inReview) throw new Error("La lista de pagos y la consulta del cobro no coinciden");
   const r = await procesarEvento(d, { transactionId: p.transactionId, orderRef: p.orderRef, status: "paid" }, proveedor);
@@ -79,8 +88,9 @@ export async function conciliarTarjeta(d: Dependencias, proveedor: CardPaymentPr
     const propios = pagos.filter(esPropio);
     pendientes = propios.length;
     // Los de otro monto siempre se revisan, aunque la orden ya los tenga anotados.
-    const anotados = await d.commerce.pagosAnotados(proveedor.id, propios.filter(montoExacto).map((p) => ({ ref: p.orderRef, transactionId: p.transactionId })));
-    const cola = propios.filter((p) => !(montoExacto(p) && anotados.has(p.transactionId)));
+    const listos = await anotados(d, proveedor, propios.filter(montoExacto));
+    // En otro orden cada vez: los que siempre fallan no tapan a los demás.
+    const cola = mezclar(propios.filter((p) => !(montoExacto(p) && listos.has(p.transactionId))));
     cuenta.anotados = propios.length - cola.length;
     pendientes = cola.length;
     await Promise.all(
@@ -96,9 +106,10 @@ export async function conciliarTarjeta(d: Dependencias, proveedor: CardPaymentPr
   } catch (e) {
     // Sin `pendientes`, ni siquiera se pudo leer la lista.
     registrar("ERROR", "La conciliación de tarjeta se interrumpió", { error: (e as Error).name, ...cuenta, pendientes });
-    return { bien: false, porRevisar: cuenta.por_revisar, sinOrden: [...sinOrden] };
+    return { bien: false, porRevisar: cuenta.por_revisar, sinOrden: mezclar(sinOrden) };
   }
   const bien = !pendientes && !cuenta.con_error;
   registrar(bien ? "INFO" : "WARNING", "Conciliación de tarjeta terminada", { ...cuenta, pendientes });
-  return { bien, porRevisar: cuenta.por_revisar, sinOrden };
+  // El correo de alerta muestra un solo pago: mezclados, no es siempre el mismo.
+  return { bien, porRevisar: cuenta.por_revisar, sinOrden: mezclar(sinOrden) };
 }

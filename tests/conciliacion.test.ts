@@ -161,6 +161,77 @@ describe("qué hace con cada pago", () => {
     expect(t.revisar()).toEqual([expect.stringContaining("Bs 139.20 (solicitado: Bs 69.60)")]);
   });
 
+  it.each([
+    ["otra fecha", { fecha_pago: "2026-12-30 11:00:00" }, "139.20"],
+    ["otro monto", { monto_pagado: 50 }, "119.60"],
+  ])("un segundo pago con el mismo número de Libélula y %s no se pierde", async (_, cambio, total) => {
+    const t = preparar();
+    await t.pagada();
+    t.falso.alListar = (p) => [...p, { ...p[0], ...cambio }];
+    await t.correr();
+    expect(t.revisar()).toEqual([expect.stringContaining(`Bs ${total} (solicitado: Bs 69.60)`)]);
+    expect(alertas()).toHaveLength(1);
+  });
+
+  it("dos órdenes con el mismo número de Libélula se confirman las dos", async () => {
+    const t = preparar();
+    await t.pagada();
+    const otro = idIntento("staging", "S00013", 69.6, "2026-12-30");
+    const so = t.orden(13, { reference: `libelula:${otro}` });
+    t.falso.deudas.set(otro, { ...t.falso.deudas.get(INTENTO)!, identificador: otro });
+    t.falso.alListar = (p) => p.map((x) => ({ ...x, id_transaccion: 7 }));
+    expect(await t.correr()).toBe(true);
+    expect([t.so.state, so.state]).toEqual(["sale", "sale"]);
+  });
+
+  it("un segundo pago de un cobro ya por revisar deja otra nota y otra alerta, una vez", async () => {
+    const t = preparar();
+    await t.pagada();
+    t.so.state = "cancel";
+    await t.correr();
+    t.falso.alListar = (p) => [...p, { ...p[0], id_transaccion: "lib-2" }];
+    await t.correr();
+    await t.correr();
+    expect(t.revisar()).toEqual([expect.stringContaining("Bs 69.60 por"), expect.stringContaining("Bs 139.20 (solicitado: Bs 69.60)")]);
+    expect(alertas().map((a) => a.motivo)).toEqual(["orden_anulada", "monto_distinto"]);
+  });
+
+  it("si el aviso confirma la orden durante la corrida, no hay nada que revisar", async () => {
+    const t = preparar();
+    await t.pagada();
+    const e = t.nuevas();
+    const leer = e.commerce.pagosAnotados.bind(e.commerce);
+    let primera = true;
+    e.commerce.pagosAnotados = async (...a) => {
+      const r = await leer(...a);
+      if (primera) await t.d.commerce.markPaid(REF, { provider: "libelula", medio: "card", transactionId: INTENTO, amountBob: 69.6, paidAt: "2026-12-30T14:00:00Z" });
+      primera = false;
+      return r;
+    };
+    expect(await t.correr(e)).toBe(true);
+    expect(pings).toEqual(["/ping/secreto"]);
+    expect(t.revisar()).toEqual([]);
+  });
+
+  it("no confirma si la lista omite la moneda y la deuda está en otra", async () => {
+    const t = preparar();
+    await t.pagada();
+    t.falso.deudas.get(INTENTO)!.moneda = "USD";
+    expect(await t.correr()).toBe(true);
+    expect(t.so.state).toBe("draft");
+    expect(alertas().map((a) => a.motivo)).toEqual(["monto_distinto"]);
+  });
+
+  it("consulta el cobro de nuevo aunque un estado «pendiente» esté reciente en memoria", async () => {
+    const t = preparar();
+    await t.iniciar();
+    const e = t.nuevas();
+    expect((await e.tarjeta.proveedor.getStatus(INTENTO)).status).toBe("pending");
+    t.falso.pagar(INTENTO);
+    expect(await t.correr(e)).toBe(true);
+    expect(t.so.state).toBe("sale");
+  });
+
   it("la misma transacción repetida en la lista es un solo pago", async () => {
     const t = preparar();
     await t.pagada();
@@ -215,6 +286,9 @@ describe("pagos sin una orden", () => {
     t.fallas.add("sale.order.action_confirm");
     expect(await t.correr()).toBe(false);
     expect(alertas()).toEqual(esperadas);
+    // El pago que Odoo no dejó confirmar también se avisa.
+    expect(alertas()).toHaveLength(3);
+    expect(alertas()).toContainEqual({ alerta: "pago_revisar", ref: REF, tx: INTENTO, motivo: "sin_registrar" });
     expect(t.limpiar).not.toHaveBeenCalled();
   });
 
@@ -231,6 +305,7 @@ describe("fallas pasajeras", () => {
   const fallas: [string, (t: ReturnType<typeof preparar>) => void][] = [
     ["Libélula responde 500", (t) => void (t.falso.proxima = () => new Response("no", { status: 500 }))],
     ["Libélula rechaza la consulta", (t) => void (t.falso.proxima = () => Response.json({ error: 1, mensaje: "Error de cliente@ejemplo.bo" }))],
+    ["Libélula rechaza la consulta con una lista vacía", (t) => void (t.falso.proxima = () => Response.json({ error: 1, mensaje: "Documento 469970499 no válido", datos: [] }))],
     ["la lista viene sin datos", (t) => void (t.falso.proxima = () => Response.json({ error: 0, mensaje: "x", datos: null }))],
     ["un pago viene sin monto", (t) => void (t.falso.alListar = (p) => p.map((x) => ({ ...x, monto_pagado: undefined })))],
     ["la lista viene incompleta", (t) => void (t.falso.proxima = () => Response.json({ error: 0, mensaje: "24 pagos encontrados.", datos: [] }))],
@@ -338,6 +413,19 @@ describe("lista de pagos de Libélula", () => {
       init: { method: "POST", redirect: "error" },
       cuerpo: { fecha_inicial: "2026-12-27 00:00:00", fecha_final: "2026-12-31 23:59:59" },
     });
+  });
+
+  it("avisa si no puede saber si la lista está completa", async () => {
+    const t = preparar();
+    t.falso.proxima = () => Response.json({ error: 0, mensaje: "Consulta exitosa", datos: [] });
+    expect(await t.correr()).toBe(true);
+    expect(registros()).toContainEqual(expect.objectContaining({ severity: "WARNING", message: expect.stringContaining("no dijo cuántos pagos") }));
+  });
+
+  it("rechaza una lista con más pagos de los que se pueden revisar", async () => {
+    const t = preparar();
+    t.falso.proxima = () => Response.json({ error: 0, mensaje: "5001 pagos encontrados.", datos: Array.from({ length: 5_001 }, () => ({ monto_pagado: 1 })) });
+    await expect(t.d.tarjeta!.proveedor.pagosRecibidos(AHORA, AHORA)).rejects.toMatchObject({ codigo: "RESPUESTA_INVALIDA" });
   });
 
   it("admite listas más largas que las demás respuestas, con un tope", async () => {
