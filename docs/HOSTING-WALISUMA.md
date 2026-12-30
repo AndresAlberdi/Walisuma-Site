@@ -6,6 +6,7 @@
 | 1.1 | 2026-12-29 | Revisiones de código y de seguridad: D6 (anti-bot y tope de órdenes), operador sin escritura de secretos HMAC, políticas *secure by default*, PAM en lugar de owner, cabeceras en `firebase.json`, reversión con responsables |
 | 1.2 | 2026-12-30 | Walisuma ya usa Google Workspace (la organización sale de ahí) y el DNS de `walisuma.bo` está en Cloudflare: registros en «DNS only» y TXT que se conservan |
 | 1.3 | 2026-12-30 | Acceso público con `--no-invoker-iam-check` en lugar de una excepción de política (§4.4); Environment `production` ya creado y sus variables (§5); el secreto del webhook lo define el proveedor de pago (§7); Firebase se añade antes del WIF (§9); origen real de la imagen y respuesta de SeguridadGeneral (§2 y §10); bootstrap v1.4 (§12) |
+| 1.4 | 2026-12-30 | D6: Cloudflare Turnstile como anti-bot y `TRUSTED_PROXY_HOPS` implementado (§6.3) |
 
 Plan para que walisuma.bo funcione en **infraestructura de Walisuma**, es decir, en su organización de Google Cloud y con su facturación, y no en la cuenta de NovuChat. Complementa a `DESPLIEGUE-GCP.md`, que sigue siendo la guía de comandos. Aquí se fija **dónde** vive cada cosa, **quién** tiene acceso y **en qué orden** se ejecuta.
 
@@ -198,7 +199,7 @@ Hechos verificados en la documentación de Firebase Hosting (consultada el 2026-
 
 ### 6.3 Bloqueante: abuso del checkout detrás de Firebase (D6)
 
-`lib/security/rate-limit.ts` toma **el último** valor de `X-Forwarded-For`, y `app/api/checkout/route.ts` admite 6 intentos cada 10 minutos por IP. Cada intento crea una orden en Odoo y un QR en el proveedor. Detrás de Firebase Hosting, el límite por IP falla en las dos configuraciones posibles (revisión de seguridad del 2026-12-29, severidad HIGH):
+`lib/security/rate-limit.ts` toma por omisión **el último** valor de `X-Forwarded-For` (`TRUSTED_PROXY_HOPS=0`), y `app/api/checkout/route.ts` admite 6 intentos cada 10 minutos por IP. Cada intento crea una orden en Odoo y un QR en el proveedor. Detrás de Firebase Hosting, el límite por IP falla en las dos configuraciones posibles (revisión de seguridad del 2026-12-29, severidad HIGH):
 
 - **Sin saltos de confianza:** todos los visitantes comparten el cupo de la IP del CDN, y seis POST de cualquiera bloquean el checkout de todos.
 - **Con un salto de confianza:** quien llama directamente a `*.run.app` (el ingress `All` lo permite) con un `X-Forwarded-For` inventado obtiene un cupo nuevo en cada solicitud: órdenes basura ilimitadas en Odoo y QR en el proveedor.
@@ -206,12 +207,12 @@ Hechos verificados en la documentación de Firebase Hosting (consultada el 2026-
 
 Decisión D6: controles que **no dependen de la IP**, en el PR de la fase 1, con pruebas:
 
-1. **Desafío anti-bot verificado en el servidor** en checkout y QR. Por ejemplo, Cloudflare Turnstile, que es gratuito (**verificar** la tarifa y sus condiciones), o reCAPTCHA. El token se verifica en la API antes de crear la orden, y la CSP se amplía solo para el dominio del proveedor del desafío. El secreto del desafío va a Secret Manager. El widget va en las páginas de pago: hay que coordinar con los frentes 1 y 2 (`lib/payments/`, `lib/config.ts`) por medio de la Principal.
+1. **Desafío anti-bot verificado en el servidor** en checkout y QR. Proveedor: **Cloudflare Turnstile** (Andres, por botón, 2026-12-30). Su plan gratuito admite uso en producción, verificaciones ilimitadas, 20 widgets y 10 dominios por widget, sin exigir otros servicios de Cloudflare (developers.cloudflare.com/turnstile/plans, consultado el 2026-12-30). Cada token vale 5 minutos y es de un solo uso, aunque dos validaciones casi simultáneas pueden pasar ambas. El token se verifica en la API antes de crear la orden, y la CSP se amplía solo para `https://challenges.cloudflare.com` (`script-src` y `frame-src`). El secreto del desafío va a Secret Manager. El widget va en las páginas de pago: hay que coordinar con los frentes 1 y 2 (`lib/payments/`, `lib/config.ts`) por medio de la Principal.
 2. **Tope global de órdenes pendientes** por ventana de tiempo, en el servidor. Si se supera, se rechazan nuevas órdenes con un mensaje útil y queda un registro sin datos personales.
 3. **Limpieza automática en Odoo de las órdenes sin pagar** cuando vence el QR (`PAYMENT_QR_EXPIRY_MINUTES`). Coordinar con el frente 4 (Odoo).
-4. **`TRUSTED_PROXY_HOPS`** configurable (0 por omisión, que es el comportamiento actual), para que el límite por IP siga sirviendo como capa adicional detrás de Firebase.
+4. **`TRUSTED_PROXY_HOPS`** configurable (implementado en `lib/security/rate-limit.ts`; 0 por omisión, que es el comportamiento anterior), para que el límite por IP siga sirviendo como capa adicional detrás de Firebase. **No se pone mayor que 0 hasta tener los puntos 1 y 2**: con saltos, quien llame directamente a `*.run.app` puede inventar la IP, para evadir el límite o para gastar el cupo de otra persona. El número debe ser exactamente el de proxies reales: uno mayor permite falsificar la IP también a través de Firebase.
 5. **Verificaciones en staging, antes del dominio:**
-   - el formato real de `X-Forwarded-For` y de `Host`/`X-Forwarded-Host` detrás de Firebase, con **dos clientes distintos** **y** con una llamada directa a `*.run.app` con un `X-Forwarded-For` falsificado;
+   - el formato real de `X-Forwarded-For` y de `Host`/`X-Forwarded-Host` detrás de Firebase, con **dos clientes distintos** **y** con una llamada directa a `*.run.app` con un `X-Forwarded-For` falsificado, y con ese mismo valor falsificado enviado **a través de Firebase**;
    - si Firebase Hosting sigue funcionando con la URL por defecto de Cloud Run desactivada (`--no-default-url`, **verificar**). Si funciona, cierra `*.run.app` y se adopta.
 
 Rechazar por `Host` no sirve como control: Firebase probablemente reenvía con el `Host` de `*.run.app`, y `X-Forwarded-Host` se puede falsificar.
@@ -250,7 +251,7 @@ Tarifas oficiales consultadas el 2026-12-29 (las cifras en USD son de las págin
 - Presupuesto recomendado: **USD 50/mes** con alertas al 50, 90 y 100 % y por previsión (GCP-07). Lo crea el bootstrap con `--presupuesto 50`.
 - La comparación descartada: un balanceador global cuesta USD 0,025 por hora por regla de reenvío (≈ USD 18,25/mes) más procesamiento de datos (cloud.google.com/vpc/network-pricing).
 - Staging en Walisuma (fase 2) escala a cero: ≈ USD 0 – 1.
-- Los cobros del proveedor de pago son aparte (frentes 1 y 2). El desafío anti-bot (D6) tiene costo 0 en su plan gratuito **(verificar)**.
+- Los cobros del proveedor de pago son aparte (frentes 1 y 2). El desafío anti-bot (D6, Turnstile) tiene costo 0 en su plan gratuito.
 - Los montos del presupuesto se expresan en la moneda de la cuenta de facturación: el bootstrap usa USD, así que la cuenta debe estar en USD (§11).
 
 ## 9. Orden de ejecución
