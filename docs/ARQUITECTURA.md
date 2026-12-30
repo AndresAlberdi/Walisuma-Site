@@ -4,6 +4,7 @@
 |---|---|---|
 | 1.0 | 2026-12-15 | Versión inicial: sitio headless sobre Next.js, integración con Odoo y cobro por QR |
 | 1.1 | 2026-12-17 | §5: el límite por IP usa la dirección que agrega Cloud Run, no la que envía el visitante |
+| 1.3 | 2026-12-30 | §5: número de proxies de confianza configurable (`TRUSTED_PROXY_HOPS`) |
 
 ## 1. Contexto y objetivo
 
@@ -96,7 +97,7 @@ El catálogo nunca se incrusta en la compilación (`connection()` lo difiere a l
 | Secretos | Solo en Secret Manager, montados como variables; la SA de runtime lee únicamente los suyos (CR-01, CR-04) |
 | Clave de Odoo | Usuario técnico dedicado con permisos mínimos (ver `INTEGRACION-ODOO.md`); nunca llega al navegador |
 | CSRF | Las API que modifican estado exigen mismo origen |
-| Abuso | Límite por IP en memoria por instancia en cotizar, checkout, QR y contacto. La IP es el último valor de `X-Forwarded-For` (lo agrega Cloud Run); con un balanceador HTTPS delante hay que ajustar la posición en `lib/security/rate-limit.ts`; tamaño máximo de cuerpo |
+| Abuso | Límite por IP en memoria por instancia en cotizar, checkout, QR y contacto. La IP es el último valor de `X-Forwarded-For` (lo agrega Cloud Run); con proxies propios delante (Firebase Hosting, balanceador) se fija su número en `TRUSTED_PROXY_HOPS` (0 por defecto), tras medirlo en staging. Con un valor mayor que 0, una llamada directa a `*.run.app` puede falsificar la IP, así que no reemplaza los controles de D6 (`HOSTING-WALISUMA.md` §6.3); tamaño máximo de cuerpo |
 | Webhook | Firma HMAC-SHA256 en comparación de tiempo constante; solo la transacción vigente confirma |
 | Cabeceras | CSP sin orígenes externos, HSTS con preload, `X-Frame-Options: DENY`, `nosniff`, `Permissions-Policy` |
 | Proxy de imágenes | Lista blanca de modelos y campos, detección de tipo real, rechaza SVG |

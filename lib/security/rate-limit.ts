@@ -28,16 +28,21 @@ export function permitir(clave: string, maximo: number, ventanaMs: number, ahora
 }
 
 /**
- * IP del cliente: último valor de X-Forwarded-For, el que agrega Cloud Run con la IP que se
- * conectó. Los anteriores los envía el propio visitante: usarlos permite evadir el límite
- * cambiando la cabecera en cada solicitud. Si se antepone un balanceador HTTPS, este agrega
- * además su propia IP y hay que ajustar la posición (docs/ARQUITECTURA.md §5).
+ * IP del cliente según X-Forwarded-For. El último valor lo agrega Cloud Run con la IP que se
+ * conectó; los anteriores los envía el propio visitante, y usarlos permite evadir el límite
+ * cambiando la cabecera en cada solicitud. Por eso, sin proxies delante, solo vale el último.
+ * `saltos` (TRUSTED_PROXY_HOPS) es el número de proxies propios delante de Cloud Run, como
+ * Firebase Hosting: se descartan esos valores finales. Si la cadena es más corta (llamada
+ * directa sin la cabecera), se usa el primero. Con saltos > 0, quien llame directamente a
+ * *.run.app puede inventar el valor elegido: el límite es entonces solo una capa adicional
+ * (docs/HOSTING-WALISUMA.md §6.3).
  * En IPv6 se usa la red /64: un mismo visitante dispone de todas las direcciones de la suya.
  * Una IPv4 mapeada (`::ffff:0:0/96`, en cualquiera de sus escrituras) cuenta como la propia IPv4.
  * Se descarta el identificador de zona (`%...`): `isIPv6` lo admite, pero el balanceador nunca lo escribe.
  */
-export function ipCliente(headers: Headers): string {
-  const ip = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+export function ipCliente(headers: Headers, saltos = 0): string {
+  const cadena = headers.get("x-forwarded-for")?.split(",") ?? [];
+  const ip = cadena[Math.max(0, cadena.length - 1 - saltos)]?.trim();
   const sinZona = ip?.split("%")[0];
   if (!sinZona) return "desconocida";
   return isIPv6(sinZona) ? redIPv6(sinZona) : sinZona;

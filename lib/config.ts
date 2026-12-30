@@ -60,6 +60,8 @@ const esquema = z
     /** Días de validez del enlace de un pedido (token con vencimiento firmado). */
     ORDER_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
     REVALIDATE_SECRET: z.string().min(32).optional(),
+    /** Proxies propios delante de Cloud Run (Firebase Hosting, balanceador) para el límite por IP. */
+    TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(3).default(0),
     SHIPPING_METHODS: z
       .string()
       .optional()
