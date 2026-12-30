@@ -79,6 +79,8 @@ const esquema = z
     TAREAS_CUENTA: z.email().optional(),
     /** Dirección de aviso del vigilante externo (Healthchecks.io). Es un secreto. */
     VIGILANTE_URL: z.url({ protocol: /^https$/ }).optional(),
+    /** Anula cada día los pedidos web sin pagar (`lib/tareas/limpieza.ts`). Apagada por omisión. */
+    LIMPIEZA_PEDIDOS: booleano,
     /** Proxies propios delante de Cloud Run (Firebase Hosting, balanceador) para el límite por IP. */
     TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(3).default(0),
     /** Cloudflare Turnstile (anti-bot en el pago): las dos claves o ninguna. */

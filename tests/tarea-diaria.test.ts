@@ -2,7 +2,7 @@ import { SignJWT, UnsecuredJWT, exportJWK, generateKeyPair } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const comercio = vi.hoisted(() => ({ actual: null as unknown }));
-vi.mock("@/lib/commerce", () => ({ getCommerce: () => comercio.actual }));
+vi.mock("@/lib/commerce", () => ({ getCommerce: () => comercio.actual, catalogoCacheado: () => Promise.reject(new Error("no se usa")) }));
 
 import { SeedCommerceProvider } from "@/lib/commerce/seed-provider";
 import { construirConfig, reiniciarConfig } from "@/lib/config";
@@ -83,7 +83,7 @@ function odoo(notas: Nota[] = [], protocol: "json2" | "jsonrpc" = "json2") {
     c,
     new OdooClient({ url: c.ODOO_URL!, db: "walisuma", apiKey: CLAVE_ODOO, login: "api", protocol, fetchImpl: falso.fetchImpl }),
   );
-  return { fallas, llamadas: falso.llamadas };
+  return { fallas, llamadas: falso.llamadas, bd };
 }
 
 const ahoraS = () => Math.floor(Date.now() / 1000);
@@ -262,6 +262,36 @@ describe("qué hace", () => {
     const { llamadas } = odoo([{ body: REVISAR, date: "2026-12-30 10:00:00" }]);
     await correrBien();
     expect(llamadas.map((l) => `${l.model}.${l.method}`)).toEqual(["mail.message.search_read"]);
+  });
+});
+
+describe("limpieza de pedidos sin pagar", () => {
+  const conPedido = () => {
+    const { bd, llamadas } = odoo();
+    const pedido = { id: 12, name: "S00012", state: "draft", origin: "walisuma.bo", amount_total: 10, currency_id: [2, "USD"], reference: false, partner_id: [50, "Ana"], date_order: "2026-12-28 10:00:00", write_date: "2026-12-28 10:00:00" };
+    bd["sale.order"] = [pedido];
+    bd["mail.message"].push({ id: 1, model: "sale.order", res_id: 12, date: "2026-12-28 10:00:00", body: "<p>Datos de esta compra — teléfono: 70000000</p>" });
+    return { pedido, llamadas };
+  };
+
+  it.each([undefined, "", "false", "0"])("con LIMPIEZA_PEDIDOS=%s la tarea hace lo mismo que antes", async (valor) => {
+    vi.stubEnv("LIMPIEZA_PEDIDOS", valor);
+    reiniciarConfig();
+    const { pedido, llamadas } = conPedido();
+    expect((await correrBien()).status).toBe(200);
+    expect(llamadas.map((l) => `${l.model}.${l.method}`)).toEqual(["mail.message.search_read"]);
+    expect(pings()).toEqual([VIGILANTE]);
+    expect(registros()).toEqual([{ severity: "INFO", message: "Tarea diaria terminada", porRevisar: 0 }]);
+    expect(pedido.state).toBe("draft");
+  });
+
+  it("con LIMPIEZA_PEDIDOS=true la llama con las dependencias reales", async () => {
+    vi.stubEnv("LIMPIEZA_PEDIDOS", "true");
+    reiniciarConfig();
+    const { pedido } = conPedido();
+    expect((await correrBien()).status).toBe(200);
+    expect(pedido.state).toBe("cancel");
+    expect(pings()).toEqual([VIGILANTE]);
   });
 });
 

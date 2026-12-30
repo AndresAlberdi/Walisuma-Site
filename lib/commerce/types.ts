@@ -177,6 +177,33 @@ export interface LeadInput {
   message: string;
 }
 
+/**
+ * Qué se sabe del cobro de un pedido por sus notas. Solo `qr` y `sin_cobro` permiten anularlo.
+ * - `tarjeta`: tuvo alguna vez un cobro con tarjeta, cuyo enlace puede seguir pagable aunque haya pasado a QR.
+ * - `revisar`: tiene un pago anotado.
+ * - `desconocido`: faltan las notas que lo probarían (no se guardaron, o el usuario del sitio no las ve).
+ */
+export type RastroCobro = "qr" | "sin_cobro" | "tarjeta" | "revisar" | "desconocido";
+
+export interface PedidoSinPagar {
+  id: number;
+  ref: string;
+  paymentReference: string | null;
+  rastro: RastroCobro;
+}
+
+/** Lo que necesita la limpieza diaria (`lib/tareas/limpieza.ts`). El modo semilla no la tiene. */
+export interface LimpiezaPedidos {
+  /** Pedidos web sin confirmar ni cambios desde `hasta`, por `id` creciente a partir de `despuesDe`. */
+  pedidosSinPagar(p: { hasta: Date; despuesDe: number; limite: number }): Promise<PedidoSinPagar[]>;
+  /**
+   * Anula el pedido si, al releerlo, sigue sin confirmar y con esa misma referencia de pago; si no,
+   * devuelve `false`. Nunca lo borra. Odoo no impide anular uno que se confirma justo después de esa
+   * lectura: quien llama debe volver a comprobar el pago.
+   */
+  anularSinPagar(p: Pick<PedidoSinPagar, "id" | "paymentReference">): Promise<boolean>;
+}
+
 /** Contrato que cumple cada origen de datos comerciales. */
 export interface CommerceProvider {
   readonly name: "seed" | "odoo";
@@ -195,6 +222,7 @@ export interface CommerceProvider {
   recordUnmatchedPayment(ref: string, payment: PagoSinAplicar): Promise<boolean>;
   /** Pagos que `recordUnmatchedPayment` dejó anotados desde esa fecha. Lanza si no pudo leerlos. */
   contarPagosPorRevisar(desde: Date): Promise<number>;
+  readonly limpieza?: LimpiezaPedidos;
   createLead(input: LeadInput): Promise<void>;
   getExchangeRate(): Promise<ExchangeRate>;
 }
