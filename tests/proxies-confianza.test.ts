@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { construirConfig, reiniciarConfig } from "@/lib/config";
 import { limitar } from "@/lib/http";
 import { ipCliente, MAX_VENTANAS, permitir } from "@/lib/security/rate-limit";
@@ -83,7 +83,7 @@ describe("proxies de confianza en el límite por IP", () => {
 
 describe("memoria del límite de solicitudes", () => {
   const mapa = () => (globalThis as unknown as { __walisumaLimites: Map<string, unknown> }).__walisumaLimites;
-  afterEach(() => mapa().clear());
+  beforeEach(() => mapa().clear());
 
   it("nunca guarda más ventanas que el tope y expulsa primero las más antiguas", () => {
     const ahora = 1_000_000;
