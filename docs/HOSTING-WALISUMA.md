@@ -3,6 +3,7 @@
 | Versión | Fecha | Cambio |
 |---|---|---|
 | 1.0 | 2026-12-29 | Versión inicial: modelo de propiedad, IAM, WIF, Firebase Hosting delante de Cloud Run, costos, orden de ejecución y reversión |
+| 1.2 | 2026-12-30 | Walisuma ya usa Google Workspace (la organización sale de ahí) y el DNS de `walisuma.bo` está en Cloudflare: registros en «DNS only» y TXT que se conservan |
 | 1.1 | 2026-12-29 | Revisiones de código y de seguridad: D6 (anti-bot y tope de órdenes), operador sin escritura de secretos HMAC, políticas *secure by default*, PAM en lugar de owner, cabeceras en `firebase.json`, reversión con responsables |
 
 Plan para que walisuma.bo funcione en **infraestructura de Walisuma**, es decir, en su organización de Google Cloud y con su facturación, y no en la cuenta de NovuChat. Complementa a `DESPLIEGUE-GCP.md`, que sigue siendo la guía de comandos. Aquí se fija **dónde** vive cada cosa, **quién** tiene acceso y **en qué orden** se ejecuta.
@@ -13,7 +14,7 @@ Nada de este documento se ejecutó contra GCP. La ejecución real la hacen Andre
 
 | # | Decisión | Elegido | Consecuencia |
 |---|---|---|---|
-| D1 | Modelo de propiedad | **Organización de GCP de Walisuma** (Cloud Identity Free sobre `walisuma.bo`) con **su cuenta de facturación** | Walisuma es el titular. Permite políticas de organización y no depende de una cuenta personal |
+| D1 | Modelo de propiedad | **Organización de GCP de Walisuma**, la de su **Google Workspace** sobre `walisuma.bo` (confirmado por Andres el 2026-12-30, por medio del frente 5), con **su cuenta de facturación** | Walisuma es el titular. Permite políticas de organización y no depende de una cuenta personal |
 | D2 | Staging | **Se muda después de producción** | Primero producción en Walisuma. Cuando esté estable, staging pasa a un segundo proyecto de Walisuma y se apaga `walisuma-site-staging` de NovuChat |
 | D3 | Acceso de NovuChat | **Operador con `run.admin`**: grupo con `roles/run.admin`, `roles/logging.viewer` y `roles/monitoring.viewer`. `roles/secretmanager.secretVersionAdder` **solo sobre los secretos de terceros** (clave de Odoo y credenciales del proveedor de pago; ajuste del 2026-12-29 tras la revisión de seguridad) | Opera, revierte tráfico y rota las credenciales de terceros sin leerlas. Sin owner/editor (GCP-02), sin lectura de secretos, sin escritura de los secretos HMAC y sin `actAs` sobre la SA de runtime (§4.3) |
 | D4 | Plataforma | **Se mantiene GCP** (Cloud Run en `us-east1`) | El pipeline `ci-multicloud.yml` del estándar no se reescribe |
@@ -42,7 +43,7 @@ flowchart LR
 
 | Elemento | Valor | Nota |
 |---|---|---|
-| Organización | La de Walisuma, creada con Cloud Identity Free sobre `walisuma.bo` | Edición gratuita, según la documentación de Cloud Identity («Editions», consultada el 2026-12-29). Que la alta cree el recurso de organización de GCP **(verificar)** al darla de alta |
+| Organización | La del Google Workspace de Walisuma sobre `walisuma.bo` (el correo ya funciona con Workspace: MX `smtp.google.com`) | Workspace ya es la identidad: no hace falta dar de alta Cloud Identity Free. **Verificar** que el recurso de organización de GCP exista; aparece cuando un super administrador de Workspace entra por primera vez a la consola de Google Cloud |
 | Proyecto de producción | Propuesto: `walisuma-bo-prod` | El ID es global e inmutable, y `walisuma-site` ya existe en la cuenta de NovuChat. Walisuma confirma el ID al crearlo; después se actualiza `production.proyecto` en `.devsecops.yml` en un PR |
 | Proyecto de staging (fase 2) | Propuesto: `walisuma-bo-staging` | D2 |
 | Región | `us-east1` | Firebase Hosting admite rewrites a Cloud Run en `us-east1` («Serve dynamic content… with Cloud Run», consultado el 2026-12-29) |
@@ -62,7 +63,7 @@ flowchart LR
 
 ### 4.1 Personas de Walisuma
 
-- **Super administrador de Cloud Identity**: dos cuentas de Walisuma con 2FA (titular y suplente). Deben ser cuentas de administración, no de uso diario.
+- **Super administrador de Google Workspace**: dos cuentas de Walisuma con 2FA (titular y suplente). Deben ser cuentas de administración, no de uso diario.
 - **Organization Administrator** en la organización, para esas mismas cuentas. Sobre el proyecto de producción **nadie tiene `roles/owner` ni `roles/editor` de forma permanente** (GCP-02).
 - **Acceso administrativo por Privileged Access Manager (PAM), justo a tiempo y sin `owner`.** Un *entitlement* con roles predefinidos (`roles/run.admin`, `roles/secretmanager.admin`, `roles/iam.securityAdmin`, `roles/serviceusage.serviceUsageAdmin`, `roles/artifactregistry.admin`, `roles/firebasehosting.admin`) que se solicita con motivo y vence solo. A eso se suma `roles/billing.costsManager` en la cuenta de facturación para el presupuesto. La disponibilidad y el costo de PAM están **(por verificar)** al darlo de alta.
 - **El creador del proyecto recibe `roles/owner` de forma automática.** Después del bootstrap y del WIF (§9, paso 4 bis), ese owner se retira. La comprobación GCP-02 debe incluir lo heredado de la organización: `gcloud projects get-ancestors-iam-policy <proyecto>`, filtrando `owner`, `editor` y `organizationAdmin`.
@@ -80,7 +81,7 @@ Lo concede `bootstrap-gcp.sh --grupo-operadores` y **solo acepta grupos**, nunca
 | `roles/secretmanager.secretVersionAdder` | Solo `walisuma-odoo-api-key` y, cuando existan, las credenciales del proveedor de pago | Rotar credenciales de terceros sin leer el valor vigente |
 
 - **Los secretos HMAC no son escribibles por el operador** (`walisuma-order-token-secret`, `walisuma-payment-webhook-secret`, `walisuma-revalidate-secret`). Quien agrega una versión conoce el valor, y con él podría fabricar tokens de cualquier pedido (que exponen el nombre del cliente) o firmar un webhook de «pagado». Los rota Walisuma, con PAM o volviendo a correr el bootstrap.
-- El grupo lo crea Walisuma en su Cloud Identity y le agrega como miembros las cuentas de NovuChat. Hay que permitir **miembros externos** en el grupo **(verificar)** en la consola de administración.
+- El grupo lo crea Walisuma en su Google Workspace y le agrega como miembros las cuentas de NovuChat. Hay que permitir **miembros externos** en el grupo **(verificar)** en la consola de administración.
 - **Solo Walisuma es *owner* y *manager* del grupo.** NovuChat no puede agregar miembros.
 - NovuChat se compromete por escrito a exigir la verificación en dos pasos en su dominio, porque Walisuma no puede imponerla a cuentas externas.
 - **Alertas gratuitas** por métrica basada en registros de Admin Activity: `AddSecretVersion`, `SetIamPolicy` (servicio y proyecto) y `DeleteService`, con aviso a Walisuma y a Andres.
@@ -96,7 +97,7 @@ Lo concede `bootstrap-gcp.sh --grupo-operadores` y **solo acepta grupos**, nunca
 
 ### 4.4 Políticas de organización
 
-Según «Secure by default organizations» (docs.cloud.google.com, consultado el 2026-12-29), las organizaciones creadas desde el 3 de mayo de 2024 **ya traen activadas**, entre otras, `iam.managed.disableServiceAccountKeyCreation`, `iam.automaticIamGrantsForDefaultServiceAccounts`, `iam.allowedPolicyMemberDomains` y `essentialcontacts.managed.allowedContactDomains`. La de Walisuma será nueva, así que las tendrá.
+Según «Secure by default organizations» (docs.cloud.google.com, consultado el 2026-12-29), las organizaciones creadas desde el 3 de mayo de 2024 **ya traen activadas**, entre otras, `iam.managed.disableServiceAccountKeyCreation`, `iam.automaticIamGrantsForDefaultServiceAccounts`, `iam.allowedPolicyMemberDomains` y `essentialcontacts.managed.allowedContactDomains`. El recurso de organización de Walisuma puede existir desde antes de esa fecha (su Workspace ya funciona): **verificar** con `gcloud org-policies list --organization <ID-ORG>` qué políticas tiene activas. Si alguna de la tabla falta, se activa.
 
 | Política | Qué hacer | Por qué |
 |---|---|---|
@@ -173,7 +174,14 @@ Hechos verificados en la documentación de Firebase Hosting (consultada el 2026-
 | Tiempo máximo de 60 s por solicitud (504 si se excede) | Coincide con el `--timeout 60` del bootstrap |
 | Se eliminan todas las cookies salvo `__session` | El sitio no usa cookies (revisado en `app/`, `lib/` y `components/`), así que no hay efecto |
 | El CDN cachea los GET/HEAD según `Cache-Control` y añade `Cookie` y `Authorization` a `Vary` | Las páginas ISR de Next.js con `s-maxage` quedan en el CDN, y `revalidateTag` no lo purga: precio y stock **visibles** pueden llegar con el retraso de `s-maxage`. El cobro no se ve afectado, porque el precio lo decide el servidor al crear el pedido. Medir las cabeceras en staging y acotar `s-maxage` si hace falta |
-| Certificado SSL emitido por Firebase y registros A, AAAA y TXT que muestra el asistente. El TXT debe quedarse | Walisuma carga esos registros en el DNS de `walisuma.bo` (§7) |
+| Certificado SSL emitido por Firebase y registros A, AAAA y TXT que muestra el asistente. El TXT debe quedarse | Walisuma carga esos registros en Cloudflare, el DNS de `walisuma.bo` (§11) |
+
+**Cloudflare (DNS de `walisuma.bo`).**
+- Los registros que pida Firebase van en modo **«DNS only» (nube gris)**: con el proxy de Cloudflare (nube naranja), Firebase no puede emitir ni renovar el certificado **(verificar** en la documentación vigente de Firebase Hosting**)**, y se agregaría un proxy más a `X-Forwarded-For` (§6.3).
+- **No se tocan** los registros MX de Google Workspace, el TXT SPF (`include:_spf.google.com`), el TXT `google-site-verification` ni el TXT de verificación de Meta que se agregará.
+- Los registros A del dominio raíz que apuntan hoy al WordPress se **reemplazan** por los de Firebase en la ventana del cambio, no se suman. Para revertir, se anota antes su valor actual.
+- Si Cloudflare tiene registros CAA, deben autorizar a las autoridades de certificación que indique Firebase.
+- En Cloudflare, el campo *Host* se escribe `@` para `walisuma.bo`, `www` para `www.walisuma.bo` y `_acme-challenge` para el reto del certificado (tabla «Cloudflare» de «Connect a custom domain», firebase.google.com, consultada el 2026-12-29). Esa página no menciona el modo de proxy, de ahí el «verificar» de arriba.
 | `trailingSlash: true` | Conserva las URL de WordPress, como exige `CLAUDE.md` |
 
 ### 6.3 Bloqueante: abuso del checkout detrás de Firebase (D6)
@@ -261,9 +269,9 @@ Requisitos del relevo que siguen vigentes: el proveedor de QR o de tarjeta real 
 
 ## 11. Checklist para Walisuma (en este orden)
 
-1. **Dominio y DNS:** confirmar quién administra la zona de `walisuma.bo` (NIC.bo o el proveedor de DNS actual) y dar a una persona de Walisuma acceso para crear registros TXT, A y AAAA. El WordPress actual sigue encendido hasta confirmar el cambio.
-2. **Cloud Identity Free:** alta con el dominio `walisuma.bo`, verificando el dominio con un TXT. Crear dos cuentas de administración con 2FA (titular y suplente).
-3. **Organización de GCP:** confirmar que aparece en la consola y asignar Organization Administrator a esas dos cuentas.
+1. **Dominio y DNS:** la zona de `walisuma.bo` está en **Cloudflare**, según la consulta pública del frente 5 del 2026-12-30 (no verificado por este frente), y la administra una persona de Walisuma. Ella crea los registros que pida Firebase. El WordPress actual sigue encendido hasta confirmar el cambio.
+2. **Google Workspace:** dos cuentas de super administrador con 2FA (titular y suplente). Deben ser cuentas de administración, no de uso diario.
+3. **Organización de GCP:** un super administrador entra a la consola de Google Cloud con su cuenta de Workspace, confirma que aparece la organización `walisuma.bo` y asigna Organization Administrator a esas dos cuentas.
 4. **Cuenta de facturación:** a nombre de Walisuma, con medio de pago y **en USD** (el presupuesto se crea en USD). Entregar a Andres su ID (no es secreto, pero tampoco va al repositorio público).
 5. **Proyecto de producción:** crearlo **cuanto antes** dentro de la organización (ID propuesto: `walisuma-bo-prod`; como el ID es público aquí, un tercero podría reservarlo, y entonces el bootstrap lo rechazaría por la comprobación de titularidad), vincularlo a la cuenta de facturación y entregar el ID.
 6. **Grupo `operadores-walisuma@walisuma.bo`:** crearlo con miembros externos permitidos, con Walisuma como único *owner* y *manager*, y agregar las cuentas de NovuChat que indique Andres. NovuChat entrega por escrito su compromiso de exigir la verificación en dos pasos.
