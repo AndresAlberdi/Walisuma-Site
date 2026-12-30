@@ -232,6 +232,12 @@ export interface CommerceProvider {
   recordUnmatchedPayment(ref: string, payment: PagoSinAplicar): Promise<boolean>;
   /** Pagos que `recordUnmatchedPayment` dejó anotados desde esa fecha. Lanza si no pudo leerlos. */
   contarPagosPorRevisar(desde: Date): Promise<number>;
+  /**
+   * De estos pagos, las transacciones que ya no necesitan nada: confirmaron su propia orden, que sigue
+   * confirmada, o están anotadas en ella para revisión. Solo lee. Ante la duda omite el pago; lanza si no
+   * pudo leer todo. No compara montos: eso le toca a quien llama.
+   */
+  pagosAnotados(provider: string, pagos: { ref: string; transactionId: string }[]): Promise<Set<string>>;
   readonly limpieza?: LimpiezaPedidos;
   createLead(input: LeadInput): Promise<void>;
   getExchangeRate(): Promise<ExchangeRate>;

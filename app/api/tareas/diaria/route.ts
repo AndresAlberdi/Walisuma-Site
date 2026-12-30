@@ -2,7 +2,9 @@ import { dependencias } from "@/lib/checkout";
 import { getCommerce } from "@/lib/commerce";
 import { getConfig } from "@/lib/config";
 import { error, json, limitar, manejar, registrar } from "@/lib/http";
+import { getTarjeta } from "@/lib/payments";
 import { tokenDeGoogleValido } from "@/lib/security/oidc-google";
+import { conciliarTarjeta } from "@/lib/tareas/conciliacion";
 import { ejecutarTareaDiaria } from "@/lib/tareas/diaria";
 import { limpiarPedidos } from "@/lib/tareas/limpieza";
 
@@ -28,6 +30,8 @@ export const POST = manejar(async (req: Request) => {
     registrar("WARNING", "Tarea diaria rechazada: token no válido");
     return error("No autorizado", 401);
   }
+  const tarjeta = getTarjeta()?.proveedor;
+  const conciliar = tarjeta ? (restante: () => number) => conciliarTarjeta(dependencias(), tarjeta, restante) : undefined;
   const limpiar = limpieza ? (restante: () => number) => limpiarPedidos(dependencias(), restante) : undefined;
-  return (await ejecutarTareaDiaria(getCommerce(), vigilante, limpiar)) ? json({ ok: true }) : error("La tarea no terminó", 503);
+  return (await ejecutarTareaDiaria(getCommerce(), vigilante, limpiar, conciliar)) ? json({ ok: true }) : error("La tarea no terminó", 503);
 });

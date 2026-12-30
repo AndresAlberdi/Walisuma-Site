@@ -2,6 +2,7 @@ import "server-only";
 import { registrarAlerta } from "../alertas";
 import type { CommerceProvider } from "../commerce/types";
 import { registrar } from "../http";
+import type { Conciliacion } from "./conciliacion";
 import { conLimite } from "./limite";
 
 /**
@@ -9,11 +10,9 @@ import { conLimite } from "./limite";
  * que quedó en Odoo sin su registro, y el silencio (si esto no corre, avisa el vigilante externo).
  *
  * El control solo lee, así que puede repetirse. Cloud Run corta la solicitud a los 60 s; el peor caso
- * suma 51: 5 de las claves de Google, 30 de lectura y dos avisos de 8. La limpieza de pedidos, si está
- * encendida, va al final y usa solo lo que sobre.
- *
- * La conciliación con la pasarela de tarjeta (docs/PAGOS-TARJETA.md §8, C2) irá entre el control y la
- * limpieza: si falla, ese día no se anula nada.
+ * suma 51: 5 de las claves de Google, 30 de lectura y dos avisos de 8. Con la tarjeta encendida, su
+ * conciliación usa lo que el control deje de esos 30: si falla, la tarea también, y ese día no se anula
+ * nada. La limpieza de pedidos, si está encendida, va al final y usa solo lo que sobre.
  */
 const VENTANA_MS = 72 * 3_600_000;
 const LECTURA_MS = 30_000;
@@ -42,13 +41,15 @@ async function avisarVigilante(direccion: string, bien: boolean): Promise<boolea
 const esLunesEnLaPaz = () => new Intl.DateTimeFormat("en-US", { timeZone: "America/La_Paz", weekday: "short" }).format(new Date()) === "Mon";
 
 /**
- * Devuelve `false` si no pudo leer o avisar: conviene reintentar. Que haya pagos por revisar no es un error.
+ * Devuelve `false` si no pudo leer, conciliar o avisar: conviene reintentar. Que haya pagos por revisar no es un error.
+ * `conciliar` recibe cuánto tiempo le queda; no se llama si el control falló.
  * `limpiar` recibe cuánto tiempo le queda; no se llama si el control falló, y su resultado no cambia el de la tarea.
  */
 export async function ejecutarTareaDiaria(
   commerce: Pick<CommerceProvider, "contarPagosPorRevisar">,
   vigilante: string | undefined,
   limpiar?: (restante: () => number) => Promise<void>,
+  conciliar?: (restante: () => number) => Promise<Conciliacion>,
 ): Promise<boolean> {
   const inicio = performance.now();
   if (!vigilante) {
@@ -61,11 +62,16 @@ export async function ejecutarTareaDiaria(
   } catch (e) {
     registrar("ERROR", "La tarea diaria no pudo leer los pagos por revisar", { error: (e as Error).message });
   }
-  const avisado = await avisarVigilante(vigilante, porRevisar === 0);
-  if (porRevisar === null || !avisado) return false;
+  const quedan = (fin: number) => () => fin - (performance.now() - inicio);
+  const c = porRevisar === null ? undefined : await conciliar?.(quedan(LECTURA_MS));
+  const avisado = await avisarVigilante(vigilante, porRevisar === 0 && (!c || (c.bien && !c.porRevisar && !c.sinOrden.length)));
+  // También si la tarea va a fallar: Cloud Scheduler no dice si queda otro intento, y es mejor repetirla que perderla.
+  for (const p of c?.sinOrden ?? []) registrarAlerta("pago_revisar", { ...p, motivo: "orden_inexistente" });
+  if (porRevisar === null || !avisado || c?.bien === false) return false;
   // Recorre la misma alerta que un pago real. Va al final para no repetirse en los reintentos.
   if (esLunesEnLaPaz()) registrarAlerta("pago_revisar", { motivo: "prueba_semanal" });
-  registrar(porRevisar ? "WARNING" : "INFO", "Tarea diaria terminada", { porRevisar });
-  await limpiar?.(() => FIN_LIMPIEZA_MS - (performance.now() - inicio));
+  const conciliacion = c && { conciliadosPorRevisar: c.porRevisar, sinOrden: c.sinOrden.length };
+  registrar(porRevisar || c?.porRevisar || c?.sinOrden.length ? "WARNING" : "INFO", "Tarea diaria terminada", { porRevisar, ...conciliacion });
+  await limpiar?.(quedan(FIN_LIMPIEZA_MS));
   return true;
 }

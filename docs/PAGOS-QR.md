@@ -46,7 +46,7 @@ Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas 
 2. Avisa a `VIGILANTE_URL` (Healthchecks.io): normal si no hay ninguna, `/fail` si hay alguna o no pudo leer.
 3. Los lunes emite `pago_revisar` con `motivo: "prueba_semanal"`, para probar la alerta de punta a punta.
 
-Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, para que Cloud Scheduler reintente. La llama Cloud Scheduler con un token OIDC de Google: se comprueban firma, emisor, vencimiento, audiencia (`TAREAS_AUDIENCIA`) y cuenta (`TAREAS_CUENTA`, con el correo verificado). Sin esas dos variables responde 404. **La tarea programada, la cuenta y el vigilante aún no están creados**, y no hace conciliación con el proveedor.
+Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, para que Cloud Scheduler reintente. La llama Cloud Scheduler con un token OIDC de Google: se comprueban firma, emisor, vencimiento, audiencia (`TAREAS_AUDIENCIA`) y cuenta (`TAREAS_CUENTA`, con el correo verificado). Sin esas dos variables responde 404. **La tarea programada, la cuenta y el vigilante aún no están creados**, y no concilia los QR con el proveedor. Con la tarjeta encendida, sí concilia sus pagos (`docs/PAGOS-TARJETA.md` §5.2).
 
 ### 1.3 Limpieza de pedidos sin pagar
 
@@ -75,7 +75,7 @@ Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, pa
 - Odoo permite anular un pedido que cambia justo después de la relectura. Un pago o un cobro nuevo del sitio en ese instante se detecta y avisa. No se detecta que una persona lo confirme a mano en ese instante, ni un cobro que se adjunte después de la última comprobación: si se paga, avisa la notificación del proveedor.
 - Un pedido web que el equipo atiende a mano debe quedar confirmado en Odoo: en presupuesto, la limpieza lo anula.
 - Todo ambiente con la limpieza encendida debe tener su propio Odoo: `origin` es el mismo en staging y producción.
-- La conciliación con Libélula, cuando exista, irá antes de la limpieza. Hasta entonces los pedidos que pasaron por tarjeta se revisan a mano.
+- La conciliación con Libélula (`docs/PAGOS-TARJETA.md` §5.2) corre antes y, si falla, ese día no hay limpieza. Los pedidos que pasaron por tarjeta se siguen saltando y se revisan a mano.
 
 **Antes de encenderla**
 - Con el Odoo real, comprobar que `web@` puede anular pedidos y leer las notas, también los asignados a otro vendedor, y que `transacción <id>` queda al final de la nota del QR.
