@@ -65,6 +65,9 @@ export function crearClienteOdoo(c: Config): OdooClient {
   });
 }
 
+/** Sin mayúsculas, tildes ni espacios repetidos. */
+const nombreComparable = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+
 const sinConfirmar = (estado: string) => estado === "draft" || estado === "sent";
 
 export class OdooCommerceProvider implements CommerceProvider {
@@ -200,15 +203,17 @@ export class OdooCommerceProvider implements CommerceProvider {
   }
 
   /**
-   * Busca por igualdad en `email_normalized`, que Odoo guarda en minúsculas. No use `=ilike` con lo que
-   * escribe el comprador: «_» y «%» son comodines y traerían el contacto de otra persona.
+   * Reutiliza un contacto solo si coinciden el correo y el nombre: así nadie ve el nombre de otro cliente ni
+   * carga pedidos en su ficha. No use `=ilike` con lo que escribe el comprador: «_» y «%» son comodines.
+   * `email_normalized` va en minúsculas para correos ASCII, los únicos que admite el formulario.
    */
   private async socio(input: CreateOrderInput["customer"]): Promise<number> {
-    const [existente] = await this.odoo.searchRead<{ id: number }>("res.partner", [["email_normalized", "=", input.email.toLowerCase()]], {
-      fields: ["id"],
+    const fichas = await this.odoo.searchRead<{ id: number; name: string | false }>("res.partner", [["email_normalized", "=", input.email.toLowerCase()]], {
+      fields: ["id", "name"],
       order: "id asc",
-      limit: 1,
     });
+    const nombre = nombreComparable(input.name);
+    const existente = nombre && fichas.find((f) => nombreComparable(f.name || "") === nombre);
     if (existente) return existente.id;
     return this.odoo.create("res.partner", {
       name: input.name,
@@ -251,6 +256,10 @@ export class OdooCommerceProvider implements CommerceProvider {
     });
     const orden = await this.leerOrden([["id", "=", id]], customer.email);
     if (!orden) throw new OdooError("La orden creada no pudo leerse");
+    // En una nota interna: `note` sale impreso en la cotización y en el portal. Sin corchetes, para que nadie
+    // imite las marcas de pago.
+    const documento = customer.documentId?.replace(/[[\]]/g, "");
+    await this.nota(id, `Datos de esta compra — teléfono: ${customer.phone}${documento ? ` — documento: ${documento}` : ""}`, "WARNING", { ref: orden.ref });
     return orden;
   }
 

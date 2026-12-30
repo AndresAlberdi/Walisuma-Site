@@ -26,7 +26,7 @@ function patronLike(valor: string): string {
   });
 }
 
-/** Como el campo calculado `email_normalized` de Odoo 19: el primer correo del texto, en minúsculas. */
+/** Como el campo calculado `email_normalized` de Odoo 19, aproximado: el primer correo del texto, en minúsculas. */
 const correoNormalizado = (v: unknown) => String(v || "").match(/[^\s<>,;"]+@[^\s<>,;"]+/)?.[0].toLowerCase() ?? false;
 
 const leerCampo = (modelo: string, r: Registro, campo: string) =>
@@ -110,7 +110,7 @@ export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, meth
             registro.state = "draft";
             registro.date_order = "2026-12-15 10:00:00";
             registro.currency_id = [2, "USD"];
-            registro.partner_id = [v.partner_id as number, "Cliente"];
+            registro.partner_id = [v.partner_id as number, (bd["res.partner"]?.find((p) => p.id === v.partner_id)?.name as string) ?? "Cliente"];
             let total = 0;
             for (const [, , l] of lineas) {
               const prod = bd["product.product"]?.find((p) => p.id === l.product_id);

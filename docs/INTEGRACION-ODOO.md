@@ -150,7 +150,8 @@ En la nube: `infra/gcp/bootstrap-gcp.sh --project <id> --ambiente <amb> --con-od
 
 | Evento | Modelo | Datos |
 |---|---|---|
-| Compra | `res.partner` | Busca el correo exacto en `email_normalized` (sin distinguir mayúsculas); si hay varios contactos usa el más antiguo, y si no existe, lo crea con nombre, correo, teléfono y dirección |
+| Compra | `res.partner` | Busca el correo exacto en `email_normalized` (sin distinguir mayúsculas); reutiliza el contacto solo si también coincide el nombre, sin contar mayúsculas, tildes ni espacios repetidos (si hay varios, el más antiguo). Si no, crea uno con nombre, correo, teléfono, documento y dirección. Quien escriba su nombre de otra forma tendrá otra ficha: se unen a mano en Odoo |
+| Compra | Nota interna de `sale.order` | Teléfono y documento escritos en esa compra. No van en `note`, que Odoo imprime en la cotización y muestra en el portal del cliente (la dirección y las notas del cliente sí van ahí) |
 | Compra | `sale.order` (borrador) | Lista «Web USD», líneas por variante (Odoo aplica el precio de la lista), línea de envío, `origin = walisuma.bo` y nota con entrega, dirección y notas del cliente. La referencia que ve el cliente es el número del pedido de Odoo (p. ej. `S00012`) |
 | QR emitido | `sale.order` | `reference = <proveedor>:<transacción>` y nota con monto en BOB y tasa |
 | Pago confirmado | `sale.order` | `action_confirm` + nota con monto cobrado y fecha (idempotente) |
