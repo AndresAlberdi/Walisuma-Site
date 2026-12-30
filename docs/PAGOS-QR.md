@@ -53,7 +53,7 @@ Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, pa
 
 **Qué mira.** Pedidos `origin = walisuma.bo` en `draft` o `sent`, sin cambios desde que venció su cobro. El plazo es la vigencia del cobro en horas enteras, hasta que termine ese día en Bolivia, más 6 horas.
 
-**Qué hace con cada uno.** Consulta el cobro. Si está pagado, confirma el pedido. Si no, anula todos los QR que se le emitieron, comprueba que hayan terminado, relee el pedido y sus notas, lo anula en Odoo con una nota y vuelve a comprobar. Si apareció un pago, lo anota y emite `pago_revisar`; si no pudo comprobarlo, emite `cobro_por_verificar` con `anulacion_sin_comprobar`. Nunca borra un pedido.
+**Qué hace con cada uno.** Consulta el cobro. Si está pagado, confirma el pedido. Si no, anula todos los QR que constan en sus notas, comprueba que hayan terminado, relee el pedido y sus notas, lo anula en Odoo con una nota y vuelve a comprobar. Si apareció un pago, lo anota y emite `pago_revisar`; si no pudo comprobarlo, emite `cobro_por_verificar` con `anulacion_sin_comprobar`. Nunca borra un pedido.
 
 **Qué no anula.** Lo cuenta en el registro «Limpieza de pedidos terminada»:
 

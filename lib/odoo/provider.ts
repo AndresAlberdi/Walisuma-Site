@@ -17,6 +17,7 @@ import type {
   RastroCobro,
 } from "../commerce/types";
 import { fechaBolivia, vigenciaTasa } from "../currency";
+import { registrar } from "../http";
 import { OdooClient, OdooError } from "./client";
 import {
   mapearCatalogo,
@@ -95,6 +96,9 @@ function leerRastro(referencia: string | null, notas: (string | false)[]): Pick<
   };
   return { rastro: rastro(), cobrosQr };
 }
+
+/** Pedidos web sin confirmar y sin cambios desde `hasta`. */
+const vencidos = (hasta: Date) => [["origin", "=", ORIGEN], ["state", "in", ["draft", "sent"]], ["write_date", "<=", fechaOdoo(hasta)]];
 
 /** Más pedidos vencidos que estos no se leen en un día. */
 const MAX_VENCIDOS = 5000;
@@ -454,14 +458,20 @@ export class OdooCommerceProvider implements CommerceProvider {
     pedidosSinPagar: async (hasta) => {
       const filas = await this.odoo.searchRead<{ id: number }>(
         "sale.order",
-        [["origin", "=", ORIGEN], ["state", "in", ["draft", "sent"]], ["write_date", "<=", fechaOdoo(hasta)]],
+        vencidos(hasta),
         { fields: ["id"], order: "id asc", limit: MAX_VENCIDOS },
       );
       if (!Array.isArray(filas)) throw new OdooError("Odoo no devolvió la lista de pedidos");
+      if (filas.length === MAX_VENCIDOS) registrar("WARNING", "Hay más pedidos vencidos de los que la limpieza lee en un día", { leidos: MAX_VENCIDOS });
       return filas.map((f) => f.id);
     },
-    leer: async (ids) => {
-      const ordenes = await this.odoo.read<{ id: number; name: string; reference: string | false }>("sale.order", ids, ["name", "reference"]);
+    leer: async (ids, hasta) => {
+      const ordenes = await this.odoo.searchRead<{ id: number; name: string; reference: string | false }>(
+        "sale.order",
+        [["id", "in", ids], ...vencidos(hasta)],
+        { fields: ["name", "reference"] },
+      );
+      if (!Array.isArray(ordenes)) throw new OdooError("Odoo no devolvió la lista de pedidos");
       const notas = await this.notasDe(ids);
       return ordenes.map((o) => {
         const paymentReference = o.reference || null;

@@ -204,7 +204,8 @@ export type ResultadoAnular = "anulado" | "cambio" | "rechazado";
 export interface LimpiezaPedidos {
   /** Identificadores de los pedidos web sin confirmar ni cambios desde `hasta`. */
   pedidosSinPagar(hasta: Date): Promise<number[]>;
-  leer(ids: number[]): Promise<PedidoSinPagar[]>;
+  /** Repite las condiciones de `pedidosSinPagar`: no devuelve los que cambiaron desde entonces. */
+  leer(ids: number[], hasta: Date): Promise<PedidoSinPagar[]>;
   /**
    * Anula el pedido si, al releerlo, sigue sin confirmar, con la misma referencia de pago y con un rastro
    * que lo permita. Nunca lo borra. Odoo no impide anular uno que cambia justo después de esa lectura:

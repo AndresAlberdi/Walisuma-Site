@@ -65,6 +65,8 @@ function impedimento(e: EstadoOrden, p: PedidoSinPagar): Resultado | null {
 /** Cierra un QR que ya no es el vigente. `null` si terminó sin pago. */
 async function cerrarAnterior(d: Dependencias, ref: string, proveedor: ProveedorPago, tx: string): Promise<Resultado | null> {
   let estado = await proveedor.getStatus(tx);
+  // La transacción sale del texto de una nota: no se toca un cobro de otro pedido.
+  if (estado.orderRef !== ref) return "sin_rastro";
   if (!conDinero(estado) && !terminado(estado)) {
     await proveedor.cancel?.(tx);
     estado = await proveedor.getStatus(tx);
@@ -107,6 +109,7 @@ async function limpiarPedido(d: Dependencias, limpieza: LimpiezaPedidos, p: Pedi
 
   for (const c of p.cobrosQr) {
     if (c.tx === vigente?.tx && c.proveedor === vigente.proveedor) continue;
+    if (restante() < MARGEN_ANULAR_MS) return "sin_tiempo";
     const emisor = proveedorDe(d, c.proveedor);
     if (!emisor) return "sin_proveedor";
     const no = await cerrarAnterior(d, p.ref, emisor, c.tx);
@@ -137,8 +140,11 @@ async function limpiarPedido(d: Dependencias, limpieza: LimpiezaPedidos, p: Pedi
 /** Un pago que Odoo no dejó aplicar no puede quedar solo como un error más de la limpieza. */
 async function avisarPagoSinAplicar(d: Dependencias, p: PedidoSinPagar) {
   const vigente = separarReferenciaPago(p.paymentReference);
-  const estado = vigente && (await proveedorDe(d, vigente.proveedor)?.getStatus(vigente.tx).catch(() => null));
-  if (estado && conDinero(estado)) registrarAlerta("pago_revisar", { ref: p.ref, ...vigente, motivo: "sin_registrar" });
+  const otros = p.cobrosQr.filter((c) => `${c.proveedor}:${c.tx}` !== p.paymentReference);
+  for (const c of vigente ? [vigente, ...otros] : otros) {
+    const estado = await proveedorDe(d, c.proveedor)?.getStatus(c.tx).catch(() => null);
+    if (estado?.orderRef === p.ref && conDinero(estado)) registrarAlerta("pago_revisar", { ref: p.ref, ...c, motivo: "sin_registrar" });
+  }
 }
 
 /** Orden distinto cada día: así los pedidos que siempre gastan tiempo no tapan a los demás. */
@@ -178,11 +184,15 @@ export async function limpiarPedidos(d: Dependencias, restante: () => number): P
 
   const recorrer = async () => {
     if (restante() < MARGEN_PEDIDO_MS) return;
-    const ids = mezclar(await limpieza.pedidosSinPagar(corteLimpieza(new Date(), d.minutosQr)));
+    const hasta = corteLimpieza(new Date(), d.minutosQr);
+    const ids = mezclar(await limpieza.pedidosSinPagar(hasta));
     pendientes = ids.length;
     while (ids.length && restante() >= MARGEN_PEDIDO_MS) {
       // La lectura puede devolverlos en otro orden.
-      const lote = mezclar(await limpieza.leer(ids.splice(0, LOTE)));
+      const delLote = ids.splice(0, LOTE);
+      const lote = mezclar(await limpieza.leer(delLote, hasta));
+      // Los que cambiaron desde la lista ya no están vencidos.
+      pendientes -= delLote.length - lote.length;
       await Promise.all(
         Array.from({ length: SIMULTANEOS }, async () => {
           for (let p; restante() >= MARGEN_PEDIDO_MS && (p = lote.shift()); ) await revisar(p);

@@ -315,6 +315,52 @@ describe("otros QR del mismo pedido", () => {
     expect(o.state).toBe("draft");
   });
 
+  it("si uno sigue vigente después de cerrarlo, no anula el pedido", async () => {
+    const { t, o, anterior, vigente } = await conDosQr();
+    const cancelar = t.d.payments.cancel!.bind(t.d.payments);
+    t.d.payments.cancel = async (tx) => (tx === anterior ? undefined : cancelar(tx));
+    expect(await t.limpiar()).toMatchObject({ cobro_vigente: 1 });
+    expect(o.state).toBe("draft");
+    expect(t.mqs.cobros.get(vigente)!.estado).toBe("QR_ACTIVO");
+  });
+
+  it("una nota que nombra el QR de otro pedido no lo cierra", async () => {
+    const t = preparar();
+    const { o } = await t.conQr();
+    const ajeno = await t.conQr({ write_date: "2026-12-30 10:00:00" });
+    t.bd["mail.message"].push({ id: 1, model: "sale.order", res_id: o.id, body: `<p>QR emitido (manejoqr) x transacción ${ajeno.tx}</p>` });
+    expect(await t.limpiar()).toMatchObject({ sin_rastro: 1 });
+    expect(t.mqs.cobros.get(ajeno.tx)!.estado).toBe("QR_ACTIVO");
+    expect(o.state).toBe("draft");
+  });
+
+  it("una nota de QR ilegible junto a la del vigente: no se puede saber", async () => {
+    const t = preparar();
+    const { o } = await t.conQr();
+    t.bd["mail.message"].push({ id: 1, model: "sale.order", res_id: o.id, body: "<p>QR emitido por otra versión</p>" });
+    expect(await t.limpiar()).toMatchObject({ sin_rastro: 1 });
+    expect(o.state).toBe("draft");
+  });
+
+  it("si se pagó el anterior y Odoo falla al anotarlo, igual avisa", async () => {
+    const { t, o, anterior } = await conDosQr();
+    t.mqs.pagar(anterior);
+    // Odoo deja de responder en cuanto se consulta el QR anterior.
+    t.antes.push(() => {
+      if (t.mqs.pedidos.some((p) => p.ruta.includes(anterior))) throw new TypeError("fetch failed");
+    });
+    expect(await t.limpiar()).toMatchObject({ con_error: 1 });
+    expect(alertas()).toContainEqual(expect.objectContaining({ alerta: "pago_revisar", motivo: "sin_registrar", ref: o.name, tx: anterior }));
+    expect(o.state).toBe("draft");
+  });
+
+  it("no sigue cerrando QR sin margen de tiempo", async () => {
+    const { t, o, anterior } = await conDosQr();
+    expect(await t.limpiar(() => (t.mqs.pedidos.length ? 9_000 : 45_000))).toMatchObject({ sin_tiempo: 1 });
+    expect(t.mqs.cobros.get(anterior)!.estado).toBe("QR_ACTIVO");
+    expect(o.state).toBe("draft");
+  });
+
   it("si uno no se deja cerrar o es de otro proveedor, no anula el pedido", async () => {
     const { t, o, anterior } = await conDosQr();
     t.mqs.anulacionFalla.set(anterior, { status: 409, codigo: "PAGO_TARDIO_EN_REVISION" });
@@ -338,8 +384,8 @@ it("un QR pagado que Odoo no deja confirmar avisa `pago_revisar`, y el pedido no
 });
 
 describe("si algo cambia mientras anula", () => {
-  /** El `read` de la orden que precede a la anulación: el segundo, porque el primero es el del lote. */
-  const relectura = (t: ReturnType<typeof preparar>, m: string) => m === "read" && t.metodos().includes("read");
+  /** El `read` de la orden que precede a la anulación. */
+  const relectura = (m: string) => m === "read";
   const sinComprobar = (ref: string, cobro = {}) => expect.objectContaining({ severity: "ERROR", alerta: "cobro_por_verificar", motivo: "anulacion_sin_comprobar", ref, ...cobro });
 
   it.each([
@@ -350,7 +396,7 @@ describe("si algo cambia mientras anula", () => {
     const { o } = await t.conQr();
     let puesta = false;
     t.despues.push((m) => {
-      if (m !== "search_read" || puesta || !t.metodos().includes("read") || !t.mqs.pedidos.length) return;
+      if (m !== "search_read" || puesta || !t.mqs.pedidos.length) return;
       puesta = true;
       t.bd["mail.message"].push({ id: 1, model: "sale.order", res_id: o.id, body });
     });
@@ -395,10 +441,27 @@ describe("si algo cambia mientras anula", () => {
     expect(alertas()).toEqual([sinComprobar(o.name)]);
   });
 
+  it("el comprador pide otro QR entre la lista y la lectura del lote: ya no está vencido", async () => {
+    const t = preparar();
+    const { o } = await t.conQr();
+    let listas = 0;
+    let nuevo = "";
+    t.despues.push(async (m) => {
+      if (m !== "search_read" || ++listas !== 1) return;
+      nuevo = (await emitirQr(t.d, (await t.commerce.getOrder(o.name))!)).transactionId;
+      o.write_date = "2026-12-30 10:30:00";
+    });
+    const r = await t.limpiar();
+    expect(r).toMatchObject({ severity: "INFO", pendientes: 0 });
+    expect(r).not.toHaveProperty("anulados");
+    expect(o.state).toBe("draft");
+    expect(t.mqs.cobros.get(nuevo)!.estado).toBe("QR_ACTIVO");
+  });
+
   it("el equipo confirmó el pedido antes de la relectura: no lo anula", async () => {
     const t = preparar();
     const { o } = await t.conQr();
-    t.antes.push((m) => void (relectura(t, m) && (o.state = "sale")));
+    t.antes.push((m) => void (relectura(m) && (o.state = "sale")));
     expect(await t.limpiar()).toMatchObject({ cambiaron: 1 });
     expect(o.state).toBe("sale");
     expect(t.metodos()).not.toContain("action_cancel");
@@ -407,7 +470,7 @@ describe("si algo cambia mientras anula", () => {
   it("el comprador pidió otro QR antes de la relectura: no lo anula", async () => {
     const t = preparar();
     const { o } = await t.conQr();
-    t.antes.push((m) => void (relectura(t, m) && (o.reference = "manejoqr:nuevo")));
+    t.antes.push((m) => void (relectura(m) && (o.reference = "manejoqr:nuevo")));
     expect(await t.limpiar()).toMatchObject({ cambiaron: 1 });
     expect(o.state).toBe("draft");
   });
@@ -496,6 +559,23 @@ describe("tiempo", () => {
       await t.limpiar(() => queda);
     }
     expect(o.state).toBe("cancel");
+  });
+
+  it("reparte los pedidos entre los lotes en un orden distinto cada día", async () => {
+    const t = preparar();
+    for (let i = 0; i < 150; i++) t.pedido({}, null);
+    const leer = vi.spyOn(t.commerce.limpieza, "leer");
+    await t.limpiar();
+    const primero = leer.mock.calls[0][0];
+    expect(primero).toHaveLength(100);
+    expect(Math.max(...primero)).toBeGreaterThan(110);
+  });
+
+  it("si la lista llega a su tope, lo registra", async () => {
+    const t = preparar();
+    for (let i = 0; i < 5001; i++) t.pedido({}, null);
+    await t.limpiar();
+    expect(registros()).toContainEqual(expect.objectContaining({ severity: "WARNING", message: "Hay más pedidos vencidos de los que la limpieza lee en un día" }));
   });
 
   it("lee por lotes de 100 y los recorre todos", async () => {
