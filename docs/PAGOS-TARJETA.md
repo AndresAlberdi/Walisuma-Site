@@ -111,12 +111,12 @@ export type Instruccion =
 
 export interface SolicitudCobro {
   orderRef: string;
-  /** Identificador idempotente del intento, determinista (§4.3). */
-  attemptId: string;
+  /** Transacción vigente de la orden con este proveedor: evita una segunda deuda (§4.2). */
+  intentoVigente?: string;
   amountBob: number;          // calculado por el servidor
   description: string;
   expiresInMinutes: number;
-  returnUrl: string;          // solo muestra «verificando»; no confirma ni lleva el token (§4.8)
+  siteUrl: string;            // de aquí el proveedor arma el aviso y el retorno, sin el token (§4.8)
   customer?: { email: string }; // Libélula lo exige; el QR no (§4.7)
 }
 
@@ -174,7 +174,7 @@ aditivo** y se coordina con la sesión Principal antes de editarlos.
   que con el QR.
 - **Limpieza de órdenes sin pagar** (D6, `docs/HOSTING-WALISUMA.md` §6.3): con tarjeta
   no puede usar los minutos del QR. Debe esperar el fin del día de vencimiento de
-  Libélula y consultar el cobro antes de cancelar la orden.
+  Libélula **y un margen de horas**, y consultar el cobro antes de cancelar (§8, C2).
 - Límite de intentos por orden (como hoy con el QR: 5 cada 10 minutos).
 
 ### 4.3 Idempotencia
@@ -229,7 +229,8 @@ vigente: el dinero quedaría cobrado sin rastro en Odoo. Se propone:
 
 1. Todo pago `paid` verificado que no confirme la orden (no vigente u orden ya
    pagada) se registra como **pago sobrante** con nota en la `sale.order`
-   (proveedor, transacción, monto, fecha) y un log `WARNING`.
+   (proveedor, transacción, monto, fecha) y una alerta. Vale también para una orden
+   **cancelada**. El registro es obligatorio: hoy `nota()` ignora sus fallos (§8, C2).
 2. No se reembolsa automáticamente (decisión de Andrés, §6): el reembolso lo
    inicia una persona con Libélula, porque la API no lo ofrece.
 3. Se reduce la ventana del caso: al pasar a tarjeta se anula el QR vigente, y
@@ -334,15 +335,15 @@ fusionarse sin conectar; **no se conecta** hasta cerrar esta lista.
 
 | # | Severidad | Condición |
 |---|---|---|
-| C1 | HIGH | Impedir que producción use una llave de pruebas (entregaría pedidos sin cobrar) y que otro ambiente use la real. Declarar por ambiente el modo de la llave y su huella SHA-256, y no arrancar si no coinciden. Repetir la compra real mínima en cada rotación |
-| C2 | HIGH | Ningún pago real sin registro: guardar todos los intentos de la orden y no solo el último; registrar con alerta el pago sobrante, también en órdenes canceladas; dejar horas de margen antes de cancelar, porque algunos canales confirman «algunas horas después» (p. 18); y tener la conciliación diaria funcionando |
+| C1 | HIGH | Impedir que producción use una llave de pruebas (entregaría pedidos sin cobrar) y que otro ambiente use la real. Declarar por ambiente el modo de la llave y su huella SHA-256, y no arrancar si no coinciden. Repetir la compra real mínima en cada rotación. Tras rotar, una orden con un intento de la llave anterior no podrá pagar con tarjeta: ofrecer QR o revisión manual |
+| C2 | HIGH | Ningún pago real sin registro: guardar todos los intentos de la orden y no solo el último; registrar con alerta el pago sobrante, también en órdenes canceladas, con escritura **obligatoria** y no de mejor esfuerzo; dejar horas de margen antes de cancelar, porque algunos canales confirman «algunas horas después» (p. 18); y tener la conciliación diaria funcionando |
 | C3 | MEDIUM | Ruta del aviso: verificar la firma antes de cualquier llamada externa, limitar por IP y por intento, confirmar solo con `getStatus`, responder 5xx si la consulta falla y probar el identificador con «/» en la referencia |
-| C4 | MEDIUM | Sondeo: reutilizar unos segundos el estado de cada intento, unir consultas simultáneas, limitar por pedido y cortar las llamadas si Libélula falla |
-| C5 | MEDIUM | Concurrencia: exclusión por orden que sirva entre instancias, para no registrar dos cobros ni confirmar dos veces |
+| C4 | MEDIUM | Sondeo: reutilizar unos segundos el estado de cada intento, unir consultas simultáneas, limitar por pedido y cortar las llamadas si Libélula falla. Fijar un plazo total: crear un cobro hace hasta tres llamadas de 15 s |
+| C5 | MEDIUM | Concurrencia: exclusión por orden que sirva entre instancias, para no registrar dos cobros ni confirmar dos veces. Probar con la llave de pruebas dos registros simultáneos |
 | C6 | MEDIUM | Si al crear un cobro la orden resulta pagada (`YA_PAGADA`), confirmarla con `consultarEstado` y no reemplazar su referencia |
 | C7 | MEDIUM | Repetir la revisión de seguridad sobre el código ya conectado |
 | C8 | LOW | Redirigir con `location.assign` a la URL validada por el servidor: la CSP bloquea formularios hacia otros dominios y no debe ampliarse |
 
 Además, con la llave de pruebas: comprobar el supuesto del §4.3, las contradicciones
-del §2.3 y el vencimiento por día. El control de `https` y de dominios no se relaja si
+del §2.3, el vencimiento por día y cuándo pasa `deuda_expirada` a verdadero. El control de `https` y de dominios no se relaja si
 Libélula responde con `http`: se consulta con ellos.
