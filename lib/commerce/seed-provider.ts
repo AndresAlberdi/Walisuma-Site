@@ -101,11 +101,11 @@ export class SeedCommerceProvider implements CommerceProvider {
   }
 
   async createLead(l: LeadInput): Promise<void> {
-    // Sin CRM en modo semilla: se registra en el log estructurado (sin el mensaje completo).
-    console.info(JSON.stringify({ severity: "INFO", message: "Contacto web recibido (modo semilla)", asunto: l.subject, email: l.email }));
+    // Sin CRM en modo semilla: se registra solo el asunto; sin datos personales (CLAUDE.md).
+    console.info(JSON.stringify({ severity: "INFO", message: "Contacto web recibido (modo semilla)", asunto: l.subject }));
   }
 
   async getExchangeRate(): Promise<ExchangeRate> {
-    return { usdToBob: this.c.EXCHANGE_RATE_USD_BOB, source: "fixed", at: new Date().toISOString() };
+    return { usdToBob: this.c.EXCHANGE_RATE_USD_BOB, source: "fixed", at: new Date().toISOString(), effectiveDate: null, stale: false };
   }
 }

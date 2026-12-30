@@ -3,8 +3,9 @@
 | Versión | Fecha | Cambio |
 |---|---|---|
 | 1.0 | 2026-12-15 | Versión inicial: contrato del proveedor, proveedor simulado y criterios para integrar uno real |
+| 1.1 | 2026-12-29 | Proveedor real elegido: QR del Banco BISA a través de ManejoQRSimple (`PAYMENT_PROVIDER=manejoqr`, §4); preguntas al banco (§5) |
 
-El sitio cobra en **bolivianos** con un **QR interoperable** que el cliente paga desde la aplicación de su banco. El proveedor (banco o pasarela) está **por definir**: el código depende de una interfaz y hoy incluye un proveedor simulado para desarrollo y staging.
+El sitio cobra en **bolivianos** con un **QR interoperable** que el cliente paga desde la aplicación de su banco. El banco de Walisuma es el **Banco BISA**, y el sitio llega a él a través de **ManejoQRSimple** (§4; decisión de Andres del 29/12/2026). El código depende de una interfaz: hay un proveedor simulado para desarrollo y staging y el adaptador de ManejoQRSimple.
 
 ## 1. Contrato
 
@@ -62,3 +63,83 @@ Pasos técnicos:
 4. Registrar en el proveedor la URL del webhook: `https://walisuma.bo/api/pagos/webhook/<proveedor>/`.
 5. Probar en staging contra el sandbox: pago aprobado, QR vencido, QR regenerado, webhook duplicado, webhook con firma inválida (debe responder 401 sin efectos).
 6. Retirar `PAYMENTS_ALLOW_MOCK_IN_PRODUCTION` si se hubiese usado y fijar `PAYMENT_PROVIDER=<proveedor>` en producción.
+
+## 4. Proveedor real: QR del Banco BISA vía ManejoQRSimple (`PAYMENT_PROVIDER=manejoqr`)
+
+**Decisión (Andres, 29/12/2026): opción (a).** El sitio no habla con el banco: llama al contrato para consumidores `/api/v1` de [ManejoQRSimple](https://github.com/segurolotengopy/ManejoQRSimple) (`docs/10-contrato-consumidores.md` de ese repositorio). ManejoQRSimple emite el QR en el banco, lo concilia y lo anula; para Walisuma, el banco será BISA cuando exista su riel (§4.4). Se descartó (b), hablar directo con BISA: dejaba las credenciales del banco en el Cloud Run del sitio y obligaba a reimplementar aquí la conciliación, la anulación con constancia, el cierre diario y la revisión manual.
+
+```
+Navegador ──► walisuma.bo (Cloud Run) ──Bearer──► ManejoQRSimple /api/v1 ──► API QR de BISA
+                     ▲                                   │  (satélite: consulta autenticada,
+                     └──── aviso firmado (HMAC, t=) ─────┘   conciliación, anulación, cierre)
+```
+
+### 4.1 Correspondencia con el contrato
+
+| Sitio (`QrPaymentProvider`) | ManejoQRSimple | Notas |
+|---|---|---|
+| `createQr` | `POST /api/v1/cobros` | `referenciaExterna` = referencia del pedido + `.` + sufijo derivado de `idempotencyKey` (la transacción anterior de la orden, o `inicial`). Dos emisiones simultáneas de la misma orden comparten referencia y ManejoQRSimple devuelve **un solo QR**. Si esa referencia ya terminó sin pago (`ANULADO`, `VENCIDO`, `RECHAZADO`), se emite con otra también determinista (derivada de ese cobro) y no hay un tercer intento. Si tiene un pago, no se emite (409). Si se usó con otro monto (`409 IMPORTE_DISTINTO`, por un cambio de tasa), se emite con una referencia propia del monto; el QR anterior vence solo. `monto` en texto decimal desde centavos. `horasDeVigencia` = minutos del sitio redondeados hacia arriba a horas (mínimo 1). Si la creación no trae la imagen, se pide a `GET /cobros/:id/qr`. Si el sitio no puede usar el QR emitido (monto distinto, sin QR), lo **anula**. |
+| `getStatus` | `GET /api/v1/cobros/:id` | **Fuente de verdad.** No toca al banco: lee el estado que mantiene el satélite. |
+| `cancel` | `GET` y `POST /api/v1/cobros/:id/anular` | Un cobro ya terminado sin pago no se anula: no hace falta y ManejoQRSimple no lo admite. Cualquier 409 (`PAGADO_NO_SE_ANULA`, `PAGO_TARDIO_EN_REVISION`, `TRANSICION_*` en `PAGO_DETECTADO` o `EN_REVISION`) detiene al caso de uso, que **no emite otro QR**. |
+| `parseWebhook` | Aviso `cobro.confirmado` | Cabecera `X-MQS-Firma: t=<s>,v1=<hmac>`; HMAC-SHA256 sobre `<t>.<cuerpo crudo>`, comparación en tiempo constante, tolerancia de 300 s. Es un acelerador: el caso de uso vuelve a consultar `getStatus` antes de confirmar. URL a registrar: `https://walisuma.bo/api/pagos/webhook/manejoqr/`. |
+
+Estados: solo `CONFIRMADO` **con `pago.monto` igual a `cobro.monto`** es `paid`, y en producción (`APP_ENV=production`) nunca un pago del riel `simulado` (el demo de ManejoQRSimple: deja un `ERROR`). Un cobro confirmado por menos (resolución manual en ManejoQRSimple) o sin datos del pago queda `pending` y deja un `WARNING` en el registro: entregar o no lo decide una persona. `VENCIDO` → `expired`; `ANULADO` y `RECHAZADO` → `failed`; `BORRADOR`, `QR_ACTIVO`, `PAGO_DETECTADO` y `EN_REVISION` → `pending`.
+
+### 4.2 Credenciales y configuración
+
+| Variable | Dónde vive | Qué es en ManejoQRSimple |
+|---|---|---|
+| `MANEJOQR_API_URL` | Variable de Cloud Run (`https` obligatorio fuera de local) | URL de su API |
+| `MANEJOQR_API_TOKEN` | Secret Manager del proyecto del sitio | `CONSUMIDOR_TOKEN_WALISUMA` |
+| `PAYMENT_WEBHOOK_SECRET` | Secret Manager del proyecto del sitio | `CONSUMIDOR_AVISO_SECRETO_WALISUMA` |
+| `MANEJOQR_TIMEOUT_MS` | Variable (10 000 por defecto) | — |
+| `MANEJOQR_MAX_QR_POR_HORA` | Variable (40 por defecto, por instancia) | Por debajo de `CONSUMIDOR_MAX_QRS_POR_HORA` (60) |
+
+Las credenciales de BISA viven **solo** en ManejoQRSimple (su archivo de cuenta, fuera de git). En ManejoQRSimple, el consumidor `walisuma` cobra en una única cuenta fija (`CONSUMIDOR_CUENTA_WALISUMA=<alias>`), la de BISA de Walisuma. Tiene además un cupo de QR por hora (60 por defecto).
+
+### 4.3 Disponibilidad y conciliación
+
+- Si ManejoQRSimple no responde, responde 429 o 5xx, o el banco rechaza la emisión, el cliente recibe un 503 con «El cobro con QR no está disponible en este momento». Un 409 recibe un mensaje propio («La orden ya fue pagada» o «El pago anterior está en revisión»). El código del contrato queda en el registro, nunca el token ni la URL. El sitio no reintenta solo: cada intento gasta cupo.
+- **Cupo:** ManejoQRSimple limita las emisiones por hora del consumidor. Para que un visitante no lo agote regenerando QR, el sitio aplica antes un tope propio (`MANEJOQR_MAX_QR_POR_HORA`) en cada instancia. Es en memoria: con varias instancias se multiplica por su número.
+- Conciliación: el estado de cada transacción sale de `GET /api/v1/cobros/:id`. Para un cierre, `GET /api/v1/cobros?desde=&hasta=` (aún no lo usa el sitio). El cierre diario contra el banco y los abonos sin cobro los resuelve ManejoQRSimple.
+- La referencia del pedido viaja como glosa opaca. ManejoQRSimple no recibe datos de la clienta.
+
+### 4.4 Qué falta para usarlo en producción
+
+1. **ManejoQRSimple con riel BISA:**
+   - un adaptador `bisa-gateway` (`QrProvider` + `PaymentWatcher`), con origen `api-bisa`, y su satélite;
+   - que `crearCobro` del contrato tome el proveedor de la cuenta del consumidor: hoy fija `baneco` (`packages/functions/src/api/consumidores.ts`).
+
+   **No se puede escribir hasta tener la especificación de BISA**: esa regla de ManejoQRSimple prohíbe inventar endpoints.
+2. **ManejoQRSimple en producción** (sus decisiones 28 y 29, Cloud Run + Firebase; D3 a D12 pendientes).
+3. Alta del consumidor `walisuma` (token, cuenta y URL/secreto del aviso) y secretos en el Secret Manager del sitio.
+4. Pruebas en staging del §3, paso 5: pago aprobado, vencido, regenerado, aviso duplicado y aviso con firma inválida (401 sin efectos).
+5. Pendientes de la revisión de seguridad del 29/12/2026, con compromiso a 30 días y antes del paso 4:
+   - **(MEDIUM)** un solo visitante puede agotar el tope local (unas 36 emisiones por hora en el checkout y 30 por orden al regenerar), y entonces la instancia deja de cobrar hasta el final de la hora; el tope tampoco se comparte entre instancias. Falta:
+     - un contador compartido;
+     - devolver el mismo QR mientras siga vigente, en vez de emitir otro al regenerar;
+     - un tope persistente de regeneraciones por orden.
+   - **(LOW)** al confirmar, comparar `pago.amountBob` con el monto registrado en `attachPayment` (`lib/checkout/servicio.ts`). Hoy se compara con el monto que ManejoQRSimple informa del cobro.
+
+## 5. Preguntas para el Banco BISA
+
+Las páginas públicas de BISA ([Bisa QR para Empresas](https://www.bisa.com/empresas/bisa-QR), [cobranza en línea SIP](https://www.bisa.com/empresas/QR-bisa/cobranza-en-linea/sip), [PyME](https://www.bisa.com/pyme/corbo-QR-negocios), revisadas el 29/12/2026) solo dicen esto:
+
+- el cobro QR empresarial vive en la **plataforma SIP**;
+- se paga desde cualquier entidad financiera de Bolivia;
+- los fondos están disponibles de inmediato;
+- hay una **«API Key para una integración segura y sencilla a e-commerce»**;
+- para habilitarse se necesita una cuenta activa, un formulario y una solicitud en agencia o con el oficial de negocios.
+
+No hay documentación técnica pública. Preguntas para el oficial de negocios:
+
+1. **Especificación:** manual de la API de SIP (OpenAPI o PDF), versión y ambiente de pruebas (sandbox) con pagos simulados.
+2. **Emisión:** QR **dinámico** con monto fijo en BOB, glosa (referencia del pedido) y vencimiento. ¿Con qué granularidad vence (por hora o por día)? ¿Devuelve la cadena EMV, la imagen o ambas?
+3. **Consulta:** ¿hay consulta del estado de un QR por su identificador? ¿Hay listado de los QR pagados en una fecha, para el cierre diario?
+4. **Anulación:** ¿se puede anular un QR pendiente? ¿Qué responde sobre uno ya pagado o ya anulado?
+5. **Notificación:** ¿hay webhook o *callback* de pago? ¿Cómo se autentica (HMAC, mTLS, token)? ¿Desde qué IP llega y cómo reintenta?
+6. **Autenticación de la API:** ¿solo la API Key, o también usuario y contraseña, OAuth o certificado? ¿Cuánto dura la clave, cómo se rota y se filtra por IP de origen?
+7. **Conciliación:** ¿qué datos trae cada pago (monto, fecha y hora con zona, referencia, banco de origen)? ¿Hay un reporte diario?
+8. **Límites y disponibilidad:** límites de uso por minuto y por día, monto máximo por QR, nivel de servicio y ventanas de mantenimiento.
+9. **Costos:** comisión por transacción y costo de habilitar la API. Sirve para confirmar que el QR no tiene costo.
+10. **Habilitación:** requisitos para Walisuma (tipo de cuenta, contrato, documentos) y plazo. ¿Se pueden habilitar varios usuarios o cajas para separar el sitio de otras cobranzas?

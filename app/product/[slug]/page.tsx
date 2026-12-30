@@ -3,8 +3,10 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { BajoCabecera, EsqueletoGrilla, GrillaProductos, Migas } from "@/components/Bloques";
 import { FichaProducto } from "@/components/producto/FichaProducto";
+import { BotonWhatsapp } from "@/components/Redes";
 import { obtenerCatalogo, tasaCacheada } from "@/lib/commerce";
 import { categoriaPorSlug, productoPorSlug, productosRelacionados } from "@/lib/commerce/catalog";
+import { mensajeProducto } from "@/lib/redes";
 
 const textoPlano = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
@@ -50,8 +52,9 @@ async function Contenido({ params }: { params: PageProps<"/product/[slug]">["par
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <Migas items={[{ href: "/tienda/", etiqueta: "Tienda" }, ...(cat ? [{ href: `/product-category/${cat.slug}/`, etiqueta: cat.name }] : []), { etiqueta: p.name }]} />
       <div className="mt-8">
-        <FichaProducto p={p} tasa={tasa?.usdToBob ?? null} />
+        <FichaProducto p={p} tasa={tasa && !tasa.stale ? tasa.usdToBob : null} />
       </div>
+      <BotonWhatsapp producto mensaje={mensajeProducto(p.name, p.slug)} />
       {relacionados.length > 0 && (
         <section className="mt-24">
           <h2 className="titulo-seccion mb-10">También te puede gustar</h2>

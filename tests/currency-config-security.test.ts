@@ -53,9 +53,24 @@ describe("configuración", () => {
   it("prohíbe el pago simulado en producción y exige el secreto de órdenes", () => {
     expect(() => construirConfig({ APP_ENV: "staging" })).toThrow(/ORDER_TOKEN_SECRET/);
     expect(() => construirConfig({ APP_ENV: "production", ORDER_TOKEN_SECRET: secreto })).toThrow(/simulado/);
-    expect(construirConfig({ APP_ENV: "production", ORDER_TOKEN_SECRET: secreto, PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: "true" }).APP_ENV).toBe(
-      "production",
-    );
+    const odoo = { COMMERCE_PROVIDER: "odoo", ODOO_URL: "https://e.com", ODOO_DB: "d", ODOO_API_KEY: "k".repeat(40) };
+    expect(
+      construirConfig({ APP_ENV: "production", ORDER_TOKEN_SECRET: secreto, PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: "true", ...odoo }).APP_ENV,
+    ).toBe("production");
+  });
+
+  it("prohíbe la tasa fija en producción y valida la antigüedad máxima de la tasa", () => {
+    const prod = { APP_ENV: "production", ORDER_TOKEN_SECRET: secreto, PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: "true" };
+    const odoo = { COMMERCE_PROVIDER: "odoo", ODOO_URL: "https://e.com", ODOO_DB: "d", ODOO_API_KEY: "k".repeat(40) };
+    expect(() => construirConfig(prod)).toThrow(/tasa fija está prohibida/);
+    expect(() => construirConfig({ ...prod, ...odoo, EXCHANGE_RATE_SOURCE: "fixed" })).toThrow(/EXCHANGE_RATE_SOURCE/);
+    expect(construirConfig({ ...prod, ...odoo }).exchangeRateSource).toBe("odoo");
+    // Fuera de producción la tasa fija sigue disponible (staging con catálogo semilla).
+    expect(construirConfig({ APP_ENV: "staging", ORDER_TOKEN_SECRET: secreto }).exchangeRateSource).toBe("fixed");
+    expect(construirConfig({}).EXCHANGE_RATE_MAX_AGE_DAYS).toBe(4);
+    expect(construirConfig({ EXCHANGE_RATE_MAX_AGE_DAYS: "7" }).EXCHANGE_RATE_MAX_AGE_DAYS).toBe(7);
+    expect(() => construirConfig({ EXCHANGE_RATE_MAX_AGE_DAYS: "30" })).toThrow(/EXCHANGE_RATE_MAX_AGE_DAYS/);
+    expect(() => construirConfig({ EXCHANGE_RATE_MAX_AGE_DAYS: "-1" })).toThrow(/EXCHANGE_RATE_MAX_AGE_DAYS/);
   });
 
   it("valida SHIPPING_METHODS", () => {
@@ -67,12 +82,44 @@ describe("configuración", () => {
 
 describe("seguridad", () => {
   it("firma y verifica el token de orden", () => {
-    const t = tokenOrden("S00012", "secreto-de-prueba");
-    expect(t).toHaveLength(32);
+    const t = tokenOrden("S00012", "secreto-de-prueba", { diasVigencia: 30 });
+    expect(t).toMatch(/^v2\.[0-9a-z]+\.[A-Za-z0-9_-]{32}$/);
     expect(tokenOrdenValido("S00012", t, "secreto-de-prueba")).toBe(true);
     expect(tokenOrdenValido("S00013", t, "secreto-de-prueba")).toBe(false);
     expect(tokenOrdenValido("S00012", null, "secreto-de-prueba")).toBe(false);
-    expect(tokenOrdenValido("S00012", t.replace(/.$/, "A"), "otro")).toBe(false);
+    expect(tokenOrdenValido("S00012", t, "otro")).toBe(false);
+    expect(tokenOrdenValido("S00012", t.replace(/.$/, t.endsWith("A") ? "B" : "A"), "secreto-de-prueba")).toBe(false);
+  });
+
+  it("el token de orden vence y su vencimiento no se puede alargar", () => {
+    const ahora = Date.UTC(2026, 11, 30);
+    const t = tokenOrden("S00012", "s", { diasVigencia: 30, ahora });
+    const dia = 86_400_000;
+    expect(tokenOrdenValido("S00012", t, "s", ahora + 30 * dia)).toBe(true);
+    expect(tokenOrdenValido("S00012", t, "s", ahora + 30 * dia + 1000)).toBe(false);
+    // Cambiar el vencimiento invalida la firma.
+    const [v, vence, f] = t.split(".");
+    const alargado = `${v}.${(parseInt(vence, 36) + 365 * 86_400).toString(36)}.${f}`;
+    expect(tokenOrdenValido("S00012", alargado, "s", ahora)).toBe(false);
+    expect(() => tokenOrden("S00012", "s", { diasVigencia: 0 })).toThrow(RangeError);
+    // Otro prefijo de versión con la misma firma no vale.
+    expect(tokenOrdenValido("S00012", t.replace(/^v2\./, "v3."), "s", ahora)).toBe(false);
+  });
+
+  it("rechaza los tokens v1 sin vencimiento y los mal formados", async () => {
+    const { createHmac } = await import("node:crypto");
+    const v1 = createHmac("sha256", "s").update("orden:S00012").digest("base64url").slice(0, 32);
+    expect(tokenOrdenValido("S00012", v1, "s")).toBe(false);
+    for (const t of ["", "v2", "v2..", "v2.zz.", "v1.abc.".padEnd(39, "x"), `v2.${"z".repeat(11)}.${"x".repeat(32)}`, `v2.abc.${"x".repeat(31)}`, "v2.ABC." + "x".repeat(32), "x".repeat(65)]) {
+      expect(tokenOrdenValido("S00012", t, "s")).toBe(false);
+    }
+  });
+
+  it("ORDER_TOKEN_TTL_DAYS tiene 30 días por defecto y un rango acotado", () => {
+    expect(construirConfig({}).ORDER_TOKEN_TTL_DAYS).toBe(30);
+    expect(construirConfig({ ORDER_TOKEN_TTL_DAYS: "7" }).ORDER_TOKEN_TTL_DAYS).toBe(7);
+    expect(() => construirConfig({ ORDER_TOKEN_TTL_DAYS: "0" })).toThrow(/ORDER_TOKEN_TTL_DAYS/);
+    expect(() => construirConfig({ ORDER_TOKEN_TTL_DAYS: "366" })).toThrow(/ORDER_TOKEN_TTL_DAYS/);
   });
 
   it("limita solicitudes por ventana", () => {

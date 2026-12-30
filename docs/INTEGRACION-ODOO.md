@@ -3,6 +3,7 @@
 | Versión | Fecha | Cambio |
 |---|---|---|
 | 1.0 | 2026-12-15 | Versión inicial: configuración de Odoo, usuario técnico, carga del catálogo y conexión del sitio |
+| 1.1 | 2026-12-29 | §2.2: tipo de cambio oficial (TCO) del BCB con el módulo `walisuma_bcb_rate`, vigencia y bloqueo del cobro con tasa vencida; §8: verificaciones pendientes contra el Odoo real |
 
 El sitio trata a Odoo como **fuente de verdad** de catálogo, precios, stock, clientes y pedidos. Mientras Odoo no esté desplegado, el sitio funciona con el catálogo semilla (`COMMERCE_PROVIDER=seed`). Esta guía lleva de un Odoo recién instalado a un sitio conectado; los pasos marcados con ⚠️ requieren una decisión o un dato del propietario.
 
@@ -30,8 +31,8 @@ Odoo anunció el retiro de XML-RPC/JSON-RPC externos en favor de JSON-2 (verific
 
 ### 2.2 Monedas y listas de precios
 
-1. *Contabilidad/Facturación → Configuración → Monedas:* active **USD** y **BOB**. La moneda de la compañía suele ser BOB.
-2. Cargue la tasa del día de USD (manual o con el servicio automático de tasas). El sitio calcula BOB por USD como `rate(BOB) / rate(USD)`; con `EXCHANGE_RATE_SOURCE=fixed` usa `EXCHANGE_RATE_USD_BOB` (6,96 por defecto).
+1. *Contabilidad/Facturación → Configuración → Monedas:* active **USD** y **BOB**. La moneda de la compañía debe ser **BOB** (⚠️ confirmar con Walisuma): así la tasa la lleva el USD.
+2. Instale el módulo **`walisuma_bcb_rate`** (repositorio privado `walisuma-odoo-addons`), que carga cada día el tipo de cambio oficial del BCB como tasa del USD (§2.2.1). El sitio calcula BOB por USD como `rate(BOB) / rate(USD)`; con `EXCHANGE_RATE_SOURCE=fixed` usa `EXCHANGE_RATE_USD_BOB`, **prohibido en producción**.
 3. *Ventas → Configuración → Ajustes:* active **Listas de precios**.
 4. Cree la lista **«Web USD»** en moneda USD. Anote su id (URL del registro): es `ODOO_PRICELIST_ID`.
 
@@ -41,6 +42,38 @@ Precio de cada variante en el sitio, en orden:
 3. Precio de venta (`lst_price`) convertido a USD con la tasa de Odoo.
 
 Solo cuentan los ítems vigentes (fechas) con cantidad mínima ≤ 1.
+
+#### 2.2.1 Tipo de cambio oficial del BCB
+
+**Fuente (verificada el 29/12/2026 en www.bcb.gob.bo).** Desde la unificación cambiaria de noviembre de 2025 el BCB opera un régimen de tipo de cambio flexible y publica **un único Tipo de Cambio Oficial (TCO)** del dólar: la mediana ponderada por monto de las compras de USD de los bancos con sus clientes. Ya **no hay cotización oficial de compra y de venta**; el «valor referencial de venta» solo rigió entre el 1/12/2025 y el 26/6/2026. Decisión del propietario: se cobra con el **TCO, sin margen**.
+
+| Aspecto | Comportamiento observado |
+|---|---|
+| Publicación | El TCO con **vigencia** el día D se publica la tarde del día D−1 (**fecha de corte**). El 29/12 a las 18:30 ya estaba el del 30/12 |
+| Días | Una tabla por día hábil (número correlativo, p. ej. «244-26»). Fines de semana y feriados rige el último TCO |
+| Variación | Flotante: 11,69 → 11,80 entre dos días hábiles (≈ 1 %). Un valor fijo como 6,96 cobra mal |
+| Formato | Sin API ni servicio web. HTML de la tabla del día: `/librerias/indicadores/otras/otras_imprimir.php?qdd=DD&qmm=MM&qaa=AAAA` (también `otras_imprimir2XLS.php` y `otras_imprimirODS.php`); resumen: `/bcb_tco_publico_ultima_cotizacion.php`. Separador decimal: punto en la tabla, coma en el resumen |
+| Trampa | Una fecha sin tabla (feriado, fin de semana) **devuelve la siguiente tabla disponible**, y una futura sin publicar responde «No existen datos registrados»: hay que validar la fecha de la tabla devuelta |
+| Uso automatizado | `robots.txt` no restringe esas rutas y pide `Crawl-delay: 10` |
+
+**Módulo de Odoo `walisuma_bcb_rate`** (repositorio propio, privado):
+
+| Pieza | Diseño |
+|---|---|
+| Cron | Dos veces al día (19:30 y 07:30, hora de La Paz). Pide la tabla de **mañana** y la de **hoy**, valida que la fecha de la tabla coincida con la pedida y escribe o actualiza `res.currency.rate` del USD con `name = fecha de vigencia` y `inverse_company_rate = TCO`. Idempotente |
+| Validación | TCO entre 1 y 100, variación diaria ≤ 10 % respecto de la última tasa (si no, no escribe y alerta), número de tabla registrado |
+| Respaldo | Si el BCB no responde, **no inventa una tasa**: Odoo sigue con la última (rige fines de semana) y el sitio aplica su regla de vigencia. Carga manual posible desde *Monedas* |
+| Alerta | Desde el primer fallo: actividad para el grupo «Tipo de cambio BCB» y registro con nivel de error; el estado de la última sincronización queda visible en Ajustes |
+| Trazabilidad | En la tasa: origen (`bcb` / `manual`), número de tabla del BCB y momento de la descarga |
+
+**Lectura desde el sitio.** `getExchangeRate()` toma **valor y fecha de vigencia del mismo registro**: la última `res.currency.rate` de USD (y de BOB, si la tiene) con `name ≤ hoy` en hora de Bolivia (UTC−4); con `ODOO_COMPANY_ID`, solo de esa compañía o compartidas. No usa el campo calculado `res.currency.rate`, que Odoo evalúa con la fecha y la compañía del usuario técnico: con su zona en UTC, entre las 20:00 y las 24:00 de La Paz ya devolvería el TCO de mañana. Si USD y BOB tienen tasas, la fecha informada es la más antigua. Requiere que `name` sea un campo fecha (Odoo 13 o superior). Caché de 10 minutos (hasta ~11 con la revalidación) para los montos referenciales que se muestran: en ese lapso la interfaz puede mostrar u ocultar el aproximado en BOB con un estado anterior, pero el cobro consulta la tasa sin caché y es el servidor el que lo rechaza.
+
+| Antigüedad de la tasa | Sitio |
+|---|---|
+| ≤ `EXCHANGE_RATE_MAX_AGE_DAYS` (4 por defecto: cubre un fin de semana largo con feriado) | Muestra el aproximado en BOB y cobra con esa tasa; el QR, la nota del pedido y la página de pago informan la tasa y su fecha de vigencia |
+| Mayor, o sin tasas | **No crea el pedido ni emite QR** (HTTP 503 con un mensaje para el cliente), oculta los montos en BOB y deja en el registro `Tipo de cambio de Odoo vencido` |
+
+> Cada proveedor de pago (tarjetas con Libélula, QR del Banco BISA) recibe el monto en BOB ya calculado por `montoEnBob()` con esta tasa: ningún proveedor debe convertir por su cuenta.
 
 ### 2.3 Producto de envío (opcional)
 
@@ -143,4 +176,20 @@ Automatizarlo desde Odoo requiere una acción que envíe la cabecera `Authorizat
 | `OdooError 403` / `AccessError` | Faltan permisos al usuario `web@` (sección 2.4) |
 | Productos sin precio | La variante no tiene ítem en la lista USD y la tasa USD no está cargada |
 | Faltan productos | No publicados, fuera de `ODOO_CATEGORY_ROOT_ID` o, con `ODOO_TRACK_STOCK=true`, sin stock |
-| «No hay tasas USD y BOB en Odoo» | Moneda inactiva o sin tasa; o use `EXCHANGE_RATE_SOURCE=fixed` |
+| «No hay tasas USD y BOB en Odoo» | Moneda inactiva o sin tasa (fuera de producción se puede usar `EXCHANGE_RATE_SOURCE=fixed`) |
+| El pago responde «no podemos cobrar en bolivianos» y el registro dice `Tipo de cambio de Odoo vencido` | El cron de `walisuma_bcb_rate` no cargó el TCO en más de `EXCHANGE_RATE_MAX_AGE_DAYS` días: revise la alerta en Odoo o cargue la tasa a mano |
+
+## 8. Verificaciones pendientes contra el Odoo real
+
+El Odoo de Walisuma aún no está desplegado (29/12/2026): todo lo anterior está probado solo con el Odoo simulado (`tests/odoo-falso.ts`). Al desplegarlo, y con autorización del propietario, se verifica:
+
+| # | Verificación | Cómo | Riesgo si falla |
+|---|---|---|---|
+| 1 | Versión, edición y protocolo | *Ajustes → Acerca de*; `json2` con 19 o superior | El cliente usa un transporte que no existe |
+| 2 | Moneda de la compañía BOB, USD activa, lista «Web USD» en USD | §2.2 | Precios convertidos dos veces o sin precio |
+| 3 | Permisos del usuario `web@`: lectura de `res.currency`, `res.currency.rate`, productos, listas de precios y stock; creación de `res.partner`, `sale.order`, `crm.lead`; `action_confirm` y `message_post` en `sale.order` | Simulación con `npm run cargar:odoo` (solo lee) y una compra de prueba en staging | `AccessError` en la compra o en la tasa |
+| 4 | Campos que lee el sitio (`lst_price`, `qty_available`, `public_categ_ids`, `is_published`, `product_template_image_ids`, `inverse_company_rate`) | Consulta `fields_get` con el usuario `web@` | Catálogo vacío o incompleto |
+| 5 | Carga del catálogo | `npm run cargar:odoo` (simulación) y revisión de advertencias; `--aplicar` solo con autorización | Duplicados o variantes archivadas |
+| 6 | Pedido: total de Odoo igual a la cotización web (impuestos incluidos o no) | Compra de prueba; el registro avisa si difieren | Se cobra un monto distinto del mostrado |
+| 7 | Stock e imágenes | `ODOO_TRACK_STOCK=true`, `ODOO_EXTRA_IMAGES=true` y revisión visual de la tienda | Se venden productos agotados o faltan fotos |
+| 8 | `walisuma_bcb_rate` | Ejecutar el cron a mano y comparar con la tabla del día del BCB | Cobro con una tasa vencida o equivocada |
