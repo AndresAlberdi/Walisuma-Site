@@ -14,7 +14,7 @@ export const POST = manejar(async (req: Request) => {
   return json(
     {
       ref: orden.ref,
-      token: tokenOrden(orden.ref, getConfig().orderTokenSecret),
+      token: tokenOrden(orden.ref, getConfig().orderTokenSecret, { diasVigencia: getConfig().ORDER_TOKEN_TTL_DAYS }),
       total: orden.total,
       currency: orden.currency,
       qr,
