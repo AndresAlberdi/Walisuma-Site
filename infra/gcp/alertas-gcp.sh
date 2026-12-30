@@ -2,7 +2,7 @@
 # ==============================================================================
 # alertas-gcp.sh — Alertas de pagos y tarea diaria de walisuma.bo
 # ==============================================================================
-# Versión: 1.0 | Fecha: 2026-12-30
+# Versión: 1.1 | Fecha: 2026-12-30
 #
 # Por omisión SOLO SIMULA. Trabaja por piezas, porque cada una se autoriza aparte:
 #   alertas    Canales de correo, métrica `walisuma_aviso_pago_fallido` y cuatro políticas
@@ -41,7 +41,7 @@
 # ==============================================================================
 set -euo pipefail
 
-SCRIPT_VERSION="1.0"
+SCRIPT_VERSION="1.1"
 PROYECTO="" AMBIENTE="" PIEZA="" REGION="us-east1" SERVICIO="walisuma-site"
 CORREOS="" VIGILANTE="" RENOVAR=0 DESHACER=0 SIMULAR=1 SI=0
 METRICA="walisuma_aviso_pago_fallido"
@@ -269,8 +269,14 @@ P = {
  "prueba-semanal": ("Prueba semanal de las alertas", "Control automático. No requiere ninguna acción.",
     {"displayName": "Prueba semanal", "conditionMatchedLog": {"filter": filtro + '"pago_revisar" AND jsonPayload.motivo="prueba_semanal"'}}, "300s"),
  "cobro-por-verificar": ("Cobro por verificar",
-    "Un pedido tiene un cobro de un proveedor que ya no está configurado. **No prueba que haya dinero.**\n\n" + datos +
-    "\n\n**Qué hacer:** verifique la transacción con ese proveedor. Se avisa como máximo una vez por hora: puede haber otros pedidos en el registro.",
+    "El sitio no pudo comprobar si un pedido se pagó. **No prueba que haya dinero.**\n\n" + datos + "\n\n**Qué hacer, según el motivo:**\n\n"
+    "- `anulacion_sin_comprobar`: la limpieza diaria anuló el pedido por falta de pago, o intentó anularlo, y después no pudo comprobar el pago. "
+    "Abra el pedido en Odoo y vea si quedó anulado. Busque en el proveedor de pago cada transacción que aparezca en sus notas. "
+    "Si alguna está pagada, confirme el pedido o devuelva el dinero. Si ninguna lo está, no hay nada más que hacer.\n"
+    "- `proveedor_no_configurado`: el cliente pidió otro QR, pero su cobro anterior es de un proveedor que el sitio ya no usa. "
+    "Busque la transacción en ese proveedor. Si está pagada, confirme el pedido en Odoo. Si no, contacte al cliente: el sitio no le deja pagar ese pedido.\n\n"
+    "**Puede haber más pedidos:** se avisa como máximo una vez por hora y el correo muestra uno solo. Para verlos todos, busque "
+    "`cobro_por_verificar` en el Explorador de registros de Google Cloud.",
     registro("cobro_por_verificar"), "3600s"),
  "aviso-pago-fallido": ("Avisos de pago que fallan",
     "En 30 minutos fallaron 4 o más avisos de pago válidos. Suele ser Odoo o el proveedor caído.\n\n"
