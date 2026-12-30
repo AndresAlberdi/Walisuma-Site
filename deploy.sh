@@ -2,7 +2,7 @@
 # ==============================================================================
 # deploy.sh v2 — Despliegue manual gobernado por el estándar DevSecOps
 # ==============================================================================
-# Versión: 2.5 | Fecha: 2026-12-15
+# Versión: 2.9 | Fecha: 2026-12-30
 # Documentos relacionados: 00-gobernanza/01-politica-cicd-devsecops.md,
 #   00-gobernanza/02-flujo-git-y-versionado.md, 01-seguridad/05-checklist-pase-a-produccion.md,
 #   02-pipelines/README.md, 03-scripts/security-local.sh
@@ -34,6 +34,9 @@
 #   - Las imágenes se despliegan por digest (sha256), nunca por etiqueta mutable,
 #     y se publican SIEMPRE en el registro del proyecto de staging (producción
 #     despliega por digest la misma imagen, igual que los workflows).
+#   - Límite: no soporta `ambientes.production.copiar_imagen` (copia de la imagen y
+#     su firma al registro de producción), que solo aplica ci-multicloud.yml. Con esa
+#     clave, este script igualmente despliega producción desde el registro de staging.
 #   - Verificación de salud contra HEALTH_PATH (/health) con reintentos y
 #     registro en .deploy-log/.
 #   - Nunca hace push a main: los cambios de registro van en una rama
@@ -57,16 +60,17 @@ set -Eeuo pipefail
 # ------------------------------------------------------------------------------
 # Constantes y estado global
 # ------------------------------------------------------------------------------
-readonly SCRIPT_VERSION="2.5"
+readonly SCRIPT_VERSION="2.9"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly MANIFIESTO=".devsecops.yml"
 readonly DEPLOY_LOG_DIR=".deploy-log"
 readonly TOTAL_FASES=7
-# Versión exacta de firebase-tools a usar con npx cuando no hay una instalación
-# global (fijada para evitar regresiones, p. ej. la de 15.22.2, jun-2026);
-# ajuste FIREBASE_TOOLS_VERSION en el entorno si necesita otra.
+# Versión exacta de firebase-tools (fijada para evitar regresiones, p. ej. la de
+# 15.22.2, jun-2026). Debe coincidir con .github/herramientas-node/firebase-tools.json,
+# desde cuyo lockfile se instala (02-pipelines/README.md §8.2).
 FIREBASE_TOOLS_VERSION="${FIREBASE_TOOLS_VERSION:-15.28.1}"
+FIREBASE_BIN="" # la fija preparar_firebase_tools
 # Health check unificado del estándar: HEALTH_PATH (/health), 10 intentos,
 # 15 segundos entre intentos (mismos valores que post-despliegue en CI).
 HEALTH_PATH="${HEALTH_PATH:-/health}"
@@ -503,7 +507,7 @@ fase_verificacion_previa() {
       python) requiere_comando python3 "stack python" ;;
     esac
     case "$C_PROVEEDOR" in
-      firebase) command -v firebase >/dev/null 2>&1 || requiere_comando npx "para firebase-tools" ;;
+      firebase) verificar_firebase_tools ;;
       cloudrun) requiere_comando gcloud "proveedor cloudrun"; requiere_comando docker "proveedor cloudrun" ;;
       ecs)      requiere_comando aws "proveedor ecs"; requiere_comando docker "proveedor ecs"
                 [[ -n "$C_CLUSTER" ]] || die 3 "Componente '$C_NOMBRE' (ecs): falta 'cluster' en el manifiesto o ECS_CLUSTER" ;;
@@ -760,12 +764,89 @@ fase_construccion() {
 # ------------------------------------------------------------------------------
 # [5/7] Despliegue por proveedor
 # ------------------------------------------------------------------------------
-firebase_cmd() {
-  if command -v firebase >/dev/null 2>&1; then
-    firebase "$@"
-  else
-    npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" "$@"
+raiz_repo() {
+  git rev-parse --show-toplevel 2>/dev/null || pwd
+}
+
+# Criterio único de la verificación previa y de preparar_firebase_tools: con la carpeta
+# .github/herramientas-node/ hacen falta sus dos archivos, la versión esperada y npm;
+# sin ella, un firebase en el PATH.
+verificar_firebase_tools() {
+  local fuente fijada
+  fuente="$(raiz_repo)/.github/herramientas-node"
+  if [[ ! -d "$fuente" ]]; then
+    command -v firebase >/dev/null 2>&1 \
+      || die 3 "Falta firebase-tools: copie .github/herramientas-node/ del estándar (bootstrap-repo.sh) o instale firebase-tools ${FIREBASE_TOOLS_VERSION}."
+    return 0
   fi
+  [[ -f "$fuente/firebase-tools.json" && -f "$fuente/firebase-tools.lock.json" ]] \
+    || die 3 "Faltan firebase-tools.json o firebase-tools.lock.json en .github/herramientas-node/ (bootstrap-repo.sh los copia)."
+  fijada="$(sed -n 's/.*"firebase-tools": *"\([^"]*\)".*/\1/p' "$fuente/firebase-tools.json")"
+  [[ "$fijada" == "$FIREBASE_TOOLS_VERSION" ]] \
+    || die 3 ".github/herramientas-node/firebase-tools.json fija firebase-tools «${fijada}» y se esperaba ${FIREBASE_TOOLS_VERSION}."
+  command -v npm >/dev/null 2>&1 || die 3 "Falta npm para instalar firebase-tools desde el lockfile."
+}
+
+# Deja en FIREBASE_BIN el firebase que se va a usar. Con el lockfile del estándar en
+# .github/herramientas-node/ se instala una sola vez, sin scripts, en el directorio de
+# datos del usuario (un directorio por lockfile). Sin él se usa el firebase del PATH.
+# Nunca se descarga con npx.
+preparar_firebase_tools() {
+  [[ -z "$FIREBASE_BIN" ]] || return 0
+  local fuente json lock datos huella destino instalada mascara
+  verificar_firebase_tools
+  fuente="$(raiz_repo)/.github/herramientas-node"
+  if [[ ! -d "$fuente" ]]; then
+    FIREBASE_BIN="$(command -v firebase)"
+    log_warn "No existe .github/herramientas-node/: se usa el firebase del PATH ($FIREBASE_BIN), sin la integridad del lockfile."
+    return 0
+  fi
+  json="$fuente/firebase-tools.json"
+  lock="$fuente/firebase-tools.lock.json"
+  datos="${XDG_DATA_HOME:-$HOME/.local/share}"
+  [[ "$datos" == /* ]] || die 3 "XDG_DATA_HOME debe ser una ruta absoluta."
+  if command -v sha256sum >/dev/null 2>&1; then
+    huella="$(sha256sum < "$lock" | cut -c1-16)"
+  else
+    huella="$(shasum -a 256 < "$lock" | cut -c1-16)"
+  fi
+  destino="$datos/deploy-sh/firebase-tools/$huella"
+  # Las carpetas de arriba, si existen, también deben ser propias y sin escritura de
+  # grupo ni de otros: si no, otro usuario podría cambiar destino entre la comprobación y el uso.
+  local arriba
+  for arriba in "$datos/deploy-sh" "$datos/deploy-sh/firebase-tools"; do
+    [[ -e "$arriba" ]] || continue
+    if [[ ! -O "$arriba" || -L "$arriba" ]] \
+       || [[ -n "$(find "$arriba" -maxdepth 0 \( -perm -020 -o -perm -002 \))" ]]; then
+      die 3 "$arriba no es propio o tiene escritura de grupo u otros: no se instala firebase-tools ahí."
+    fi
+  done
+  # Se reutiliza solo lo propio y sin escritura de grupo ni de otros: ese binario
+  # correrá con las credenciales de quien despliega.
+  if [[ ! -f "$destino/.instalado" || ! -O "$destino" ]] \
+     || [[ -n "$(find "$destino" -maxdepth 0 \( -perm -020 -o -perm -002 \))" ]] \
+     || ! cmp -s "$lock" "$destino/package-lock.json"; then
+    log_info "Instalando firebase-tools ${FIREBASE_TOOLS_VERSION} desde el lockfile en $destino"
+    rm -rf "$destino" || die 3 "No se pudo borrar $destino."
+    mascara="$(umask)"
+    umask 077
+    mkdir -p "$destino"
+    cp "$json" "$destino/package.json"
+    cp "$lock" "$destino/package-lock.json"
+    npm ci --prefix "$destino" --ignore-scripts --no-audit --no-fund --loglevel=error \
+      || die 3 "npm ci de firebase-tools falló."
+    : > "$destino/.instalado"
+    umask "$mascara"
+  fi
+  instalada="$("$destino/node_modules/.bin/firebase" --version)" || instalada=""
+  [[ "$instalada" == "$FIREBASE_TOOLS_VERSION" ]] \
+    || die 3 "firebase --version dice «${instalada}» y se esperaba ${FIREBASE_TOOLS_VERSION}; borre $destino y repita."
+  FIREBASE_BIN="$destino/node_modules/.bin/firebase"
+}
+
+firebase_cmd() {
+  preparar_firebase_tools
+  "$FIREBASE_BIN" "$@"
 }
 
 digest_de_imagen() {
@@ -792,6 +873,8 @@ desplegar_firebase() {
     printf '%s[DRY-RUN]%s firebase deploy --only %s --project %s --non-interactive\n' "$C_AMARILLO" "$C_RESET" "$objetivos" "$C_PROYECTO"
     return 0
   fi
+  # En este shell y no dentro de los subshells: un fallo detiene el despliegue.
+  preparar_firebase_tools
   ( cd "$C_RUTA" && firebase_cmd hosting:channel:create previa --project "$C_PROYECTO" ) >/dev/null 2>&1 || true
   if ! ( cd "$C_RUTA" && firebase_cmd hosting:clone "${C_PROYECTO}:live" "${C_PROYECTO}:previa" ); then
     log_warn "No se pudo copiar live → previa (¿primer despliegue, o el sitio '$C_PROYECTO' todavía no existe?); no habrá canal de rollback para esta versión."

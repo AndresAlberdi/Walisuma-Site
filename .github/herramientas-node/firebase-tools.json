@@ -1,0 +1,10 @@
+{
+  "name": "herramienta-firebase-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Versión: 1.0 | Fecha: 2026-12-30 | Origen: 02-pipelines/config/herramientas-node/firebase-tools/ del estándar SeguridadGeneral; destino: .github/herramientas-node/firebase-tools.json y firebase-tools.lock.json. No se edita a mano: se regenera con generar.sh.",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "firebase-tools": "15.28.1"
+  }
+}

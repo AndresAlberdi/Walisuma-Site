@@ -1,6 +1,6 @@
 # =============================================================================
 # _reusable-security.yml — Fase 2 "seguridad-estatica" (workflow reutilizable)
-# Versión: 2.28 | Fecha: 2026-12-29
+# Versión: 2.29 | Fecha: 2026-12-30
 # -----------------------------------------------------------------------------
 # Propósito: concentrar en un solo lugar todas las comprobaciones de seguridad
 # estática que corren en TODOS los modos (A público, B privado con licencias,
@@ -68,7 +68,7 @@ on:
         default: ''
       solo_docs:
         description: >-
-          true = el PR solo cambia documentación (*.md, docs/**; lo calcula preparar del ci-*.yml).
+          true = el PR solo cambia documentación (*.md e imágenes bajo docs/; lo calcula preparar del ci-*.yml).
           Salta escaneres y snyk solo en pull_request; preparar y Gitleaks corren siempre
         type: boolean
         default: false
