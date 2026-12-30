@@ -336,6 +336,57 @@ describe("otros QR del mismo pedido", () => {
     expect(t.mqs.cobros.get(vigente)!.estado).toBe("QR_ACTIVO");
   });
 
+  describe.each(["anterior", "vigente"] as const)("el QR %s figura vencido", (cual) => {
+    const conVencido = async () => {
+      const r = await conDosQr();
+      r.t.mqs.cobros.get(r[cual])!.estado = "VENCIDO";
+      return { ...r, tx: r[cual] };
+    };
+
+    it("sin pago: lo verifica con el banco y anula el pedido", async () => {
+      const { t, o, tx } = await conVencido();
+      expect(await t.limpiar()).toMatchObject({ anulados: 1 });
+      expect(t.mqs.cobros.get(tx)!.estado).toBe("ANULADO");
+      expect(o.state).toBe("cancel");
+    });
+
+    it("pagado tarde: lo anota y avisa ese mismo día, una sola vez, y no anula el pedido", async () => {
+      const { t, o, tx } = await conVencido();
+      t.mqs.pagosTardios.add(tx);
+      for (let dia = 1; dia <= 2; dia++) {
+        expect(await t.limpiar()).toMatchObject({ por_revisar: 1 });
+        expect(alertas()).toHaveLength(dia === 1 ? 1 : 0);
+        if (dia === 1) expect(alertas()[0]).toMatchObject({ alerta: "pago_revisar", motivo: cual === "vigente" ? "monto_distinto" : "no_vigente", ref: o.name, tx });
+        expect(t.notas(o.id).filter((n) => n.startsWith("REVISAR"))).toHaveLength(1);
+        lineas.length = 0;
+      }
+      expect(o.state).toBe("draft");
+    });
+
+    it("al anularlo no responde y tampoco se puede releer: no anula el pedido y lo cuenta", async () => {
+      const { t, o, tx } = await conVencido();
+      const cancelar = t.d.payments.cancel!.bind(t.d.payments);
+      t.d.payments.cancel = async (x) => {
+        if (x !== tx) return cancelar(x);
+        t.mqs.falla = "red";
+        throw new Error("el banco no responde");
+      };
+      expect(await t.limpiar()).toMatchObject({ con_error: 1 });
+      expect(o.state).toBe("draft");
+      expect(alertas()).toEqual([]);
+    });
+
+    it("el banco no responde: ese día no anula el pedido, y al siguiente sí", async () => {
+      const { t, o, tx } = await conVencido();
+      t.mqs.anulacionFalla.set(tx, { status: 503, codigo: "SERVICIO_NO_DISPONIBLE" });
+      expect(await t.limpiar()).toMatchObject({ con_error: 1 });
+      expect(o.state).toBe("draft");
+      t.mqs.anulacionFalla.clear();
+      lineas.length = 0;
+      expect(await t.limpiar()).toMatchObject({ anulados: 1 });
+    });
+  });
+
   it("una nota que nombra el QR de otro pedido no lo cierra", async () => {
     const t = preparar();
     const { o } = await t.conQr();
@@ -440,12 +491,21 @@ describe("si algo cambia mientras anula", () => {
     expect(alertas()).toEqual([sinComprobar(o.name, { proveedor: "manejoqr", tx })]);
   });
 
-  it("el cobro pasa a revisión justo al anular: avisa que no se pudo comprobar", async () => {
+  it("el banco detecta un pago aún sin conciliar justo al anular: avisa que no se pudo comprobar", async () => {
+    const t = preparar();
+    const { o, tx } = await t.conQr();
+    t.despues.push((m) => void (m === "action_cancel" && (t.mqs.cobros.get(tx)!.estado = "PAGO_DETECTADO")));
+    expect(await t.limpiar()).toMatchObject({ sin_comprobar: 1 });
+    expect(alertas()).toEqual([sinComprobar(o.name, { tx })]);
+  });
+
+  it("el cobro pasa a revisión justo al anular: anota el pago y avisa `pago_revisar`", async () => {
     const t = preparar();
     const { o, tx } = await t.conQr();
     t.despues.push((m) => void (m === "action_cancel" && (t.mqs.cobros.get(tx)!.estado = "EN_REVISION")));
-    expect(await t.limpiar()).toMatchObject({ sin_comprobar: 1 });
-    expect(alertas()).toEqual([sinComprobar(o.name, { tx })]);
+    expect(await t.limpiar()).toMatchObject({ anulados: 1 });
+    expect(alertas()).toEqual([expect.objectContaining({ alerta: "pago_revisar", motivo: "orden_anulada", ref: o.name, tx })]);
+    expect(t.notas(o.id).filter((n) => n.startsWith("REVISAR"))).toHaveLength(1);
   });
 
   it("el comprador recibe su primer QR justo al anular: avisa con ese cobro", async () => {

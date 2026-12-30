@@ -300,6 +300,46 @@ describe("proveedor ManejoQRSimple contra el servicio simulado", () => {
     await expect(p.cancel(c.transactionId)).rejects.toMatchObject({ status: 409, codigo: "TRANSICION_PAGO_DETECTADO_A_ANULADO" });
   });
 
+  it("pide verificar otra vez con el banco un cobro vencido antes de darlo por cerrado", async () => {
+    const falso = new ManejoQrFalso(() => AHORA);
+    const p = proveedor(falso);
+    const vencer = async (ref: string) => {
+      const { transactionId } = await p.createQr(solicitud(ref));
+      falso.cobros.get(transactionId)!.estado = "VENCIDO";
+      return transactionId;
+    };
+
+    const sinPago = await vencer("WS-1-A");
+    await p.cancel(sinPago);
+    expect(falso.cobros.get(sinPago)?.estado).toBe("ANULADO");
+    // Repetirlo no vuelve a llamar al banco.
+    const antes = falso.pedidos.length;
+    await p.cancel(sinPago);
+    expect(falso.pedidos.slice(antes).map((x) => x.metodo)).toEqual(["GET"]);
+
+    const pagado = await vencer("WS-2-B");
+    falso.pagosTardios.add(pagado);
+    await expect(p.cancel(pagado)).rejects.toMatchObject({ status: 409, codigo: "PAGO_TARDIO_EN_REVISION" });
+
+    const sinBanco = await vencer("WS-3-C");
+    falso.anulacionFalla.set(sinBanco, { status: 503, codigo: "SERVICIO_NO_DISPONIBLE" });
+    await expect(p.cancel(sinBanco)).rejects.toMatchObject({ status: 503, codigo: "SERVICIO_NO_DISPONIBLE" });
+    expect(falso.cobros.get(sinBanco)?.estado).toBe("VENCIDO");
+  });
+
+  it("un cobro en revisión es dinero por revisar, nunca un pago", async () => {
+    const falso = new ManejoQrFalso(() => AHORA);
+    const p = proveedor(falso);
+    const { transactionId } = await p.createQr(solicitud());
+    falso.cobros.get(transactionId)!.estado = "EN_REVISION";
+    const e = await p.getStatus(transactionId);
+    expect(e).toMatchObject({ status: "pending", inReview: true, requestedBob: 10 });
+    expect(e.amountBob).toBeUndefined();
+    // `PAGO_DETECTADO` aún se concilia solo: no hay nada que revisar.
+    falso.cobros.get(transactionId)!.estado = "PAGO_DETECTADO";
+    expect((await p.getStatus(transactionId)).inReview).toBeUndefined();
+  });
+
   it("verifica el aviso firmado y rechaza el que no lo está", async () => {
     const falso = new ManejoQrFalso(() => AHORA);
     const p = proveedor(falso);
@@ -382,6 +422,40 @@ describe("flujo de compra con ManejoQRSimple", () => {
     await expect(emitirQr(d, (await d.commerce.getOrder(orden.ref))!)).rejects.toMatchObject({ status: 409 });
     expect(emisiones()).toBe(1);
     expect(falso.cobros.size).toBe(1);
+  });
+
+  it("con el QR vencido y sin pago, da uno nuevo tras verificar el anterior", async () => {
+    const { d, falso } = deps();
+    const { orden, qr } = await iniciarCheckout(d, entrada);
+    falso.cobros.get(qr.transactionId)!.estado = "VENCIDO";
+    const nuevo = await emitirQr(d, (await d.commerce.getOrder(orden.ref))!);
+    expect(nuevo.transactionId).not.toBe(qr.transactionId);
+    expect(falso.cobros.get(qr.transactionId)?.estado).toBe("ANULADO");
+  });
+
+  it("con el QR vencido pero pagado tarde no emite otro; el pago se anota y avisa una vez, y una persona puede aceptarlo", async () => {
+    const { d, falso } = deps();
+    const { orden, qr } = await iniciarCheckout(d, entrada);
+    falso.cobros.get(qr.transactionId)!.estado = "VENCIDO";
+    falso.pagosTardios.add(qr.transactionId);
+    const anotar = vi.spyOn(d.commerce, "recordUnmatchedPayment");
+    registros.mockClear();
+    const alertas = () => registros.mock.calls.map(([x]) => JSON.parse(String(x)) as Record<string, unknown>).filter((x) => x.alerta === "pago_revisar");
+
+    await expect(emitirQr(d, (await d.commerce.getOrder(orden.ref))!)).rejects.toMatchObject({ status: 409 });
+    expect(falso.cobros.size).toBe(1);
+
+    for (let i = 0; i < 2; i++) {
+      const e = await consultarEstado(d, orden.ref);
+      expect(e).toMatchObject({ enRevision: true, orden: { status: "pending_payment" } });
+    }
+    expect(anotar).toHaveBeenCalledWith(orden.ref, expect.objectContaining({ transactionId: qr.transactionId }));
+    expect(alertas()).toHaveLength(1);
+    await expect(emitirQr(d, (await d.commerce.getOrder(orden.ref))!)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("No vuelva a pagar") });
+    expect(falso.cobros.size).toBe(1);
+
+    falso.pagar(qr.transactionId);
+    expect((await consultarEstado(d, orden.ref)).orden.status).toBe("paid");
   });
 
   it("regenera tras un cobro rechazado sin intentar anularlo", async () => {

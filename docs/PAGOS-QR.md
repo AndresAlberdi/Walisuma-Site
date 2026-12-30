@@ -35,7 +35,7 @@ Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas 
 |---|---|---|
 | `pago_revisar` | Hay dinero sin aplicar a una orden. Una vez por pago, salvo consultas simultáneas; `sin_registrar` y `orden_inexistente` pueden repetirse | `orden_anulada`, `orden_ya_confirmada`, `no_vigente`, `monto_distinto`, `orden_inexistente`, `sin_registrar`; `prueba_semanal` no es un pago (§1.2) |
 | `aviso_pago_fallido` | Un aviso con firma válida terminó en error. Un fallo aislado se resuelve con el reintento | `error_al_procesar`, `aviso_no_reconocido` |
-| `cobro_por_verificar` | El cliente pide otro QR y su cobro anterior es de un proveedor no configurado, o la limpieza (§1.3) no pudo comprobar un pedido que anuló. No prueba que haya dinero | `proveedor_no_configurado`, `anulacion_sin_comprobar` |
+| `cobro_por_verificar` | El cliente pide otro cobro y el anterior es de un proveedor no configurado; o recibió otro cobro con el QR anterior vencido y sin que el banco respondiera al verificarlo (`tx` es el anterior: revise siempre en ManejoQRSimple si se pagó; dos solicitudes simultáneas pueden repetirla); o la limpieza (§1.3) no pudo comprobar un pedido que anuló. No prueba que haya dinero | `proveedor_no_configurado`, `vencido_sin_verificar`, `anulacion_sin_comprobar` |
 
 ### 1.2 Tarea diaria de control
 
@@ -53,7 +53,7 @@ Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, pa
 
 **Qué mira.** Pedidos `origin = walisuma.bo` en `draft` o `sent`, sin cambios desde que venció su cobro. El plazo es la vigencia del cobro en horas enteras, hasta que termine ese día en Bolivia, más 6 horas.
 
-**Qué hace con cada uno.** Consulta el cobro. Si está pagado, confirma el pedido. Si no, anula todos los QR que constan en sus notas, comprueba que hayan terminado, relee el pedido y sus notas, lo anula en Odoo con una nota y vuelve a comprobar. Si apareció un pago, lo anota y emite `pago_revisar`; si no pudo comprobarlo, emite `cobro_por_verificar` con `anulacion_sin_comprobar`. Nunca borra un pedido.
+**Qué hace con cada uno.** Consulta el cobro. Si está pagado, confirma el pedido. Si no, anula todos los QR que constan en sus notas, también los vencidos, para que ManejoQRSimple los verifique otra vez con el banco (§4.1); si el banco no responde, ese día no anula el pedido. Después comprueba que hayan terminado, relee el pedido y sus notas, lo anula en Odoo con una nota y vuelve a comprobar. Si apareció un pago, lo anota y emite `pago_revisar`; si no pudo comprobarlo, emite `cobro_por_verificar` con `anulacion_sin_comprobar`. Nunca borra un pedido.
 
 **Qué no anula.** Lo cuenta en el registro «Limpieza de pedidos terminada»:
 
@@ -77,7 +77,6 @@ Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, pa
 - La conciliación con Libélula, cuando exista, irá antes de la limpieza. Hasta entonces los pedidos que pasaron por tarjeta se revisan a mano.
 
 **Antes de encenderla**
-- Un QR `VENCIDO` se da por no pagado sin pedir a ManejoQRSimple que lo verifique otra vez con el banco (`cancel` en `lib/payments/manejoqr.ts`). Hay que resolverlo.
 - Con el Odoo real, comprobar que `web@` puede anular pedidos y leer las notas, también los asignados a otro vendedor, y que `transacción <id>` queda al final de la nota del QR.
 
 ## 2. Proveedor simulado (`PAYMENT_PROVIDER=mock`)
@@ -134,10 +133,10 @@ Navegador ──► walisuma.bo (Cloud Run) ──Bearer──► ManejoQRSimple
 |---|---|---|
 | `createQr` | `POST /api/v1/cobros` | `referenciaExterna` = referencia del pedido + `.` + sufijo derivado de `idempotencyKey` (la transacción anterior de la orden, o `inicial`). Dos emisiones simultáneas de la misma orden comparten referencia y ManejoQRSimple devuelve **un solo QR**. Si esa referencia ya terminó sin pago (`ANULADO`, `VENCIDO`, `RECHAZADO`), se emite con otra también determinista (derivada de ese cobro) y no hay un tercer intento. Si tiene un pago, no se emite (409). Si se usó con otro monto (`409 IMPORTE_DISTINTO`, por un cambio de tasa), se emite con una referencia propia del monto; el QR anterior vence solo. `monto` en texto decimal desde centavos. `horasDeVigencia` = minutos del sitio redondeados hacia arriba a horas (mínimo 1). Si la creación no trae la imagen, se pide a `GET /cobros/:id/qr`. Si el sitio no puede usar el QR emitido (monto distinto, sin QR), lo **anula**. |
 | `getStatus` | `GET /api/v1/cobros/:id` | **Fuente de verdad.** No toca al banco: lee el estado que mantiene el satélite. |
-| `cancel` | `GET` y `POST /api/v1/cobros/:id/anular` | Un cobro ya terminado sin pago no se anula: no hace falta y ManejoQRSimple no lo admite. Cualquier 409 (`PAGADO_NO_SE_ANULA`, `PAGO_TARDIO_EN_REVISION`, `TRANSICION_*` en `PAGO_DETECTADO` o `EN_REVISION`) detiene al caso de uso, que **no emite otro QR**. |
+| `cancel` | `GET` y `POST /api/v1/cobros/:id/anular` | Un `VENCIDO` también se anula: así ManejoQRSimple vuelve a consultar al banco y, si hubo un pago tardío, pasa el cobro a `EN_REVISION` y responde 409. Si el banco no responde (5xx o sin respuesta; un 400, 401 o 429 es un rechazo), `cancel` falla: la limpieza no anula el pedido, y el comprador recibe otro cobro solo si el anterior ya figuraba vencido y la relectura sigue sin mostrar dinero, con la señal `cobro_por_verificar`. `ANULADO` y `RECHAZADO` son definitivos y no se tocan. Cualquier 409 (`PAGADO_NO_SE_ANULA`, `PAGO_TARDIO_EN_REVISION`, `TRANSICION_*` en `PAGO_DETECTADO` o `EN_REVISION`) detiene al caso de uso, que **no emite otro QR**. |
 | `parseWebhook` | Aviso `cobro.confirmado` | Cabecera `X-MQS-Firma: t=<s>,v1=<hmac>`; HMAC-SHA256 sobre `<t>.<cuerpo crudo>`, comparación en tiempo constante, tolerancia de 300 s. Es un acelerador: el caso de uso vuelve a consultar `getStatus` antes de confirmar. URL a registrar: `https://walisuma.bo/api/pagos/webhook/manejoqr/`. |
 
-Estados: solo `CONFIRMADO` **con `pago.monto` igual a `cobro.monto`** es `paid`, y en producción (`APP_ENV=production`) nunca un pago del riel `simulado` (el demo de ManejoQRSimple: deja un `ERROR`). Un cobro confirmado por menos (resolución manual en ManejoQRSimple) o sin datos del pago queda `pending` y deja un `WARNING` en el registro: entregar o no lo decide una persona. `VENCIDO` → `expired`; `ANULADO` y `RECHAZADO` → `failed`; `BORRADOR`, `QR_ACTIVO`, `PAGO_DETECTADO` y `EN_REVISION` → `pending`.
+Estados: solo `CONFIRMADO` **con `pago.monto` igual a `cobro.monto`** es `paid`, y en producción (`APP_ENV=production`) nunca un pago del riel `simulado` (el demo de ManejoQRSimple: deja un `ERROR`). Un cobro confirmado por menos (resolución manual en ManejoQRSimple) o sin datos del pago queda `pending` y deja un `WARNING` en el registro: entregar o no lo decide una persona. `VENCIDO` → `expired`; `ANULADO` y `RECHAZADO` → `failed`; `BORRADOR`, `QR_ACTIVO` y `PAGO_DETECTADO` → `pending`. `EN_REVISION` → `pending` con `inReview`: hay un pago que no concilió o llegó tarde. No confirma la orden, queda anotado con `pago_revisar` y la página dice «No vuelva a pagar». El contrato no informa el monto: la nota dice «un monto no informado» y, si es el cobro vigente, su motivo es `monto_distinto` aunque el pago solo haya llegado tarde. Si una persona lo acepta en ManejoQRSimple, el cobro pasa a `CONFIRMADO` y la orden se confirma.
 
 ### 4.2 Credenciales y configuración
 

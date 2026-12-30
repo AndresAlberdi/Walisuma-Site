@@ -19,6 +19,8 @@ import type { CardPaymentProvider, EventoPago, ProveedorPago, QrPaymentProvider 
  */
 
 export class ErrorNegocio extends Error {
+  /** El proveedor o el banco no respondieron: no es un rechazo. */
+  readonly sinRespuesta: boolean = false;
   constructor(
     message: string,
     readonly status = 400,
@@ -157,8 +159,14 @@ function montoACobrar(orden: Order, tasa: ExchangeRate): number {
   return amountBob;
 }
 
-/** Antes de emitir otro cobro: comprueba que el vigente no tenga dinero y lo anula. Si no puede, lanza. */
-async function liberarCobroVigente(d: Dependencias, orden: Order) {
+type CobroAnterior = NonNullable<ReturnType<typeof separarReferenciaPago>>;
+
+/**
+ * Antes de emitir otro cobro: comprueba que el vigente no tenga dinero y lo anula. Si no puede, lanza.
+ * Única excepción: el cobro ya figuraba vencido y el banco no respondió al verificarlo otra vez. Ahí
+ * lo devuelve, para que `guardarCobro` avise al entregar el cobro nuevo.
+ */
+async function liberarCobroVigente(d: Dependencias, orden: Order): Promise<CobroAnterior | null> {
   const anterior = separarReferenciaPago(orden.paymentReference);
   if (anterior) {
     const emisor = proveedorDe(d, anterior.proveedor);
@@ -168,19 +176,50 @@ async function liberarCobroVigente(d: Dependencias, orden: Order) {
       throw new ErrorNegocio("Este pedido tiene un pago en revisión. Contáctenos para completarlo.", 409);
     }
     // Un estado de hace unos segundos podría ocultar un pago y llevar a cobrar dos veces.
-    const estado = await (emisor.consultarAhora?.(anterior.tx) ?? emisor.getStatus(anterior.tx));
-    if (hayDinero(estado) && !montoCoincide(estado)) {
-      await registrarSinAplicar(d, orden.ref, emisor, estado, "monto_distinto");
-      throw new ErrorNegocio(EN_REVISION, 409);
+    const leer = () => emisor.consultarAhora?.(anterior.tx) ?? emisor.getStatus(anterior.tx);
+    const exigirSinDinero = async (estado: EventoPago) => {
+      if (hayDinero(estado) && !montoCoincide(estado)) {
+        await registrarSinAplicar(d, orden.ref, emisor, estado, "monto_distinto");
+        throw new ErrorNegocio(EN_REVISION, 409);
+      }
+      if (estado.status === "paid") throw new ErrorNegocio("La orden ya fue pagada", 409);
+    };
+    const estado = await leer();
+    await exigirSinDinero(estado);
+    try {
+      await emisor.cancel?.(anterior.tx);
+    } catch (e) {
+      // Al anular, el proveedor pudo descubrir un pago: se anota ahora, aunque el cliente cierre la página.
+      const despues = await leer().catch(() => null);
+      if (!despues) throw e;
+      await exigirSinDinero(despues);
+      if (!(e instanceof ErrorNegocio && e.sinRespuesta) || estado.status !== "expired") throw e;
+      // Sin respuesta, pero sí quedó anulado: está verificado.
+      if (despues.status === "failed") return null;
+      if (despues.status !== "expired") throw e;
+      return anterior;
     }
-    if (estado.status === "paid") throw new ErrorNegocio("La orden ya fue pagada", 409);
-    await emisor.cancel?.(anterior.tx);
   }
+  return null;
+}
+
+/** Guarda el cobro nuevo en la orden. Avisa si el anterior, vencido, quedó sin verificar con el banco. */
+async function guardarCobro(d: Dependencias, orden: Order, cobro: Parameters<CommerceProvider["attachPayment"]>[1], sinVerificar: CobroAnterior | null) {
+  const avisar = () => sinVerificar && registrarAlerta("cobro_por_verificar", { ref: orden.ref, ...sinVerificar, motivo: "vencido_sin_verificar" });
+  try {
+    await d.commerce.attachPayment(orden.ref, cobro);
+  } catch (e) {
+    // Quizá se guardó y solo se perdió la respuesta: el próximo intento ya no miraría el cobro anterior.
+    const actual = sinVerificar && (await d.commerce.getOrder(orden.ref).catch(() => null));
+    if (actual?.paymentReference !== orden.paymentReference) avisar();
+    throw e;
+  }
+  avisar();
 }
 
 export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: ExchangeRate): Promise<QrParaCliente> {
   exigirPendiente(orden);
-  await liberarCobroVigente(d, orden);
+  const sinVerificar = await liberarCobroVigente(d, orden);
   const tasa = tasaVigente ? exigirVigente(tasaVigente) : await tasaParaCobrar(d);
   const amountBob = montoACobrar(orden, tasa);
   const qr = await d.payments.createQr({
@@ -190,13 +229,13 @@ export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: Exch
     expiresInMinutes: d.minutosQr,
     idempotencyKey: orden.paymentReference ?? "inicial",
   });
-  await d.commerce.attachPayment(orden.ref, {
+  await guardarCobro(d, orden, {
     provider: d.payments.id,
     transactionId: qr.transactionId,
     amountBob,
     rate: tasa.usdToBob,
     rateDate: tasa.effectiveDate,
-  });
+  }, sinVerificar);
   return {
     transactionId: qr.transactionId,
     image: qr.qrImage ?? (await qrComoDataUrl(qr.qrPayload)),
@@ -224,7 +263,7 @@ export async function iniciarTarjeta(d: Dependencias, orden: Order): Promise<{ u
   const anterior = separarReferenciaPago(orden.paymentReference);
   const intentoVigente = anterior?.proveedor === proveedor.id ? anterior.tx : undefined;
   // El intento vigente de la propia pasarela lo revisa ella: se reutiliza o informa que ya se pagó.
-  if (!intentoVigente) await liberarCobroVigente(d, orden);
+  const sinVerificar = intentoVigente ? null : await liberarCobroVigente(d, orden);
   let cobro;
   try {
     cobro = await proveedor.crearCobro({ orderRef: orden.ref, amountBob, email, expiresInMinutes: d.minutosQr, siteUrl, intentoVigente });
@@ -243,14 +282,14 @@ export async function iniciarTarjeta(d: Dependencias, orden: Order): Promise<{ u
     throw new ErrorNegocio("Este pedido cambió en otra ventana. Actualice la página antes de pagar.", 409);
   }
   if (actual?.paymentReference !== nueva) {
-    await d.commerce.attachPayment(orden.ref, {
+    await guardarCobro(d, orden, {
       provider: proveedor.id,
       medio: proveedor.medio,
       transactionId: cobro.transactionId,
       amountBob,
       rate: tasa.usdToBob,
       rateDate: tasa.effectiveDate,
-    });
+    }, sinVerificar);
   }
   return { url: cobro.redirectUrl };
 }

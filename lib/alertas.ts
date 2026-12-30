@@ -18,7 +18,7 @@ const SENALES = {
 interface Motivos {
   pago_revisar: MotivoRevision | "orden_inexistente" | "sin_registrar" | "prueba_semanal";
   aviso_pago_fallido: "error_al_procesar" | "aviso_no_reconocido";
-  cobro_por_verificar: "proveedor_no_configurado" | "anulacion_sin_comprobar";
+  cobro_por_verificar: "proveedor_no_configurado" | "anulacion_sin_comprobar" | "vencido_sin_verificar";
 }
 
 const ID_VALIDO = /^[A-Za-z0-9._:-]{1,200}$/;
