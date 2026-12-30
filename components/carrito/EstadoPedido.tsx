@@ -2,10 +2,11 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import type { QrParaCliente } from "@/lib/checkout/servicio";
 import { formatoBob, formatoUsd } from "@/lib/currency";
+import { CABECERA_TOKEN_PEDIDO, tokenDeUbicacion } from "@/lib/pedido-token";
 import { claveQr } from "./FormularioPago";
 
 interface Resumen {
@@ -29,8 +30,10 @@ function leerQr(ref: string): QrParaCliente | null {
 export function EstadoPedido() {
   const { ref: refCodificada } = useParams<{ ref: string }>();
   const ref = decodeURIComponent(refCodificada);
-  const token = useSearchParams().get("t") ?? "";
-  const consulta = `?t=${encodeURIComponent(token)}`;
+  // El token viaja en el fragmento (#t=), que solo existe en el navegador (no se muestra: sin desajuste de hidratación).
+  const [token] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : tokenDeUbicacion(window.location.hash, window.location.search).token,
+  );
   const [resumen, setResumen] = useState<Resumen | null>(null);
   // El QR emitido viaja en sessionStorage; solo se muestra tras la primera consulta (sin desajuste de hidratación).
   const [qr, setQr] = useState<QrParaCliente | null>(() => (typeof window === "undefined" ? null : leerQr(ref)));
@@ -38,15 +41,24 @@ export function EstadoPedido() {
   const [ocupado, setOcupado] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());
 
+  useEffect(() => {
+    const { token: t, legado } = tokenDeUbicacion(window.location.hash, window.location.search);
+    // Un enlace anterior con ?t=: se pasa al fragmento para que no vuelva a viajar al servidor.
+    if (legado) window.history.replaceState(null, "", `${window.location.pathname}#t=${encodeURIComponent(t)}`);
+  }, []);
+
+  const cabeceras = useCallback((): HeadersInit => ({ [CABECERA_TOKEN_PEDIDO]: token ?? "" }), [token]);
+
   const consultar = useCallback(async () => {
-    const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/${consulta}`, { cache: "no-store" });
+    const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/`, { cache: "no-store", headers: cabeceras() });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error ?? "No se pudo consultar el pedido");
     setResumen(j);
     return j as Resumen;
-  }, [ref, consulta]);
+  }, [ref, cabeceras]);
 
   useEffect(() => {
+    if (token === null) return;
     let activo = true;
     let t: ReturnType<typeof setTimeout>;
     const ciclo = async () => {
@@ -64,13 +76,13 @@ export function EstadoPedido() {
       clearTimeout(t);
       clearInterval(reloj);
     };
-  }, [ref, consultar]);
+  }, [ref, token, consultar]);
 
   async function accion(ruta: "qr" | "simular-pago") {
     setOcupado(true);
     setError(null);
     try {
-      const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/${ruta}/${consulta}`, { method: "POST" });
+      const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/${ruta}/`, { method: "POST", headers: cabeceras() });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Operación no disponible");
       if (ruta === "qr") {
