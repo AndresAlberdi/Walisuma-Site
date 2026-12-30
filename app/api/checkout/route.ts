@@ -2,7 +2,7 @@ import { dependencias } from "@/lib/checkout";
 import { esquemaCheckout, iniciarCheckout } from "@/lib/checkout/servicio";
 import { getConfig } from "@/lib/config";
 import { error, json, leerJson, limitar, manejar, mismoOrigen, registrar, validar } from "@/lib/http";
-import { tokenOrden } from "@/lib/security/token";
+import { tokenOrdenDeConfig } from "@/lib/security/token";
 
 /** Crea la orden en el origen (Odoo) y emite el QR de pago en bolivianos. */
 export const POST = manejar(async (req: Request) => {
@@ -14,7 +14,7 @@ export const POST = manejar(async (req: Request) => {
   return json(
     {
       ref: orden.ref,
-      token: tokenOrden(orden.ref, getConfig().orderTokenSecret, { diasVigencia: getConfig().ORDER_TOKEN_TTL_DAYS }),
+      token: tokenOrdenDeConfig(orden.ref, getConfig()),
       total: orden.total,
       currency: orden.currency,
       qr,

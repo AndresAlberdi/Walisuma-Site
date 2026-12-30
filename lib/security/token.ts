@@ -30,11 +30,16 @@ export function tokenOrdenValido(ref: string, token: string | null | undefined, 
   const partes = token.split(".");
   if (partes.length !== 3 || partes[0] !== VERSION) return false;
   const [, vence, recibida] = partes;
-  if (!/^[0-9a-z]{1,10}$/.test(vence) || recibida.length !== LARGO_FIRMA) return false;
+  if (!/^[0-9a-z]{1,10}$/.test(vence) || !/^[A-Za-z0-9_-]{32}$/.test(recibida)) return false;
   // Comparar antes de mirar el vencimiento: el tiempo de respuesta no distingue un token
   // vencido de uno falso.
   const a = Buffer.from(firma(ref, vence, secreto));
   const b = Buffer.from(recibida);
   const firmaOk = a.length === b.length && timingSafeEqual(a, b);
   return firmaOk && Math.floor(ahora / 1000) <= parseInt(vence, 36);
+}
+
+/** Token de una orden con la vigencia configurada (`ORDER_TOKEN_TTL_DAYS`). */
+export function tokenOrdenDeConfig(ref: string, c: { orderTokenSecret: string; ORDER_TOKEN_TTL_DAYS: number }, ahora?: number): string {
+  return tokenOrden(ref, c.orderTokenSecret, { diasVigencia: c.ORDER_TOKEN_TTL_DAYS, ahora });
 }

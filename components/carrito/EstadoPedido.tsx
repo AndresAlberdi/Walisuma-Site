@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { QrParaCliente } from "@/lib/checkout/servicio";
 import { formatoBob, formatoUsd } from "@/lib/currency";
-import { CABECERA_TOKEN_PEDIDO, tokenDeUbicacion } from "@/lib/pedido-token";
+import { CABECERA_TOKEN_PEDIDO, tokenDeUbicacion, vencimientoDeToken } from "@/lib/pedido-token";
 import { claveQr } from "./FormularioPago";
 
 interface Resumen {
@@ -37,6 +37,7 @@ export function EstadoPedido() {
   // El QR emitido viaja en sessionStorage; solo se muestra tras la primera consulta (sin desajuste de hidratación).
   const [qr, setQr] = useState<QrParaCliente | null>(() => (typeof window === "undefined" ? null : leerQr(ref)));
   const [error, setError] = useState<string | null>(null);
+  const [venceEnlace, setVenceEnlace] = useState<Date | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());
 
@@ -55,6 +56,7 @@ export function EstadoPedido() {
     const j = await r.json();
     if (!r.ok) throw new Error(j.error ?? "No se pudo consultar el pedido");
     setResumen(j);
+    setVenceEnlace(vencimientoDeToken(token.current));
     return j as Resumen;
   }, [ref, cabeceras]);
 
@@ -174,7 +176,10 @@ export function EstadoPedido() {
           <span className="text-tinta">Total</span>
           <span className="text-cafe">{resumen.currency === "USD" ? formatoUsd(resumen.total) : formatoBob(resumen.total)}</span>
         </p>
-        <p className="mt-4 text-[12px]">Guarde este enlace para consultar el estado de su pedido.</p>
+        <p className="mt-4 text-[12px]">
+          Guarde este enlace para consultar el estado de su pedido
+          {venceEnlace ? ` hasta el ${venceEnlace.toLocaleDateString("es-BO", { day: "numeric", month: "long", year: "numeric" })}` : ""}.
+        </p>
       </aside>
     </div>
   );
