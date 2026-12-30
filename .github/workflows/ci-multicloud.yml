@@ -1,6 +1,6 @@
 # =============================================================================
 # ci-multicloud.yml — Pipeline dirigido por el manifiesto .devsecops.yml
-# Versión: 2.27 | Fecha: 2026-12-23
+# Versión: 2.33 | Fecha: 2026-12-30
 # -----------------------------------------------------------------------------
 # Para monorepos o proyectos con varios componentes en distintas nubes
 # (p. ej. web en Firebase + api en Cloud Run + infra en OCI). Lee el manifiesto
@@ -16,7 +16,8 @@
 #
 # Secretos (según proveedores usados): GCP_WIF_PROVIDER, GCP_SA_DEPLOY_STAGING,
 #   GCP_SA_DEPLOY_PROD, GCP_SA_DAST_STAGING y GCP_SA_DAST_PROD (solo con
-#   `acceso: iam`, CR-03), AWS_ROLE_ARN_STAGING, AWS_ROLE_ARN_PROD, OCI_* (API key)
+#   `acceso: iam`, CR-03), AWS_ROLE_ARN_STAGING, AWS_ROLE_ARN_PROD, OCI_* (API key).
+#   Solo con `copiar_imagen: true`: GCP_WIF_PROVIDER_STAGING (provider de STAGING).
 # Variables: MODO, APROBADORES_PROD, TAG_FIRMADO_REQUERIDO, GCP_REGION,
 #   ARTIFACT_REGISTRY_REPO, AWS_REGION, ECR_REPOSITORY, OCI_REGION,
 #   CLOUD_RUN_SA_STAGING, CLOUD_RUN_SA_PROD, CLOUD_RUN_SECRETS, GHAS_ENABLED,
@@ -28,6 +29,19 @@
 #   cluster, repositorio, compartimento, site) viven en el manifiesto, no en
 #   vars (con respaldo en vars.ARTIFACT_REGISTRY_REPO / vars.ECR_REPOSITORY).
 #   Solo cloudrun: red, subred y salida_vpc (salida directa a VPC, CR-10).
+# Firebase Hosting como entrada (solo cloudrun; incompatible con `acceso: iam`):
+#   `hosting_entrada: { ruta: ./ }` en el componente nombra el directorio con
+#   firebase.json. Después de que Cloud Run quede sano (staging y producción) se
+#   publica solo la configuración de Hosting (rewrites al servicio) con
+#   `firebase deploy --only hosting`, sin build y sin reglas; FIREBASE_DEPLOY_ONLY
+#   no se aplica. `hosting.public` es un subdirectorio propio y versionado en git.
+# Copia de la imagen al registro de producción (solo cloudrun y solo production):
+#   `ambientes.production.copiar_imagen: true` junto con `repositorio`. Antes de verificar
+#   la firma, `desplegar-produccion` copia la imagen y su firma cosign, por el mismo digest,
+#   del registro de staging al de producción, y despliega desde allí. Lee el origen con la
+#   SA GCP_SA_DEPLOY_STAGING a través de GCP_WIF_PROVIDER_STAGING: el GCP_WIF_PROVIDER del
+#   Environment production es el de producción. Ambos secretos deben ser visibles en ese
+#   Environment (secreto del repositorio o del propio Environment). Sin la clave, nada cambia.
 # =============================================================================
 name: CI/CD Multicloud (.devsecops.yml)
 
@@ -138,11 +152,43 @@ jobs:
                   solo_docs=false
                   echo "Cuenta como código: el PR toca un enlace simbólico o un submódulo."
                 fi
+                # `md_como_codigo` de .devsecops.yml: patrones de *.md que leen las pruebas o el build.
+                # Se lee el manifiesto de la BASE (HEAD^1) con `git show`, y Python corre aislado (-I)
+                # fuera del checkout: un `yaml.py` o un `re.py` del PR no puede suplantar la
+                # biblioteca ni falsear el resultado. Si el manifiesto no se puede leer o la clave no
+                # es válida, se analiza todo.
+                patrones=()
+                if [[ "$solo_docs" == "true" ]] && git cat-file -e HEAD^1:.devsecops.yml 2>/dev/null; then
+                  if leidos="$(git show HEAD^1:.devsecops.yml | (cd "${RUNNER_TEMP:-/tmp}" && python3 -I -c '
+          import re, sys, yaml
+          d = yaml.safe_load(sys.stdin)
+          v = (d or {}).get("md_como_codigo") if isinstance(d, (dict, type(None))) else None
+          if d is not None and not isinstance(d, dict):
+              sys.exit(1)
+          v = [] if v is None else v
+          if not isinstance(v, list) or len(v) > 50 or not all(isinstance(p, str) and re.fullmatch(r"[A-Za-z0-9._/*-]{1,200}", p) for p in v):
+              sys.exit(1)
+          print("\n".join(v))
+          ' 2>/dev/null))"; then
+                    [[ -n "$leidos" ]] && mapfile -t patrones <<< "$leidos"
+                  else
+                    solo_docs=false
+                    echo "::warning::.devsecops.yml o su md_como_codigo no son válidos: se analiza todo."
+                  fi
+                fi
+                # Solo documentación: *.md (salvo los de md_como_codigo) e imágenes bajo docs/. Un
+                # script, un .txt o cualquier otro archivo bajo docs/ cuenta como código.
                 for f in "${archivos[@]}"; do
                   [[ "$solo_docs" == "true" ]] || break
                   case "$f" in
                     .github/*) solo_docs=false ;;
-                    docs/*|*.md) continue ;;
+                    *.md)
+                      for p in "${patrones[@]}"; do
+                        # shellcheck disable=SC2053  # el patrón es un glob a propósito
+                        [[ "$f" == $p ]] && { solo_docs=false; break; }
+                      done
+                      [[ "$solo_docs" == "true" ]] && continue ;;
+                    docs/*.png|docs/*.jpg|docs/*.jpeg|docs/*.gif|docs/*.svg|docs/*.webp) continue ;;
                     *) solo_docs=false ;;
                   esac
                   echo "Cuenta como código: ${f//[$'\n\r']/ }"
@@ -165,7 +211,7 @@ jobs:
                 || (github.event_name == 'workflow_dispatch' && inputs.confirmar == 'DESPLEGAR') }}
         run: |
           python3 - <<'PY'
-          import datetime as dt, json, os, sys, yaml
+          import datetime as dt, json, os, re, sys, yaml
           with open(".devsecops.yml", encoding="utf-8") as f:
               m = yaml.safe_load(f) or {}
           errores = []
@@ -180,11 +226,45 @@ jobs:
           for c in m.get("componentes", []) or []:
               if c.get("proveedor", "ninguno") not in PROVEEDORES:
                   errores.append(f"componente '{c.get('nombre')}': proveedor '{c.get('proveedor')}' no soportado ({', '.join(sorted(PROVEEDORES))})")
+              if "jobs" in c:
+                  errores.append(f"componente '{c.get('nombre')}': jobs (Cloud Run Jobs) solo lo actualiza ci-python-cloudrun.yml; ci-multicloud.yml no lo admite")
+              if "arranque" in c:
+                  errores.append(f"componente '{c.get('nombre')}': arranque (sonda de arranque de Cloud Run) solo lo aplica ci-python-cloudrun.yml; ci-multicloud.yml no lo admite")
+              he = c.get("hosting_entrada")
+              if "hosting_entrada" in c:
+                  if c.get("proveedor") != "cloudrun":
+                      errores.append(f"componente '{c.get('nombre')}': hosting_entrada solo aplica a proveedor cloudrun")
+                  if c.get("acceso") == "iam":
+                      errores.append(f"componente '{c.get('nombre')}': hosting_entrada no admite acceso: iam")
+                  # La ruta llega a working-directory: se valida con el mismo patrón del esquema.
+                  ruta_he = he.get("ruta") if isinstance(he, dict) else None
+                  if not isinstance(ruta_he, str) or not re.fullmatch(r"\./(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(?:/[A-Za-z0-9_][A-Za-z0-9._-]{0,63})*/?)?", ruta_he):
+                      errores.append(f"componente '{c.get('nombre')}': hosting_entrada.ruta no válida (empieza con ./; directorios con letras, dígitos y . _ -)")
+                      he = None
+              he = he if isinstance(he, dict) else {}
+              ruta_humo = c.get("ruta_humo", "/")
+              if not isinstance(ruta_humo, str) or not re.fullmatch(r"/(?:[A-Za-z0-9._~-][A-Za-z0-9._~/-]{0,199})?", ruta_humo):
+                  errores.append(f"componente '{c.get('nombre')}': ruta_humo no válida (empieza con /; letras, dígitos y . _ ~ / -)")
+                  ruta_humo = "/"
               amb = c.get("ambientes", {}) or {}
               for a, datos in amb.items():
                   url = (datos or {}).get("url")
                   if url and not str(url).startswith("https://"):
                       errores.append(f"componente '{c.get('nombre')}' ({a}): la url debe ser https://")
+                  if isinstance(datos, dict) and "copiar_imagen" in datos:
+                      if a != "production":
+                          errores.append(f"componente '{c.get('nombre')}' ({a}): copiar_imagen solo aplica a ambientes.production")
+                      if c.get("proveedor") != "cloudrun":
+                          errores.append(f"componente '{c.get('nombre')}' ({a}): copiar_imagen solo aplica a proveedor cloudrun")
+                      if not isinstance(datos["copiar_imagen"], bool):
+                          errores.append(f"componente '{c.get('nombre')}' ({a}): copiar_imagen debe ser true o false")
+                      elif datos["copiar_imagen"] and not datos.get("repositorio"):
+                          errores.append(f"componente '{c.get('nombre')}' ({a}): copiar_imagen exige repositorio (el del registro de producción)")
+                  # Con hosting_entrada el sitio llega a argv de firebase y a los mensajes.
+                  # Solo ahí se exige el patrón: otros componentes usan marcadores ${VAR}.
+                  sitio = (datos or {}).get("site")
+                  if c.get("hosting_entrada") and sitio is not None and not (isinstance(sitio, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", sitio)):
+                      errores.append(f"componente '{c.get('nombre')}' ({a}): site no válido (minúsculas, dígitos y guiones; hasta 63)")
               comps.append({
                   "nombre": c["nombre"],
                   "ruta": c.get("ruta", "./"),
@@ -192,6 +272,9 @@ jobs:
                   "proveedor": c.get("proveedor", "ninguno"),
                   "acceso": c.get("acceso", "publico"),
                   "salud_obligatoria": bool(c.get("salud_obligatoria", False)),
+                  "ruta_humo": ruta_humo,
+                  "hosting_entrada": bool(he),
+                  "hosting_ruta": he.get("ruta", ""),
                   "staging": amb.get("staging", {}) or {},
                   "production": amb.get("production", {}) or {},
               })
@@ -225,7 +308,8 @@ jobs:
           def urls(amb):
               return [{"nombre": c["nombre"], "url": c[amb]["url"], "acceso": c["acceso"],
                        "audiencia": c[amb].get("audiencia", ""),
-                       "salud_obligatoria": c["salud_obligatoria"]}
+                       "salud_obligatoria": c["salud_obligatoria"],
+                       "ruta_humo": c["ruta_humo"]}
                       for c in comps if c[amb].get("url")]
           salida = {
               "componentes": json.dumps(comps),
@@ -606,7 +690,7 @@ jobs:
       - name: Autenticar en GCP (WIF)
         if: matrix.componente.proveedor == 'cloudrun' && env.PUBLICAR == 'true'
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_SA_DEPLOY_STAGING }}
@@ -720,7 +804,7 @@ jobs:
       - name: Autenticar en GCP (WIF)
         if: matrix.componente.proveedor == 'firebase' || matrix.componente.proveedor == 'cloudrun'
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_SA_DEPLOY_STAGING }}
@@ -849,6 +933,122 @@ jobs:
             exit 1
           fi
           echo "OK  $SERVICIO no es público: la política IAM no incluye allUsers ni allAuthenticatedUsers y la verificación de IAM está activa"
+      # Firebase Hosting solo como entrada del servicio de Cloud Run: publica los rewrites sin
+      # build y sin reglas, y corre solo si los pasos anteriores dejaron el servicio sano.
+      - name: Firebase Hosting como entrada (solo rewrites, sin build)
+        if: matrix.componente.proveedor == 'cloudrun' && matrix.componente.hosting_entrada == true
+        working-directory: ${{ matrix.componente.hosting_ruta }}
+        env:
+          SITE: ${{ matrix.componente.staging.site || matrix.componente.staging.proyecto }}
+        run: |
+          set -euo pipefail
+          if [[ "$AMBIENTE" == "production" ]]; then
+            trap 'rc=$?; [[ "$rc" -eq 0 ]] || echo "::error::Cloud Run quedó en la revisión nueva; Hosting sigue en la versión anterior. Rollback de Hosting: firebase hosting:clone $SITE:previa $SITE:live"; exit "$rc"' EXIT
+          fi
+          # Falla cerrado: firebase.json solo puede apuntar al servicio recién desplegado.
+          python3 -I - <<'PY'
+          import json, os, subprocess, sys
+
+          def fallar(mensaje):
+              print(f"::error::firebase.json (hosting_entrada): {mensaje}")
+              sys.exit(1)
+
+          try:
+              with open("firebase.json", encoding="utf-8") as f:
+                  cfg = json.load(f)
+          except FileNotFoundError:
+              fallar("no existe en hosting_entrada.ruta")
+          except (OSError, ValueError):
+              fallar("no se pudo leer como JSON")
+          # Listas cerradas: lo que no figura se rechaza (predeploy, source, function, pinTag, etc.).
+          def solo(mapa, claves, donde):
+              extra = sorted(set(mapa) - set(claves))
+              if extra:
+                  fallar(f"{donde} no admite {', '.join(map(repr, extra))} (solo {', '.join(claves)})")
+
+          if isinstance(cfg, dict):
+              solo(cfg, ("hosting", "$schema"), "el primer nivel")
+          hosting = cfg.get("hosting") if isinstance(cfg, dict) else None
+          if not isinstance(hosting, dict):
+              fallar("hosting debe ser un objeto (el arreglo multisitio no está soportado)")
+          solo(hosting, ("site", "public", "ignore", "rewrites", "redirects", "headers", "cleanUrls",
+                         "trailingSlash", "appAssociation", "i18n"), "hosting")
+          rewrites = hosting.get("rewrites")
+          if isinstance(rewrites, list):
+              for rewrite in rewrites:
+                  if not isinstance(rewrite, dict):
+                      fallar("cada rewrite debe ser un objeto")
+                  solo(rewrite, ("source", "regex", "run", "destination", "dynamicLinks"), "cada rewrite")
+          runs = [r["run"] for r in rewrites if "run" in r] if isinstance(rewrites, list) else []
+          if not runs:
+              fallar("hosting.rewrites debe tener al menos una entrada con run")
+          servicio, region = os.environ["SERVICIO"], os.environ["REGION"]
+          for run in runs:
+              if not isinstance(run, dict) or run.get("serviceId") != servicio:
+                  fallar(f"todo rewrites[].run.serviceId debe ser el servicio desplegado ({' '.join(servicio.split())})")
+              solo(run, ("serviceId", "region"), "rewrites[].run")
+              # Explícita: sin region, Firebase asume us-central1.
+              if run.get("region") != region:
+                  fallar(f"todo rewrites[].run.region es obligatorio y debe ser la región del despliegue ({' '.join(region.split())})")
+          # Otro sitio dejaría la copia «previa» y el rollback apuntando a un sitio que no se publicó.
+          sitio = os.environ["SITE"]
+          if "site" in hosting and hosting["site"] != sitio:
+              fallar(f"hosting.site debe ser el sitio del ambiente ({' '.join(sitio.split())})")
+          if "site" not in hosting and sitio != os.environ["PROYECTO"]:
+              ambiente = os.environ["AMBIENTE"]
+              fallar(f"falta hosting.site: sin él, Firebase publica en el sitio del proyecto. Declare hosting.site igual a ambientes.{ambiente}.site")
+          # Lo publicado queda en internet: nunca la raíz (ahí está el gha-creds-*.json de WIF).
+          publico = hosting.get("public")
+          if not isinstance(publico, str) or not publico:
+              fallar("hosting.public es obligatorio: un subdirectorio de hosting_entrada.ruta")
+          if os.path.isabs(publico) or ".." in publico.split("/") or os.path.normpath(publico) == ".":
+              fallar("hosting.public debe ser un subdirectorio propio y relativo (ni «.», ni absoluto, ni con «..»)")
+          carpeta = os.path.join(os.path.realpath("."), os.path.normpath(publico))
+          if not os.path.isdir(carpeta):
+              fallar("hosting.public no existe")
+          if os.path.realpath(carpeta) != carpeta:
+              fallar("hosting.public no puede ser ni atravesar un enlace simbólico")
+          for base, directorios, archivos in os.walk(carpeta):
+              for nombre in directorios + archivos:
+                  if nombre.startswith("gha-creds-"):
+                      fallar("hosting.public contiene un archivo de credenciales (gha-creds-*)")
+                  if os.path.islink(os.path.join(base, nombre)):
+                      fallar("hosting.public no puede contener enlaces simbólicos")
+          def git(*orden):
+              r = subprocess.run(["git", "--literal-pathspecs", *orden, "--", os.path.normpath(publico)],
+                                 capture_output=True)
+              if r.returncode != 0:
+                  fallar("git no pudo revisar hosting.public")
+              return r.stdout
+
+          if not git("ls-files", "-z"):
+              fallar("hosting.public debe estar versionado en git")
+          # Nada generado en el runner: ni sin versionar (aunque esté ignorado) ni modificado.
+          if (git("ls-files", "--others", "-z") or git("ls-files", "--others", "--exclude-standard", "-z")
+                  or git("status", "--porcelain")):
+              fallar("todo archivo dentro de hosting.public debe estar versionado y sin cambios")
+          PY
+          npm i -g "firebase-tools@${FIREBASE_TOOLS_VERSION}"
+          # pinTags viene activado en firebase-tools y crea etiquetas de tráfico en Cloud Run.
+          firebase experiments:disable pintags
+          # D7: copia de la versión en vivo al canal "previa" antes del deploy
+          firebase hosting:channel:create previa --project "$PROYECTO" --expires 30d --non-interactive >/dev/null 2>&1 || true
+          firebase hosting:clone "$SITE:live" "$SITE:previa" --project "$PROYECTO" || echo "::warning::Sin copia previa"
+          # `--only hosting` literal: vars.FIREBASE_DEPLOY_ONLY no se aplica a este paso.
+          rc=0
+          firebase deploy --only hosting --project "$PROYECTO" --non-interactive \
+            --message "$AMBIENTE ${GITHUB_SHA::7}" 2>&1 \
+            | tee "$RUNNER_TEMP/hosting.log" || rc=$?
+          # Sitio de Hosting ausente y falso verde de `firebase deploy` (ver ci-node-firebase.yml).
+          if grep -qiE 'site not found|404.*site|no site (named|with id)' "$RUNNER_TEMP/hosting.log"; then
+            echo "::error::El proyecto $PROYECTO no tiene creado el sitio de Hosting '$SITE'. Créelo una vez con: firebase hosting:sites:create $SITE --project $PROYECTO (03-scripts/setup-oidc-gcp.sh lo verifica y lo crea al federar). Si el siteId no puede ser el del proyecto, declárelo en firebase.json (\"site\") y en el manifiesto (ambientes.$AMBIENTE.site)."
+            exit 1
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          if grep -qiE 'failed to create function|failed to update function|Build failed with status|Deploy failed|had HTTP Error' "$RUNNER_TEMP/hosting.log"; then
+            echo "::error::firebase deploy terminó con código 0 pero su registro contiene fallos: el despliegue NO está completo."
+            exit 1
+          fi
 
       # ---- AWS (ecs) -----------------------------------------------------------
       - name: Credenciales AWS (OIDC)
@@ -950,6 +1150,7 @@ jobs:
       url_objetivo: ${{ matrix.objetivo.url }}
       reglas: ${{ needs.preparar.outputs.zap_reglas }}
       escaneo_completo: false
+      ruta_humo: ${{ matrix.objetivo.ruta_humo }}
       ruta_salud: ${{ vars.HEALTH_PATH || '/health' }}
       autenticacion: ${{ matrix.objetivo.acceso == 'iam' && 'google-id-token' || 'ninguna' }}
       audiencia: ${{ matrix.objetivo.audiencia }}
@@ -1063,18 +1264,11 @@ jobs:
       - name: Autenticar en GCP (WIF, SA de producción)
         if: matrix.componente.proveedor == 'firebase' || matrix.componente.proveedor == 'cloudrun'
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_SA_DEPLOY_PROD }}
           token_format: access_token # docker login para cosign verify
-      - name: Login en Artifact Registry (lectura para verificar la firma)
-        if: matrix.componente.proveedor == 'cloudrun'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ matrix.componente.staging.region || vars.GCP_REGION }}-docker.pkg.dev
-          username: oauth2accesstoken
-          password: ${{ steps.auth.outputs.access_token }}
       - name: gcloud
         if: matrix.componente.proveedor == 'cloudrun'
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
@@ -1101,6 +1295,105 @@ jobs:
       - name: Instalar cosign
         if: matrix.componente.proveedor == 'cloudrun' || matrix.componente.proveedor == 'ecs'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # ---- Copia de la imagen y su firma al registro de producción (copiar_imagen) ----------
+      # La identidad es la de staging, solo para leer el origen; la de producción escribe el
+      # destino. Se copia por digest: la firma y lo desplegado siguen siendo los mismos.
+      - name: Validar la configuración de la copia de imagen
+        if: matrix.componente.proveedor == 'cloudrun' && matrix.componente.production.copiar_imagen == true
+        env:
+          SA_STG: ${{ secrets.GCP_SA_DEPLOY_STAGING }}
+          WIF_STG: ${{ secrets.GCP_WIF_PROVIDER_STAGING }}
+          REPO_PROD: ${{ matrix.componente.production.repositorio }}
+          PROYECTO_PROD: ${{ matrix.componente.production.proyecto }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PROYECTO_PROD" ]]; then
+            echo "::error::copiar_imagen exige ambientes.production.proyecto (proyecto del registro de producción)."
+            exit 1
+          fi
+          if [[ -z "$SA_STG" ]]; then
+            echo "::error::copiar_imagen exige el secreto GCP_SA_DEPLOY_STAGING visible en el Environment production (secreto del repositorio o del Environment)."
+            exit 1
+          fi
+          if [[ -z "$WIF_STG" ]]; then
+            echo "::error::copiar_imagen exige el secreto GCP_WIF_PROVIDER_STAGING (provider de WIF del proyecto de staging): el GCP_WIF_PROVIDER del Environment production es el de producción y no sirve para leer el registro de staging."
+            exit 1
+          fi
+          if [[ -z "$REPO_PROD" ]]; then
+            echo "::error::copiar_imagen exige ambientes.production.repositorio (repositorio de Artifact Registry de producción)."
+            exit 1
+          fi
+      - name: Autenticar en GCP (WIF, SA de staging, solo para copiar la imagen)
+        if: matrix.componente.proveedor == 'cloudrun' && matrix.componente.production.copiar_imagen == true
+        id: auth_stg
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_STAGING }}
+          service_account: ${{ secrets.GCP_SA_DEPLOY_STAGING }}
+          token_format: access_token
+          # Solo lo usa el paso siguiente: el token de staging vive 5 minutos, no una hora.
+          access_token_lifetime: 300s
+          # No reemplazar las credenciales de producción del job.
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Copiar la imagen y su firma al registro de producción (por digest)
+        if: matrix.componente.proveedor == 'cloudrun' && matrix.componente.production.copiar_imagen == true
+        id: copia
+        env:
+          ORIGEN: ${{ steps.img.outputs.ref }}
+          REPO_ORIGEN: ${{ matrix.componente.staging.region || vars.GCP_REGION }}-docker.pkg.dev/${{ matrix.componente.staging.proyecto }}/${{ matrix.componente.staging.repositorio || vars.ARTIFACT_REGISTRY_REPO }}/${{ matrix.componente.nombre }}
+          REPO_DESTINO: ${{ matrix.componente.production.region || vars.GCP_REGION }}-docker.pkg.dev/${{ matrix.componente.production.proyecto }}/${{ matrix.componente.production.repositorio }}/${{ matrix.componente.nombre }}
+          TOKEN_STG: ${{ steps.auth_stg.outputs.access_token }}
+          TOKEN_PROD: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          origen_msg="${ORIGEN//[$'\n\r']/ }"
+          if [[ "$ORIGEN" != "$REPO_ORIGEN@sha256:"* ]]; then
+            echo "::error::La imagen construida ('$origen_msg') no es del repositorio de origen esperado ($REPO_ORIGEN). Compruebe staging.proyecto, region y repositorio, y que vars.GCP_REGION y vars.ARTIFACT_REGISTRY_REPO no difieran en el Environment production."
+            exit 1
+          fi
+          digest="${ORIGEN#"$REPO_ORIGEN@"}"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Digest no válido en la referencia de la imagen: '$origen_msg'"
+            exit 1
+          fi
+          destino="$REPO_DESTINO@$digest"
+          trabajo="$(mktemp -d "$RUNNER_TEMP/copia-imagen.XXXXXX")"
+          trap 'rm -rf "$trabajo"' EXIT
+          # Credenciales de Docker aisladas y borradas al salir; los tokens entran por stdin.
+          export DOCKER_CONFIG="$trabajo/docker"
+          mkdir -p "$DOCKER_CONFIG"
+          printf '%s' "$TOKEN_STG" | docker login -u oauth2accesstoken --password-stdin "${REPO_ORIGEN%%/*}"
+          cosign save --dir "$trabajo/imagen" "$ORIGEN"
+          docker logout "${REPO_ORIGEN%%/*}"
+          printf '%s' "$TOKEN_PROD" | docker login -u oauth2accesstoken --password-stdin "${REPO_DESTINO%%/*}"
+          # El destino lleva el digest: sin él, `cosign load` escribe la etiqueta `latest`, que
+          # un repositorio con etiquetas inmutables rechaza desde la segunda imagen.
+          cosign load --dir "$trabajo/imagen" "$destino"
+          copiado="$(gcloud artifacts docker images describe "$destino" --format='value(image_summary.digest)')"
+          if [[ "$copiado" != "$digest" ]]; then
+            echo "::error::El registro de producción no tiene la imagen con el digest esperado ($digest); devolvió '$copiado'."
+            exit 1
+          fi
+          etiqueta="$REPO_DESTINO:${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if ! gcloud artifacts docker tags add "$destino" "$etiqueta"; then
+            # Solo es éxito si la etiqueta ya existe y apunta a este mismo digest.
+            actual="$(gcloud artifacts docker images describe "$etiqueta" --format='value(image_summary.digest)' || true)"
+            if [[ "$actual" != "$digest" ]]; then
+              echo "::error::No se pudo etiquetar la imagen copiada como $etiqueta."
+              exit 1
+            fi
+          fi
+          echo "ref=$destino" >> "$GITHUB_OUTPUT"
+          echo "Imagen en producción: $destino"
+      - name: Login en Artifact Registry (lectura para verificar la firma)
+        if: matrix.componente.proveedor == 'cloudrun'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          # Con copiar_imagen se verifica en el registro de producción; si no, en el de staging.
+          registry: ${{ matrix.componente.production.copiar_imagen == true && (matrix.componente.production.region || vars.GCP_REGION) || (matrix.componente.staging.region || vars.GCP_REGION) }}-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
       # Identidad exacta: la firma (`construir`) y la verificación ocurren en la misma
       # ejecución y en el workflow raíz (no en uno reutilizable), por lo que el SAN del
       # certificado de Fulcio es `<servidor>/<workflow_ref>`. Con `--certificate-github-workflow-sha`
@@ -1112,7 +1405,7 @@ jobs:
       - name: Verificar firma de la imagen (cosign verify)
         if: matrix.componente.proveedor == 'cloudrun'
         env:
-          REF: ${{ steps.img.outputs.ref }}
+          REF: ${{ steps.copia.outputs.ref || steps.img.outputs.ref }}
           IDENT: ${{ github.server_url }}/${{ github.workflow_ref }}
         run: |
           set -euo pipefail
@@ -1162,7 +1455,7 @@ jobs:
           service: ${{ env.SERVICIO }}
           region: ${{ env.REGION }}
           project_id: ${{ env.PROYECTO }}
-          image: ${{ steps.img.outputs.ref }}
+          image: ${{ steps.copia.outputs.ref || steps.img.outputs.ref }}
           secrets: ${{ vars.CLOUD_RUN_SECRETS }}
           env_vars: |
             APP_ENV=production
@@ -1205,7 +1498,7 @@ jobs:
       - name: ID token para el canary (servicio privado)
         if: matrix.componente.proveedor == 'cloudrun' && matrix.componente.acceso == 'iam'
         id: idtok
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_SA_DAST_PROD }}
@@ -1251,6 +1544,122 @@ jobs:
         env:
           HEALTH_PATH: ${{ vars.HEALTH_PATH }}
           TOKEN: ${{ steps.idtok.outputs.id_token }}
+      # Firebase Hosting solo como entrada del servicio de Cloud Run: publica los rewrites sin
+      # build y sin reglas, y corre solo si los pasos anteriores dejaron el servicio sano.
+      - name: Firebase Hosting como entrada (solo rewrites, sin build)
+        if: matrix.componente.proveedor == 'cloudrun' && matrix.componente.hosting_entrada == true
+        working-directory: ${{ matrix.componente.hosting_ruta }}
+        env:
+          SITE: ${{ matrix.componente.production.site || matrix.componente.production.proyecto }}
+        run: |
+          set -euo pipefail
+          if [[ "$AMBIENTE" == "production" ]]; then
+            trap 'rc=$?; [[ "$rc" -eq 0 ]] || echo "::error::Cloud Run quedó en la revisión nueva; Hosting sigue en la versión anterior. Rollback de Hosting: firebase hosting:clone $SITE:previa $SITE:live"; exit "$rc"' EXIT
+          fi
+          # Falla cerrado: firebase.json solo puede apuntar al servicio recién desplegado.
+          python3 -I - <<'PY'
+          import json, os, subprocess, sys
+
+          def fallar(mensaje):
+              print(f"::error::firebase.json (hosting_entrada): {mensaje}")
+              sys.exit(1)
+
+          try:
+              with open("firebase.json", encoding="utf-8") as f:
+                  cfg = json.load(f)
+          except FileNotFoundError:
+              fallar("no existe en hosting_entrada.ruta")
+          except (OSError, ValueError):
+              fallar("no se pudo leer como JSON")
+          # Listas cerradas: lo que no figura se rechaza (predeploy, source, function, pinTag, etc.).
+          def solo(mapa, claves, donde):
+              extra = sorted(set(mapa) - set(claves))
+              if extra:
+                  fallar(f"{donde} no admite {', '.join(map(repr, extra))} (solo {', '.join(claves)})")
+
+          if isinstance(cfg, dict):
+              solo(cfg, ("hosting", "$schema"), "el primer nivel")
+          hosting = cfg.get("hosting") if isinstance(cfg, dict) else None
+          if not isinstance(hosting, dict):
+              fallar("hosting debe ser un objeto (el arreglo multisitio no está soportado)")
+          solo(hosting, ("site", "public", "ignore", "rewrites", "redirects", "headers", "cleanUrls",
+                         "trailingSlash", "appAssociation", "i18n"), "hosting")
+          rewrites = hosting.get("rewrites")
+          if isinstance(rewrites, list):
+              for rewrite in rewrites:
+                  if not isinstance(rewrite, dict):
+                      fallar("cada rewrite debe ser un objeto")
+                  solo(rewrite, ("source", "regex", "run", "destination", "dynamicLinks"), "cada rewrite")
+          runs = [r["run"] for r in rewrites if "run" in r] if isinstance(rewrites, list) else []
+          if not runs:
+              fallar("hosting.rewrites debe tener al menos una entrada con run")
+          servicio, region = os.environ["SERVICIO"], os.environ["REGION"]
+          for run in runs:
+              if not isinstance(run, dict) or run.get("serviceId") != servicio:
+                  fallar(f"todo rewrites[].run.serviceId debe ser el servicio desplegado ({' '.join(servicio.split())})")
+              solo(run, ("serviceId", "region"), "rewrites[].run")
+              # Explícita: sin region, Firebase asume us-central1.
+              if run.get("region") != region:
+                  fallar(f"todo rewrites[].run.region es obligatorio y debe ser la región del despliegue ({' '.join(region.split())})")
+          # Otro sitio dejaría la copia «previa» y el rollback apuntando a un sitio que no se publicó.
+          sitio = os.environ["SITE"]
+          if "site" in hosting and hosting["site"] != sitio:
+              fallar(f"hosting.site debe ser el sitio del ambiente ({' '.join(sitio.split())})")
+          if "site" not in hosting and sitio != os.environ["PROYECTO"]:
+              ambiente = os.environ["AMBIENTE"]
+              fallar(f"falta hosting.site: sin él, Firebase publica en el sitio del proyecto. Declare hosting.site igual a ambientes.{ambiente}.site")
+          # Lo publicado queda en internet: nunca la raíz (ahí está el gha-creds-*.json de WIF).
+          publico = hosting.get("public")
+          if not isinstance(publico, str) or not publico:
+              fallar("hosting.public es obligatorio: un subdirectorio de hosting_entrada.ruta")
+          if os.path.isabs(publico) or ".." in publico.split("/") or os.path.normpath(publico) == ".":
+              fallar("hosting.public debe ser un subdirectorio propio y relativo (ni «.», ni absoluto, ni con «..»)")
+          carpeta = os.path.join(os.path.realpath("."), os.path.normpath(publico))
+          if not os.path.isdir(carpeta):
+              fallar("hosting.public no existe")
+          if os.path.realpath(carpeta) != carpeta:
+              fallar("hosting.public no puede ser ni atravesar un enlace simbólico")
+          for base, directorios, archivos in os.walk(carpeta):
+              for nombre in directorios + archivos:
+                  if nombre.startswith("gha-creds-"):
+                      fallar("hosting.public contiene un archivo de credenciales (gha-creds-*)")
+                  if os.path.islink(os.path.join(base, nombre)):
+                      fallar("hosting.public no puede contener enlaces simbólicos")
+          def git(*orden):
+              r = subprocess.run(["git", "--literal-pathspecs", *orden, "--", os.path.normpath(publico)],
+                                 capture_output=True)
+              if r.returncode != 0:
+                  fallar("git no pudo revisar hosting.public")
+              return r.stdout
+
+          if not git("ls-files", "-z"):
+              fallar("hosting.public debe estar versionado en git")
+          # Nada generado en el runner: ni sin versionar (aunque esté ignorado) ni modificado.
+          if (git("ls-files", "--others", "-z") or git("ls-files", "--others", "--exclude-standard", "-z")
+                  or git("status", "--porcelain")):
+              fallar("todo archivo dentro de hosting.public debe estar versionado y sin cambios")
+          PY
+          npm i -g "firebase-tools@${FIREBASE_TOOLS_VERSION}"
+          # pinTags viene activado en firebase-tools y crea etiquetas de tráfico en Cloud Run.
+          firebase experiments:disable pintags
+          # D7: copia de la versión en vivo al canal "previa" antes del deploy
+          firebase hosting:channel:create previa --project "$PROYECTO" --expires 30d --non-interactive >/dev/null 2>&1 || true
+          firebase hosting:clone "$SITE:live" "$SITE:previa" --project "$PROYECTO" || echo "::warning::Sin copia previa"
+          # `--only hosting` literal: vars.FIREBASE_DEPLOY_ONLY no se aplica a este paso.
+          rc=0
+          firebase deploy --only hosting --project "$PROYECTO" --non-interactive \
+            --message "$AMBIENTE ${GITHUB_SHA::7}" 2>&1 \
+            | tee "$RUNNER_TEMP/hosting.log" || rc=$?
+          # Sitio de Hosting ausente y falso verde de `firebase deploy` (ver ci-node-firebase.yml).
+          if grep -qiE 'site not found|404.*site|no site (named|with id)' "$RUNNER_TEMP/hosting.log"; then
+            echo "::error::El proyecto $PROYECTO no tiene creado el sitio de Hosting '$SITE'. Créelo una vez con: firebase hosting:sites:create $SITE --project $PROYECTO (03-scripts/setup-oidc-gcp.sh lo verifica y lo crea al federar). Si el siteId no puede ser el del proyecto, declárelo en firebase.json (\"site\") y en el manifiesto (ambientes.$AMBIENTE.site)."
+            exit 1
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          if grep -qiE 'failed to create function|failed to update function|Build failed with status|Deploy failed|had HTTP Error' "$RUNNER_TEMP/hosting.log"; then
+            echo "::error::firebase deploy terminó con código 0 pero su registro contiene fallos: el despliegue NO está completo."
+            exit 1
+          fi
 
       # ---- AWS ------------------------------------------------------------------
       - name: Credenciales AWS (OIDC, rol de producción)
