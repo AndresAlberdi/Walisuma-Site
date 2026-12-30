@@ -1,4 +1,5 @@
 import "server-only";
+import { guardarYAvisar } from "../alertas";
 import type { Config } from "../config";
 import type {
   Catalog,
@@ -294,9 +295,11 @@ export class OdooCommerceProvider implements CommerceProvider {
     if (o.state === "draft" || o.state === "sent") {
       await this.odoo.call("sale.order", "action_confirm", { ids: [o.id] });
       await this.nota(o.id, `${p.medio === "card" ? "Pago con tarjeta confirmado" : "Pago QR confirmado"} (${p.provider})${p.amountBob != null ? ` por Bs ${p.amountBob.toFixed(2)}` : ""} — transacción ${p.transactionId} — ${p.paidAt} ${marcaPago(p)}`, "ERROR", { ref, proveedor: p.provider, tx: p.transactionId });
-    } else if (o.state !== "cancel" && (await this.recordUnmatchedPayment(ref, { ...p, reason: "orden_ya_confirmada" }))) {
+    } else if (o.state !== "cancel") {
       // Otra persona u otro cobro la confirmó entre la lectura y este paso.
-      console.warn(JSON.stringify({ severity: "ERROR", message: "Pago sin aplicar: requiere revisión", ref, proveedor: p.provider, tx: p.transactionId, motivo: "orden_ya_confirmada" }));
+      await guardarYAvisar({ ref, proveedor: p.provider, tx: p.transactionId, motivo: "orden_ya_confirmada" }, () =>
+        this.recordUnmatchedPayment(ref, { ...p, reason: "orden_ya_confirmada" }),
+      );
     }
     const orden = await this.getOrder(ref);
     if (!orden) throw new OdooError(`Orden ${ref} no encontrada`, 404);

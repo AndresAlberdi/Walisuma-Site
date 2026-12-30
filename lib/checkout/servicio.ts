@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { guardarYAvisar, registrarAlerta } from "../alertas";
 import { cotizar } from "../commerce/catalog";
 import type { Catalog, CommerceProvider, ExchangeRate, MotivoRevision, Order } from "../commerce/types";
 import { MENSAJE_TASA_VENCIDA, usdABob } from "../currency";
@@ -113,16 +114,17 @@ function montoCoincide(p: EventoPago): boolean {
 
 /** Registra en la orden un pago que no la confirma. Lanza si no pudo: quien llama debe reintentar. */
 async function registrarSinAplicar(d: Dependencias, ref: string, proveedor: ProveedorPago, pago: EventoPago, reason: MotivoRevision) {
-  const nuevo = await d.commerce.recordUnmatchedPayment(ref, {
-    provider: proveedor.id,
-    medio: proveedor.medio,
-    transactionId: pago.transactionId,
-    amountBob: pago.amountBob,
-    requestedBob: pago.requestedBob,
-    paidAt: pago.paidAt,
-    reason,
-  });
-  if (nuevo) registrar("ERROR", "Pago sin aplicar: requiere revisión", { ref, proveedor: proveedor.id, tx: pago.transactionId, motivo: reason });
+  await guardarYAvisar({ ref, proveedor: proveedor.id, tx: pago.transactionId, motivo: reason }, () =>
+    d.commerce.recordUnmatchedPayment(ref, {
+      provider: proveedor.id,
+      medio: proveedor.medio,
+      transactionId: pago.transactionId,
+      amountBob: pago.amountBob,
+      requestedBob: pago.requestedBob,
+      paidAt: pago.paidAt,
+      reason,
+    }),
+  );
 }
 
 function exigirVigente(tasa: ExchangeRate): ExchangeRate {
@@ -139,7 +141,7 @@ export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: Exch
     const emisor = proveedorDe(d, anterior.proveedor);
     if (!emisor) {
       // No se puede saber si ese cobro ya se pagó: emitir otro arriesga cobrar dos veces.
-      registrar("ERROR", "La orden tiene un cobro de un proveedor no configurado", { ref: orden.ref, proveedor: anterior.proveedor });
+      registrarAlerta("cobro_por_verificar", { ref: orden.ref, ...anterior, motivo: "proveedor_no_configurado" });
       throw new ErrorNegocio("Este pedido tiene un pago en revisión. Contáctenos para completarlo.", 409);
     }
     const estado = await emisor.getStatus(anterior.tx);
@@ -248,8 +250,8 @@ export async function consultarEstado(d: Dependencias, ref: string): Promise<Est
  * a consultar el cobro. Devuelve `null` si no cambió ni confirmó la orden.
  */
 export async function procesarEvento(d: Dependencias, ev: EventoPago): Promise<EstadoOrden | null> {
-  if (!hayDinero(ev) || !ev.orderRef) return null;
-  const orden = await d.commerce.getOrder(ev.orderRef);
+  if (!hayDinero(ev)) return null;
+  const orden = ev.orderRef ? await d.commerce.getOrder(ev.orderRef) : null;
   const r = separarReferenciaPago(orden?.paymentReference ?? null);
   const vigente = r?.proveedor === d.payments.id && r.tx === ev.transactionId;
   if (orden?.status === "pending_payment" && vigente) {
@@ -259,7 +261,8 @@ export async function procesarEvento(d: Dependencias, ev: EventoPago): Promise<E
   const pago = await d.payments.getStatus(ev.transactionId);
   if (hayDinero(pago)) {
     if (!orden) {
-      registrar("ERROR", "Pago de una orden que no existe", { ref: ev.orderRef, proveedor: d.payments.id, tx: ev.transactionId });
+      // Sin orden donde anotarlo, esta señal es su único rastro en el sitio.
+      registrarAlerta("pago_revisar", { ref: ev.orderRef, proveedor: d.payments.id, tx: ev.transactionId, motivo: "orden_inexistente" });
       return null;
     }
     const motivo = orden.status === "cancelled" ? "orden_anulada" : vigente ? "orden_ya_confirmada" : "no_vigente";

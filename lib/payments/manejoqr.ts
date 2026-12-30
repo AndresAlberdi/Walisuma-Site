@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { z } from "zod";
 import { ErrorNegocio } from "../checkout/servicio";
 import { permitir } from "../security/rate-limit";
+import { AvisoNoReconocido } from "./types";
 import type { EstadoPago, EventoPago, QrEmitido, QrPaymentProvider, SolicitudQr } from "./types";
 
 /**
@@ -333,10 +334,10 @@ export class ManejoQrProvider implements QrPaymentProvider {
     try {
       json = JSON.parse(rawBody);
     } catch {
-      throw new Error("Notificación no reconocida");
+      throw new AvisoNoReconocido();
     }
     const r = aviso.safeParse(json);
-    if (!r.success) throw new Error("Notificación no reconocida");
+    if (!r.success) throw new AvisoNoReconocido();
     // Acelerador, no verdad: el caso de uso vuelve a consultar `getStatus` antes de confirmar.
     return this.evento(r.data.cobro);
   }

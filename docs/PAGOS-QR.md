@@ -27,10 +27,20 @@ El caso de uso (`lib/checkout/servicio.ts`) ya resuelve lo que es común a cualq
 - El pago solo confirma si el monto cobrado (`amountBob`) es igual al solicitado (`requestedBob`): todo proveedor debe informar ambos.
 - Sondeo del navegador cada 4 s (`GET /api/pedidos/<ref>/`) **y** webhook (`POST /api/pagos/webhook/<proveedor>/`): basta con que llegue uno.
 
+### 1.1 Señales para las alertas
+
+Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas de Cloud Monitoring filtran por ese campo, no por el texto: renombrarlo apaga la alerta. Solo llevan `ref`, `proveedor`, `tx` y `motivo`. **Las políticas aún no están creadas.**
+
+| `alerta` | Cuándo | `motivo` |
+|---|---|---|
+| `pago_revisar` | Hay dinero sin aplicar a una orden. Una vez por pago, salvo consultas simultáneas; `sin_registrar` y `orden_inexistente` pueden repetirse | `orden_anulada`, `orden_ya_confirmada`, `no_vigente`, `monto_distinto`, `orden_inexistente`, `sin_registrar` |
+| `aviso_pago_fallido` | Un aviso con firma válida terminó en error. Un fallo aislado se resuelve con el reintento | `error_al_procesar`, `aviso_no_reconocido` |
+| `cobro_por_verificar` | El cliente pide otro QR y su cobro anterior es de un proveedor no configurado. No prueba que haya dinero | `proveedor_no_configurado` |
+
 ## 2. Proveedor simulado (`PAYMENT_PROVIDER=mock`)
 
 - Emite un QR con datos de prueba (no cobra dinero) y lo muestra con el aviso «Entorno de pruebas».
-- Botón «Simular pago aprobado» (`POST /api/pedidos/<ref>/simular-pago/`), disponible **solo** fuera de producción.
+- Botón «Simular pago aprobado» (`POST /api/pedidos/<ref>/simular-pago/`), disponible **solo** fuera de producción. Con el cuerpo `{"montoBob": 1.15}` simula un pago por otro monto, que queda en revisión y emite `pago_revisar`.
 - Webhook de prueba firmado con HMAC-SHA256 sobre el cuerpo crudo:
 
   ```bash
