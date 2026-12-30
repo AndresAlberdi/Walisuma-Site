@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getConfig } from "@/lib/config";
-import { CABECERA_TOKEN_PEDIDO, rutaPedido, tokenDeUbicacion, vencimientoDeToken } from "@/lib/pedido-token";
+import { CABECERA_TOKEN_PEDIDO, ocultarTokenDePedido, rutaPedido, tokenDeUbicacion, tokenGuardado, vencimientoDeToken } from "@/lib/pedido-token";
 import { ENLACE_NO_VALIDO, autorizarOrden } from "@/lib/pedidos-api";
 import { tokenOrden, tokenOrdenDeConfig } from "@/lib/security/token";
 
@@ -71,5 +71,42 @@ describe("vencimiento del token del pedido", () => {
     const t = tokenOrdenDeConfig(ref, { orderTokenSecret: "s".repeat(40), ORDER_TOKEN_TTL_DAYS: 7 }, ahora);
     expect(vencimientoDeToken(t)?.getTime()).toBe(ahora + 7 * 86_400_000);
     expect(vencimientoDeToken("sin-formato")).toBeNull();
+  });
+});
+
+describe("token del pedido mientras el anti-bot está en la página", () => {
+  const RUTA = "/pago/pedido/WS-20261230-AB12/";
+  function navegador(url: string) {
+    const datos = new Map<string, string>();
+    const location = new URL(url, "https://walisuma.test");
+    const ir = (_e: unknown, _t: string, u: string) => (location.href = new URL(u, location).href);
+    vi.stubGlobal("window", { location, history: { replaceState: ir } });
+    vi.stubGlobal("sessionStorage", { getItem: (k: string) => datos.get(k) ?? null, setItem: (k: string, v: string) => datos.set(k, v) });
+    return location;
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lo quita de la dirección completa, sobrevive a una recarga y lo repone al terminar", () => {
+    const l = navegador(`${RUTA}#t=v2.abc.firma`);
+    const reponer = ocultarTokenDePedido();
+    expect(l.href).toBe(`https://walisuma.test${RUTA}`);
+    expect(tokenGuardado()).toBe("v2.abc.firma");
+    reponer();
+    expect(l.href).toBe(`https://walisuma.test${RUTA}#t=v2.abc.firma`);
+  });
+
+  it("no toca la dirección de otra página si ya se navegó", () => {
+    const l = navegador(`${RUTA}#t=v2.abc.firma`);
+    const reponer = ocultarTokenDePedido();
+    l.href = "https://walisuma.test/tienda/";
+    reponer();
+    expect(l.href).toBe("https://walisuma.test/tienda/");
+  });
+
+  it("sin token no hace nada", () => {
+    const l = navegador("/pago/");
+    ocultarTokenDePedido()();
+    expect(l.href).toBe("https://walisuma.test/pago/");
+    expect(tokenGuardado()).toBe("");
   });
 });

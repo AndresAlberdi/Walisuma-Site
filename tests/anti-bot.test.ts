@@ -30,7 +30,8 @@ const cuerpo = {
   acceptTerms: true,
 };
 let ip = 0;
-const pagar = (token?: string, datos: unknown = cuerpo) =>
+const unico = (t?: string) => (t === "t" ? `t-${++ip}` : t);
+const pagar = (crudo?: string, datos: unknown = cuerpo, token = unico(crudo)) =>
   checkout(
     new Request("https://walisuma.test/api/checkout/", {
       method: "POST",
@@ -38,7 +39,7 @@ const pagar = (token?: string, datos: unknown = cuerpo) =>
       body: JSON.stringify(datos),
     }),
   );
-const pedirQr = (token?: string) =>
+const pedirQr = (crudo?: string, token = unico(crudo)) =>
   nuevoQr(
     new Request("https://walisuma.test/api/pedidos/S00012/qr/", {
       method: "POST",
@@ -70,6 +71,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllEnvs();
+  (globalThis as unknown as { __walisumaLimites?: Map<string, unknown> }).__walisumaLimites?.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   for (const f of [iniciarCheckout, emitirQr, cloudflare]) f.mockReset();
@@ -169,6 +171,27 @@ describe("anti-bot activo", () => {
     expect(registro).not.toContain("token-privado");
   });
 
+  it("un mismo token no crea dos órdenes, aunque Cloudflare apruebe las dos solicitudes simultáneas", async () => {
+    responde({ success: true, action: "checkout" });
+    const estados = (await Promise.all([pagar("repetido"), pagar("repetido"), pagar("repetido")])).map((r) => r.status);
+    expect(estados.sort()).toEqual([201, 403, 403]);
+    expect(iniciarCheckout).toHaveBeenCalledTimes(1);
+  });
+
+  it("las solicitudes sin token no gastan el cupo de quien comparte la IP", async () => {
+    const desde = (token?: string) =>
+      checkout(
+        new Request("https://walisuma.test/api/checkout/", {
+          method: "POST",
+          headers: { "x-forwarded-for": "203.0.113.77", ...(token ? { [CABECERA_ANTI_BOT]: token } : {}) },
+          body: JSON.stringify(cuerpo),
+        }),
+      );
+    for (let i = 0; i < 10; i++) expect((await desde()).status).toBe(403);
+    responde({ success: true, action: "checkout" });
+    expect((await desde("legitimo")).status).toBe(201);
+  });
+
   it("un formulario con datos inválidos no gasta el token", async () => {
     expect((await pagar("t", { ...cuerpo, acceptTerms: false })).status).toBe(422);
     expect(cloudflare).not.toHaveBeenCalled();
@@ -185,6 +208,14 @@ describe("configuración de Turnstile", () => {
     ODOO_DB: "prueba",
     ODOO_API_KEY: "k".repeat(20),
   };
+
+  it("producción no funciona sin anti-bot, salvo en una emergencia declarada y con aviso", async () => {
+    expect(() => construirConfig(produccion)).toThrow(/anti-bot es obligatorio/);
+    for (const [k, v] of Object.entries({ ...produccion, TURNSTILE_DISABLED_IN_PRODUCTION: "true" })) vi.stubEnv(k, v);
+    reiniciarConfig();
+    expect((await pagar()).status).toBe(201);
+    expect(vi.mocked(console.log).mock.calls.flat().join()).toContain("Anti-bot desactivado en producción");
+  });
 
   it("exige las dos claves o ninguna", () => {
     expect(() => construirConfig({ TURNSTILE_SITE_KEY: SITIO })).toThrow(/van juntas/);

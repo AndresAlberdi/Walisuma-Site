@@ -6,7 +6,7 @@
 | 1.1 | 2026-12-17 | §5: el límite por IP usa la dirección que agrega Cloud Run, no la que envía el visitante |
 | 1.2 | 2026-12-29 | §1: tipo de cambio oficial del BCB desde Odoo; sin tasa fija en producción |
 | 1.3 | 2026-12-30 | §5: número de proxies de confianza configurable (`TRUSTED_PROXY_HOPS`) y tope de memoria del límite por IP |
-| 1.4 | 2026-12-30 | §5: anti-bot del pago con Cloudflare Turnstile, apagado sin claves |
+| 1.4 | 2026-12-30 | §5: anti-bot del pago con Cloudflare Turnstile, apagado sin claves salvo en producción, que las exige |
 
 ## 1. Contexto y objetivo
 
@@ -100,7 +100,7 @@ El catálogo nunca se incrusta en la compilación (`connection()` lo difiere a l
 | Clave de Odoo | Usuario técnico dedicado con permisos mínimos (ver `INTEGRACION-ODOO.md`); nunca llega al navegador |
 | CSRF | Las API que modifican estado exigen mismo origen |
 | Abuso | Límite por IP en memoria por instancia en cotizar, checkout, QR y contacto. La IP es el último valor de `X-Forwarded-For` (lo agrega Cloud Run); con proxies propios delante (Firebase Hosting, balanceador) se fija su número en `TRUSTED_PROXY_HOPS` (0 por defecto), tras medirlo en staging. Con un valor mayor que 0, una llamada directa a `*.run.app` puede falsificar la IP (evadir el límite o gastar el cupo de otra persona), así que no reemplaza los controles de D6 (`HOSTING-WALISUMA.md` §6.3). Se guardan como máximo 10.000 ventanas por instancia; tamaño máximo de cuerpo |
-| Anti-bot | Cloudflare Turnstile en el pago y al emitir otro QR, apagado mientras no existan `TURNSTILE_SITE_KEY` y `TURNSTILE_SECRET_KEY`. Lo verifica el servidor antes de crear la orden o el QR; el token es de un solo uso y vale solo para su acción. Si Cloudflare no responde, falla cerrado (503): no se vende hasta que vuelva o se retiren las claves. No se envía a Cloudflare la IP ni datos del pedido desde el servidor |
+| Anti-bot | Cloudflare Turnstile en el pago y al emitir otro QR, apagado mientras no existan `TURNSTILE_SITE_KEY` y `TURNSTILE_SECRET_KEY`; en producción son obligatorias. Lo verifica el servidor antes de crear la orden o el QR; el token es de un solo uso y vale solo para su acción. Si Cloudflare no responde, falla cerrado (503): no se vende hasta que vuelva o se ponga `TURNSTILE_DISABLED_IN_PRODUCTION=true` y se retiren las claves. El servidor no envía a Cloudflare la IP ni datos del pedido. El navegador sí le envía la dirección de la página, por lo que el token del pedido se quita de la URL mientras el control está visible y se repone después |
 | Webhook | Firma HMAC-SHA256 en comparación de tiempo constante; solo la transacción vigente confirma |
 | Cabeceras | CSP con un solo origen externo, `https://challenges.cloudflare.com` (`script-src` y `frame-src`), HSTS con preload, `X-Frame-Options: DENY`, `nosniff`, `Permissions-Policy` |
 | Proxy de imágenes | Lista blanca de modelos y campos, detección de tipo real, rechaza SVG |

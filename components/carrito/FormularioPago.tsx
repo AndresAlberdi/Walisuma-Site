@@ -61,6 +61,8 @@ export function FormularioPago() {
       }
       sessionStorage.setItem(claveQr(j.ref), JSON.stringify(j.qr));
       vaciar();
+      // Next puede conservar esta página oculta: sin esto, otra compra encontraría el botón ocupado.
+      setEnviando(false);
       router.push(rutaPedido(j.ref, j.token));
     } catch (err) {
       setFallo((err as Error).message);

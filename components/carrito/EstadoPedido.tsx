@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { QrParaCliente } from "@/lib/checkout/servicio";
 import { fechaCorta, formatoBob, formatoUsd } from "@/lib/currency";
-import { CABECERA_TOKEN_PEDIDO, tokenDeUbicacion, vencimientoDeToken } from "@/lib/pedido-token";
+import { CABECERA_TOKEN_PEDIDO, tokenDeUbicacion, tokenGuardado, vencimientoDeToken } from "@/lib/pedido-token";
 import { claveQr } from "./FormularioPago";
 import { useAntiBot } from "./useAntiBot";
 
@@ -66,7 +66,7 @@ export function EstadoPedido() {
   // Debe declararse antes del efecto de sondeo: los efectos corren en orden de declaración.
   useEffect(() => {
     const { token: t, legado } = tokenDeUbicacion(window.location.hash, window.location.search);
-    token.current = t;
+    token.current = t || tokenGuardado();
     // Un enlace anterior con ?t=: se pasa al fragmento para que no vuelva a viajar al servidor.
     if (legado) window.history.replaceState(null, "", `${window.location.pathname}#t=${encodeURIComponent(t)}`);
   }, []);

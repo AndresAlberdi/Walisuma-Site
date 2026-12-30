@@ -1,9 +1,10 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { CABECERA_ANTI_BOT, type AccionAntiBot } from "../anti-bot";
 import { ErrorNegocio } from "../checkout/servicio";
 import { getConfig } from "../config";
 import { registrar } from "../http";
+import { permitir } from "./rate-limit";
 
 /**
  * Verificación de Cloudflare Turnstile en el servidor (D6, docs/HOSTING-WALISUMA.md §6.3).
@@ -14,6 +15,7 @@ const URL_VERIFICACION = "https://challenges.cloudflare.com/turnstile/v0/sitever
 const LARGO_MAXIMO = 2048;
 const TIEMPO_MS = 4000;
 const INTENTOS = 2;
+const VIDA_TOKEN_MS = 5 * 60_000;
 
 /** Claves públicas de prueba de Cloudflare: aprueban o rechazan siempre. */
 export const esClaveDePrueba = (clave: string) => /^[123]x0{10,}[A-F]{2}$/.test(clave);
@@ -27,12 +29,30 @@ interface Respuesta {
   "error-codes"?: string[];
 }
 
-/** Lanza ErrorNegocio si la solicitud no trae un token de Turnstile válido para `accion`. */
-export async function exigirAntiBot(req: Request, accion: AccionAntiBot): Promise<void> {
-  const secreto = getConfig().TURNSTILE_SECRET_KEY;
-  if (!secreto) return;
+/**
+ * Comprobación barata, para hacer antes del límite por IP: quien no trae token no gasta el cupo
+ * de las demás personas que comparten su dirección. Devuelve el token, o null si está apagado.
+ */
+export function exigirTokenAntiBot(req: Request): string | null {
+  if (!getConfig().TURNSTILE_SECRET_KEY) return null;
   const token = req.headers.get(CABECERA_ANTI_BOT) ?? "";
   if (!token || token.length > LARGO_MAXIMO) throw new ErrorNegocio(RECHAZO, 403);
+  return token;
+}
+
+/** Lanza ErrorNegocio si la solicitud no trae un token de Turnstile válido para `accion`. */
+export async function exigirAntiBot(req: Request, accion: AccionAntiBot): Promise<void> {
+  const { TURNSTILE_SECRET_KEY: secreto, APP_ENV } = getConfig();
+  const token = exigirTokenAntiBot(req);
+  if (!secreto || token === null) {
+    if (APP_ENV === "production") registrar("WARNING", "Anti-bot desactivado en producción", { accion });
+    return;
+  }
+  // Cloudflare detecta la reutilización con retraso: dos solicitudes simultáneas con el mismo token
+  // podrían pasar ambas. Se anota (solo su huella) antes de consultar. Las claves de prueba
+  // entregan siempre el mismo token.
+  const huella = createHash("sha256").update(token).digest("base64url");
+  if (!esClaveDePrueba(secreto) && !permitir(`turnstile:${huella}`, 1, VIDA_TOKEN_MS)) throw new ErrorNegocio(RECHAZO, 403);
 
   const r = await consultar(secreto, token);
   const codigos = r?.["error-codes"] ?? [];
