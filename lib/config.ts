@@ -59,6 +59,8 @@ const esquema = z
     PAYMENT_WEBHOOK_SECRET: z.string().min(32).optional(),
 
     ORDER_TOKEN_SECRET: z.string().min(32).optional(),
+    /** Días de validez del enlace de un pedido (token con vencimiento firmado). */
+    ORDER_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
     REVALIDATE_SECRET: z.string().min(32).optional(),
     SHIPPING_METHODS: z
       .string()

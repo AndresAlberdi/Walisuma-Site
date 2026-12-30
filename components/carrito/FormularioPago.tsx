@@ -6,6 +6,7 @@ import { useState } from "react";
 import { MENSAJE_TASA_VENCIDA, fechaCorta, formatoBob, formatoUsd, usdABob } from "@/lib/currency";
 import { useCarrito } from "./useCarrito";
 import { useCotizacion } from "./useCotizacion";
+import { rutaPedido } from "@/lib/pedido-token";
 
 export const claveQr = (ref: string) => `walisuma.qr.${ref}`;
 
@@ -58,7 +59,7 @@ export function FormularioPago() {
       }
       sessionStorage.setItem(claveQr(j.ref), JSON.stringify(j.qr));
       vaciar();
-      router.push(`/pago/pedido/${encodeURIComponent(j.ref)}/?t=${encodeURIComponent(j.token)}`);
+      router.push(rutaPedido(j.ref, j.token));
     } catch (err) {
       setFallo((err as Error).message);
       setEnviando(false);
@@ -146,6 +147,10 @@ export function FormularioPago() {
           <input type="checkbox" name="acceptTerms" required className="mt-1 accent-cafe" />
           <span>He leído y acepto la <Link href="/privacy-policy/" className="underline" target="_blank">política de cambios y devoluciones</Link>.</span>
         </label>
+        <p className="mt-3 text-[12px] font-normal">
+          Usaremos sus datos solo para procesar y entregar su pedido, según nuestra{" "}
+          <Link href="/politica-de-privacidad/" className="underline" target="_blank" rel="noopener noreferrer">política de privacidad</Link>.
+        </p>
         {fallo && <p role="alert" className="mt-4 text-[13px] text-terracota">{fallo}</p>}
         <button type="submit" className="boton-solido mt-6 w-full" disabled={bloqueado}>
           {enviando ? "Generando QR…" : "Pagar con QR"}

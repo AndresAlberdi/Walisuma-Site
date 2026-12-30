@@ -40,6 +40,13 @@ case "$*" in
   "run services describe"*"status.url"*) echo "https://prueba.example.com" ;;
   "run services describe"*) fallar "$FALLO_SERVICIO" ;;
   "artifacts repositories describe"*"immutableTags"*) echo "True" ;;
+  "projects get-ancestors"*)
+    [[ "$ANCESTROS" == "error" ]] && { echo "ERROR: (gcloud) PERMISSION_DENIED: denied." >&2; exit 1; }
+    printf 'project\tproyecto-prueba\n%b' "$ANCESTROS" ;;
+  "billing projects describe"*) printf '%b\n' "$FACTURACION" ;;
+  "billing budgets list"*)
+    [[ "$PRESUPUESTOS" == "error" ]] && { echo "ERROR: (gcloud) PERMISSION_DENIED: denied." >&2; exit 1; }
+    [[ -z "$PRESUPUESTOS" ]] || echo "$PRESUPUESTOS" ;;
 esac
 exit 0
 `;
@@ -58,13 +65,21 @@ const CLAVE = "k".repeat(40);
 const GENERADOS = ["walisuma-order-token-secret", "walisuma-payment-webhook-secret", "walisuma-revalidate-secret"];
 
 function correr(
-  fallos: { secreto?: string; servicio?: string; version?: string } = {},
+  fallos: {
+    secreto?: string;
+    servicio?: string;
+    version?: string;
+    ancestros?: string;
+    facturacion?: string;
+    presupuestos?: string;
+  } = {},
   modo = "--si",
   extra: string[] = [],
   entrada = "",
+  ambiente = "staging",
 ) {
   const registro = path.join(dir, "registro");
-  const r = spawnSync("bash", [SCRIPT, "--project", "proyecto-prueba", "--ambiente", "staging", modo, ...extra], {
+  const r = spawnSync("bash", [SCRIPT, "--project", "proyecto-prueba", "--ambiente", ambiente, modo, ...extra], {
     encoding: "utf8",
     input: entrada,
     env: {
@@ -75,6 +90,9 @@ function correr(
       FALLO_SECRETO: fallos.secreto ?? "",
       FALLO_SERVICIO: fallos.servicio ?? "",
       VERSION_SECRETO: fallos.version ?? "ENABLED",
+      ANCESTROS: fallos.ancestros ?? "organization\t123456789",
+      FACTURACION: fallos.facturacion ?? "True\tbillingAccounts/0A1B2C-3D4E5F-6A7B8C",
+      PRESUPUESTOS: fallos.presupuestos ?? "",
     },
   });
   const llamadas = existsSync(registro) ? readFileSync(registro, "utf8").split("\n") : [];
@@ -105,12 +123,46 @@ describe("bootstrap-gcp.sh: existencia de recursos", () => {
     expect(r.con("run deploy")).toHaveLength(0);
   });
 
+  it("en staging el siguiente paso de WIF lleva --sin-firebase y no --modo", () => {
+    const r = correr();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("--ambiente staging --sin-firebase");
+    expect(r.stdout).not.toContain("--modo");
+  });
+
   it("crea los tres secretos y el servicio cuando Google confirma que no existen", () => {
     const r = correr({ secreto: "no_existe", servicio: "sin_servicio" });
     expect(r.status, r.stderr).toBe(0);
     expect(r.con("secrets create")).toHaveLength(3);
     esperarValoresGenerados(r);
     expect(r.con("run deploy")).toHaveLength(1);
+    // Staging conserva el acceso por allUsers y la tasa fija.
+    expect(r.con("run deploy")[0]).toContain("--allow-unauthenticated");
+    expect(r.con("run deploy")[0]).toContain("EXCHANGE_RATE_USD_BOB=6.96");
+    expect(r.con("run deploy")[0]).toContain("COMMERCE_PROVIDER=seed");
+    expect(r.con("run deploy")[0]).not.toContain("--no-invoker-iam-check");
+    expect(r.stdout).not.toContain("Environment «production»");
+  });
+
+  it("rechaza una URL del sitio que inyecte variables y opciones de Odoo sin --con-odoo", () => {
+    for (const extra of [
+      ["--site-url", "https://walisuma.example,PAYMENTS_ALLOW_MOCK_IN_PRODUCTION=true"],
+      ["--site-url", "http://walisuma.example"],
+      ["--odoo-track-stock"],
+      ["--odoo-shipping-product-id", "77"],
+    ]) {
+      const r = correr({}, "--si", extra);
+      expect(r.status, extra.join(" ")).toBe(2);
+      expect(r.con("services enable"), extra.join(" ")).toHaveLength(0);
+    }
+    const valida = correr({}, "--si", ["--site-url", "https://walisuma.example"]);
+    expect(valida.status, valida.stderr).toBe(0);
+    expect(valida.con("run services update")[0]).toContain("SITE_URL=https://walisuma.example");
+  });
+
+  it("en staging, actualizar un servicio existente no cambia su acceso", () => {
+    const r = correr();
+    expect(r.con("run services update")[0]).not.toMatch(/invoker-iam-check|allow-unauthenticated/);
   });
 
   it("reintenta un fallo transitorio sin rotar el secreto", () => {
@@ -214,5 +266,197 @@ describe("bootstrap-gcp.sh: existencia de recursos", () => {
     esperarValoresGenerados(r);
     expect(r.llamadas.join("\n")).not.toContain(CLAVE);
     expect(r.stdout + r.stderr).not.toContain(CLAVE);
+  });
+});
+
+const ORG = "123456789";
+const CUENTA_FACT = "0A1B2C-3D4E5F-6A7B8C";
+const TITULAR = ["--organizacion", ORG, "--cuenta-facturacion", CUENTA_FACT, "--presupuesto", "50"];
+const ENVIO = ["--odoo-shipping-product-id", "77"];
+const OPERADORES = ["--grupo-operadores", "operadores@novuchat.example"];
+
+/** Producción con Odoo, titular y presupuesto; la clave de Odoo llega por la entrada estándar. */
+function correrProduccion(fallos: Parameters<typeof correr>[0] = {}, extra: string[] = [], modo = "--si") {
+  return correr({ secreto: "no_existe", servicio: "sin_servicio", ...fallos }, modo, [...ODOO, ...ENVIO, ...extra], `${CLAVE}\n`, "production");
+}
+
+describe("bootstrap-gcp.sh: producción en la cuenta del titular", () => {
+  it("exige organización, cuenta de facturación y presupuesto en producción", () => {
+    const sinTitular = correr({}, "--si", ODOO, `${CLAVE}\n`, "production");
+    expect(sinTitular.status).toBe(2);
+    expect(sinTitular.stderr).toContain("--organizacion y --cuenta-facturacion");
+    expect(sinTitular.llamadas.filter((l) => l !== "")).toHaveLength(0);
+
+    const sinPresupuesto = correr({}, "--si", [...ODOO, "--organizacion", ORG, "--cuenta-facturacion", CUENTA_FACT], `${CLAVE}\n`, "production");
+    expect(sinPresupuesto.status).toBe(2);
+    expect(sinPresupuesto.stderr).toContain("--presupuesto");
+    expect(sinPresupuesto.con("services enable")).toHaveLength(0);
+  });
+
+  it("exige el producto de envío de Odoo en producción y rechaza un id no numérico", () => {
+    const sinEnvio = correr({}, "--si", [...ODOO, ...TITULAR], `${CLAVE}\n`, "production");
+    expect(sinEnvio.status).toBe(2);
+    expect(sinEnvio.stderr).toContain("--odoo-shipping-product-id");
+    expect(sinEnvio.con("services enable")).toHaveLength(0);
+    for (const id of ["0", "abc", "7,APP_ENV=local"]) {
+      const r = correrProduccion({}, [...TITULAR, "--odoo-shipping-product-id", id]);
+      expect(r.status, id).toBe(2);
+      expect(r.con("services enable"), id).toHaveLength(0);
+    }
+  });
+
+  it("publica el servicio con --no-invoker-iam-check, sin allUsers, al crearlo y al actualizarlo", () => {
+    const nuevo = correrProduccion({}, TITULAR);
+    expect(nuevo.status, nuevo.stderr).toBe(0);
+    expect(nuevo.con("run deploy")).toHaveLength(1);
+    expect(nuevo.con("run deploy")[0]).toContain("--no-invoker-iam-check");
+
+    rmSync(path.join(dir, "registro"));
+    const existente = correrProduccion({ servicio: "" }, TITULAR);
+    expect(existente.status, existente.stderr).toBe(0);
+    expect(existente.con("run deploy")).toHaveLength(0);
+    expect(existente.con("run services update")[0]).toContain("--no-invoker-iam-check");
+    expect([...nuevo.llamadas, ...existente.llamadas].join("\n")).not.toMatch(/ --allow-unauthenticated|allUsers/);
+  });
+
+  it("no genera ni enlaza el secreto del webhook: lo define el proveedor de pago", () => {
+    const r = correrProduccion({}, TITULAR);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.con("secrets create").map((l) => l.split(" ")[2]).sort()).toEqual([
+      "walisuma-odoo-api-key",
+      "walisuma-order-token-secret",
+      "walisuma-revalidate-secret",
+    ]);
+    expect(r.llamadas.join("\n")).not.toMatch(/payment-webhook|PAYMENT_WEBHOOK/);
+    expect(r.stdout).toContain("PAYMENT_WEBHOOK_SECRET no se creó");
+  });
+
+  it("toma la tasa de Odoo sin tasa fija y fija el producto de envío; el stock es opcional", () => {
+    const r = correrProduccion({}, TITULAR);
+    expect(r.status, r.stderr).toBe(0);
+    const [despliegue] = r.con("run deploy");
+    expect(despliegue).toContain("COMMERCE_PROVIDER=odoo");
+    expect(despliegue).toContain("EXCHANGE_RATE_SOURCE=odoo");
+    expect(despliegue).not.toContain("EXCHANGE_RATE_USD_BOB");
+    expect(despliegue).toMatch(/ODOO_SHIPPING_PRODUCT_ID=77[, ]/);
+    expect(despliegue).not.toContain("ODOO_TRACK_STOCK");
+
+    rmSync(path.join(dir, "registro"));
+    const conStock = correrProduccion({}, [...TITULAR, "--odoo-track-stock"]);
+    expect(conStock.con("run deploy")[0]).toContain("ODOO_TRACK_STOCK=true");
+  });
+
+  it("indica que la SA y la lista de secretos van en el Environment production", () => {
+    const r = correrProduccion({}, TITULAR);
+    expect(r.stdout).toMatch(/Environment «production»[^\n]*\n\s+CLOUD_RUN_SA_PROD=[^\n]*\n\s+CLOUD_RUN_SECRETS/);
+  });
+
+  it("no acepta --presupuesto sin --cuenta-facturacion", () => {
+    const r = correr({}, "--si", ["--presupuesto", "50"]);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("--presupuesto requiere --cuenta-facturacion");
+  });
+
+  it("rechaza un operador que no sea grupo y datos de titular mal formados", () => {
+    for (const extra of [
+      ["--grupo-operadores", "user:alguien@example.com"],
+      ["--organizacion", "organizations/123"],
+      ["--cuenta-facturacion", "abc"],
+      ["--presupuesto", "0"],
+    ]) {
+      const r = correrProduccion({}, [...TITULAR, ...extra]);
+      expect(r.status, extra.join(" ")).toBe(2);
+      expect(r.con("services enable"), extra.join(" ")).toHaveLength(0);
+    }
+  });
+
+  it("no escribe nada si el proyecto no cuelga de la organización del titular", () => {
+    for (const ancestros of ["organization\t999999999", "", "error"]) {
+      const r = correrProduccion({ ancestros }, TITULAR);
+      expect(r.status, ancestros).toBe(3);
+      expect(r.con("services enable"), ancestros).toHaveLength(0);
+      expect(r.con("secrets create"), ancestros).toHaveLength(0);
+    }
+  });
+
+  it("no escribe nada si el proyecto factura a otra cuenta o sin facturación activa", () => {
+    for (const facturacion of ["True\tbillingAccounts/FFFFFF-FFFFFF-FFFFFF", `False\tbillingAccounts/${CUENTA_FACT}`, ""]) {
+      const r = correrProduccion({ facturacion }, TITULAR);
+      expect(r.status, facturacion).toBe(3);
+      expect(r.con("services enable"), facturacion).toHaveLength(0);
+    }
+  });
+
+  it("crea el presupuesto con alertas a 50/90/100 % y por previsión", () => {
+    const nuevo = correrProduccion({}, TITULAR);
+    expect(nuevo.status, nuevo.stderr).toBe(0);
+    const creados = nuevo.con("billing budgets create");
+    expect(creados).toHaveLength(1);
+    expect(creados[0]).toContain(`--billing-account ${CUENTA_FACT}`);
+    expect(creados[0]).toContain("--budget-amount 50USD");
+    expect(creados[0]).toContain("percent=1.0,basis=forecasted-spend");
+    expect(creados[0]).toContain("--filter-projects projects/proyecto-prueba");
+    expect(creados[0]).toContain("--billing-project proyecto-prueba");
+    expect(nuevo.con("billing budgets list")[0]).toContain("--billing-project proyecto-prueba");
+  });
+
+  it("acepta el grupo y la cuenta de facturación sin importar mayúsculas", () => {
+    const r = correrProduccion({}, ["--organizacion", ORG, "--cuenta-facturacion", CUENTA_FACT.toLowerCase(), "--presupuesto", "50",
+      "--grupo-operadores", "Operadores@NovuChat.example"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.con("projects add-iam-policy-binding")[0]).toContain("group:operadores@novuchat.example");
+  });
+
+  it("no cambia un presupuesto que ya existe", () => {
+    const existente = correrProduccion({ presupuestos: "billingAccounts/x/budgets/1" }, TITULAR);
+    expect(existente.status, existente.stderr).toBe(0);
+    expect(existente.con("billing budgets create")).toHaveLength(0);
+  });
+
+  it("se detiene sin crear el presupuesto si no puede consultarlos", () => {
+    const r = correrProduccion({ presupuestos: "error" }, TITULAR);
+    expect(r.status).toBe(3);
+    expect(r.con("billing budgets create")).toHaveLength(0);
+    expect(r.con("secrets create")).toHaveLength(0);
+  });
+
+  it("da al grupo operador run.admin y lectura de registros, y solo agregar versiones a la clave de Odoo", () => {
+    const r = correrProduccion({}, [...TITULAR, ...OPERADORES]);
+    expect(r.status, r.stderr).toBe(0);
+    const proyecto = r.con("projects add-iam-policy-binding");
+    expect(proyecto.map((l) => l.match(/--role (\S+)/)?.[1]).sort()).toEqual([
+      "roles/logging.viewer",
+      "roles/monitoring.viewer",
+      "roles/run.admin",
+    ]);
+    for (const l of proyecto) expect(l).toContain("--member group:operadores@novuchat.example");
+    const secretos = r.con("secrets add-iam-policy-binding").filter((l) => l.includes("group:"));
+    expect(secretos).toHaveLength(1);
+    expect(secretos[0]).toMatch(/^secrets add-iam-policy-binding walisuma-odoo-api-key /);
+    expect(secretos[0]).toContain("--role roles/secretmanager.secretVersionAdder");
+    // Los secretos HMAC generados nunca son escribibles por el operador.
+    for (const s of GENERADOS) expect(secretos.join("\n")).not.toContain(s);
+    expect(r.llamadas.join("\n")).not.toMatch(/roles\/(owner|editor|secretmanager\.secretAccessor)\b.*group:|group:.*roles\/(owner|editor|secretmanager\.secretAccessor)\b/);
+  });
+
+  it("en simulación muestra el plan completo sin escribir y el siguiente paso con --modo A", () => {
+    const r = correrProduccion({ presupuestos: "error" }, [...TITULAR, ...OPERADORES], "--simular");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("[simulación] gcloud billing budgets create");
+    expect(r.stdout).toContain("[simulación] gcloud projects add-iam-policy-binding");
+    expect(r.stdout).toContain("--ambiente prod --modo A");
+    expect(r.stdout).not.toContain("--sin-firebase");
+    expect(r.stdout).toContain("No se pudieron consultar los presupuestos");
+    expect(r.llamadas.join("\n")).not.toMatch(/ (create|add|update|deploy|enable|set-)|add-iam-policy-binding/);
+    expect(r.con("stdin ")).toHaveLength(0);
+  });
+});
+
+describe("bootstrap-gcp.sh: confirmación", () => {
+  it("sin --si ni terminal termina con mensaje y sin escribir", () => {
+    const r = correr({}, "--region", ["us-east1"]);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("Sin terminal no se puede pedir la confirmación");
+    expect(r.con("services enable")).toHaveLength(0);
   });
 });
