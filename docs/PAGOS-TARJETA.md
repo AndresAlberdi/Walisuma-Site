@@ -64,7 +64,7 @@ facturas (p. 24) ni consulta de deudas por fechas (p. 29).
 | Anulación | Solo de pagos hechos **en caja** (p. 23). Nada para una deuda pendiente | Un enlace emitido no se puede retirar: cambia §4.2 y §4.5 |
 | Reembolso | No existe en la API | Solo manual (§4.6) |
 | Pruebas | **No hay sandbox aparte**: misma URL de producción con una llave de pruebas (p. 4) | La URL no distingue los ambientes: hay que separar las llaves con cuidado (§4.9) |
-| Factura | Puede emitirla Libélula al concluir el pago (`emite_factura`, p. 7) | El cliente envía `false`; decisión 6 |
+| Factura | Puede emitirla Libélula al concluir el pago (`emite_factura`, p. 7) | Factura Walisuma: el cliente envía `false` (decisión 6) |
 | Comisión y abono | No los trata | Preguntar a Libélula (§7) |
 
 ### 2.3 Contradicciones del manual
@@ -165,8 +165,8 @@ aditivo** y se coordina con la sesión Principal antes de editarlos.
   consulta el vigente. Si ya está `paid`, se confirma la orden y se rechaza el
   cambio (409). El QR se anula (`cancel`) si su proveedor lo permite.
 - **De tarjeta a QR no hay anulación posible** (§2.2): el enlace de Libélula sigue
-  pagable hasta el fin del día. Se propone permitir el cambio y tratar un pago
-  posterior como sobrante (§4.5, decisión 7).
+  pagable hasta el fin del día. El cambio se permite y un pago posterior se trata
+  como sobrante (§4.5, decisión 7).
 - **Volver a tarjeta** por el mismo monto reutiliza el intento vigente mientras no
   venza: quien llama pasa la transacción registrada en la orden (`intentoVigente`).
   Sin ella, cerca de la medianoche habría dos deudas pagables a la vez.
@@ -252,7 +252,7 @@ obligatorio (p. 5). Con facturación SFE podría exigir también el documento (�
 documento, la dirección ni el detalle de productos: la deuda lleva una sola línea,
 «Pedido <ref>», por el total. Eso evita además diferencias de redondeo.
 
-Si Libélula emitiera la factura (decisión 6), harían falta el documento y la razón
+Libélula no emite la factura (decisión 6). Si eso cambiara, harían falta el documento y la razón
 social, y habría que revisar la política de privacidad (Frente 5). El texto actual
 del PR 32 ya cubre este diseño: referencia, monto, nombre y correo.
 
@@ -302,14 +302,17 @@ Tomadas por Andrés el 29/12/2026:
 | 2 | Moneda del cobro con tarjeta | **BOB al tipo oficial del BCB**, calculado en el servidor como el QR |
 | 3 | ¿Quién asume la comisión? | **Walisuma.** El cliente paga el precio publicado, sin recargo |
 
-Abiertas:
+Tomadas por Andrés el 30/12/2026, con el manual ya leído:
 
-| # | Decisión | Opciones | Recomendación |
-|---|---|---|---|
-| 4 | ¿Libélula también para el QR? | Solo tarjeta / tarjeta y QR | **Solo tarjeta.** La API no permite limitarlo: pedir a Libélula que habilite solo ese canal en la cuenta. Si no puede, el cliente vería dos QR distintos |
-| 5 | Reembolso de un pago sobrante | Manual / automático | **Manual**: es lo único que la API permite |
-| 6 | ¿Quién emite la factura de una venta con tarjeta? | Walisuma con su sistema / Libélula | **Walisuma**, como en el QR: un solo circuito y menos datos personales a terceros |
-| 7 | Cambio de tarjeta a QR con el enlace aún pagable | Permitir y registrar el sobrante / bloquear hasta el fin del día | **Permitir**: bloquear perdería ventas, y el doble pago exige que el cliente pague dos veces |
+| # | Decisión | Resultado |
+|---|---|---|
+| 4 | ¿Libélula también para el QR? | **Solo tarjeta.** El QR es el del BISA. La API no permite limitarlo por cobro: hay que pedir a Libélula que habilite solo ese canal en la cuenta (§7, pregunta 2) |
+| 5 | Reembolso de un pago sobrante | **Manual**: la API no ofrece reembolsos |
+| 6 | ¿Quién emite la factura de una venta con tarjeta? | **Walisuma**, con su propio sistema, como en el QR. El cliente envía `emite_factura: false` |
+| 7 | Cambio de tarjeta a QR con el enlace aún pagable | **Se permite.** Un segundo pago se registra con alerta y se devuelve a mano (§4.5) |
+
+No quedan decisiones abiertas de diseño. Si Libélula no pudiera limitar la cuenta a
+tarjeta, la decisión 4 vuelve a Andrés.
 
 ## 7. Preguntas para Libélula
 
