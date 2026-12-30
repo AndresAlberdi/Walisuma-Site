@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { AvisoNoReconocido } from "./types";
 import type { EventoPago, QrEmitido, QrPaymentProvider, SolicitudQr } from "./types";
 
 /**
@@ -10,6 +11,8 @@ import type { EventoPago, QrEmitido, QrPaymentProvider, SolicitudQr } from "./ty
 interface Transaccion {
   orderRef: string;
   amountBob: number;
+  /** Monto pagado, si se simuló uno distinto del solicitado. */
+  paidBob?: number;
   expiresAt: number;
   status: "pending" | "paid" | "failed";
   paidAt?: string;
@@ -53,7 +56,7 @@ export class MockQrProvider implements QrPaymentProvider {
     const t = transacciones.get(transactionId);
     if (!t) return { transactionId, status: "failed" };
     if (t.status === "pending" && this.reloj() > t.expiresAt) return { transactionId, orderRef: t.orderRef, status: "expired" };
-    return { transactionId, orderRef: t.orderRef, status: t.status, paidAt: t.paidAt, amountBob: t.amountBob, requestedBob: t.amountBob };
+    return { transactionId, orderRef: t.orderRef, status: t.status, paidAt: t.paidAt, amountBob: t.paidBob ?? t.amountBob, requestedBob: t.amountBob };
   }
 
   async cancel(transactionId: string): Promise<void> {
@@ -61,12 +64,13 @@ export class MockQrProvider implements QrPaymentProvider {
     if (t && t.status === "pending") t.status = "failed";
   }
 
-  /** Solo para el modo simulado: marca la transacción como pagada. */
-  async simularPago(transactionId: string): Promise<EventoPago> {
+  /** Solo para el modo simulado: marca la transacción como pagada, por otro monto si se indica. */
+  async simularPago(transactionId: string, montoBob?: number): Promise<EventoPago> {
     const t = transacciones.get(transactionId);
     if (!t) throw new Error("Transacción simulada inexistente");
     if (t.status === "pending" && this.reloj() <= t.expiresAt) {
       t.status = "paid";
+      t.paidBob = montoBob;
       t.paidAt = new Date(this.reloj()).toISOString();
     }
     return this.getStatus(transactionId);
@@ -75,8 +79,13 @@ export class MockQrProvider implements QrPaymentProvider {
   async parseWebhook(rawBody: string, headers: Headers): Promise<EventoPago> {
     if (!this.secretoWebhook) throw new Error("PAYMENT_WEBHOOK_SECRET no configurado");
     if (!firmaValida(rawBody, headers.get(CABECERA_FIRMA), this.secretoWebhook)) throw new Error("Firma inválida");
-    const d = JSON.parse(rawBody) as { transactionId?: unknown; status?: unknown };
-    if (typeof d.transactionId !== "string" || d.status !== "paid") throw new Error("Notificación no reconocida");
+    let d: { transactionId?: unknown; status?: unknown };
+    try {
+      d = JSON.parse(rawBody);
+    } catch {
+      throw new AvisoNoReconocido();
+    }
+    if (typeof d.transactionId !== "string" || d.status !== "paid") throw new AvisoNoReconocido();
     return this.simularPago(d.transactionId);
   }
 }

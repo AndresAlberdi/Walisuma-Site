@@ -59,11 +59,19 @@ export interface ProveedorPago {
   cancel?(transactionId: string): Promise<void>;
 }
 
+/** Aviso con firma válida cuyo contenido no se entiende: quizá el proveedor cambió su formato. */
+export class AvisoNoReconocido extends Error {
+  constructor() {
+    super("Notificación no reconocida");
+    this.name = "AvisoNoReconocido";
+  }
+}
+
 export interface QrPaymentProvider extends ProveedorPago {
   createQr(s: SolicitudQr): Promise<QrEmitido>;
   /**
    * Verifica la autenticidad de una notificación (webhook) y la interpreta.
-   * Debe lanzar un error si la firma no es válida.
+   * Debe lanzar un error si la firma no es válida, y `AvisoNoReconocido` si lo es pero no la entiende.
    */
   parseWebhook(rawBody: string, headers: Headers): Promise<EventoPago>;
 }
