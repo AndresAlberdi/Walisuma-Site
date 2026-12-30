@@ -4,6 +4,7 @@
 |---|---|---|
 | 1.0 | 2026-12-15 | Versión inicial: contrato del proveedor, proveedor simulado y criterios para integrar uno real |
 | 1.1 | 2026-12-29 | Proveedor real elegido: QR del Banco BISA a través de ManejoQRSimple (`PAYMENT_PROVIDER=manejoqr`, §4); preguntas al banco (§5) |
+| 1.2 | 2026-12-30 | §1.1: las alertas ya existen en staging; faltan en producción |
 
 El sitio cobra en **bolivianos** con un **QR interoperable** que el cliente paga desde la aplicación de su banco. El banco de Walisuma es el **Banco BISA**, y el sitio llega a él a través de **ManejoQRSimple** (§4; decisión de Andres del 29/12/2026). El código depende de una interfaz: hay un proveedor simulado para desarrollo y staging y el adaptador de ManejoQRSimple.
 
@@ -29,7 +30,7 @@ El caso de uso (`lib/checkout/servicio.ts`) ya resuelve lo que es común a cualq
 
 ### 1.1 Señales para las alertas
 
-Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas de Cloud Monitoring filtran por ese campo, no por el texto: renombrarlo apaga la alerta. Solo llevan `ref`, `proveedor`, `tx` y `motivo`. **Las políticas aún no están creadas.**
+Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas de Cloud Monitoring filtran por ese campo, no por el texto: renombrarlo apaga la alerta. Solo llevan `ref`, `proveedor`, `tx` y `motivo`. **Las políticas están creadas en staging desde el 2026-12-30; faltan en producción** (`DESPLIEGUE-GCP.md` §10).
 
 | `alerta` | Cuándo | `motivo` |
 |---|---|---|
