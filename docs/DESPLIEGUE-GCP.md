@@ -6,6 +6,7 @@
 | 1.1 | 2026-12-29 | Producción pasa a la organización y la facturación de Walisuma, con Firebase Hosting delante (`HOSTING-WALISUMA.md`) |
 | 1.2 | 2026-12-30 | Producción: producto de envío obligatorio, acceso público sin `allUsers` y `CLOUD_RUN_SECRETS` propia del Environment |
 | 1.3 | 2026-12-30 | Firebase Hosting delante de staging: rol necesario (§5) |
+| 1.4 | 2026-12-30 | §10: script de alertas de pagos y tarea diaria |
 
 Guía paso a paso para la cuenta del propietario. Los comandos se ejecutan en **Cloud Shell** (ya trae `gcloud`, `gh`, `git`, `openssl`), autenticado como el administrador del proyecto. Los pasos marcados con ⚠️ requieren una decisión.
 
@@ -161,6 +162,23 @@ Las URL del sitio nuevo son las mismas que las de WordPress (`/product/<slug>/`,
 > ℹ️ **Despliegue manual con `./deploy.sh staging`:** desde la versión 2.5 del estándar, el script despliega con `gcloud run deploy --update-env-vars APP_ENV=staging`, que **conserva** las demás variables del servicio (`COMMERCE_PROVIDER`, `ODOO_*`, `SITE_URL`…). Las versiones anteriores usaban `--set-env-vars` y las borraban: si alguna vez desplegó con una de ellas, vuelva a ejecutar `infra/gcp/bootstrap-gcp.sh` para restaurarlas. El camino normal sigue siendo el pipeline.
 
 ## 10. Operación
+
+### Alertas de pagos y tarea diaria
+
+`infra/gcp/alertas-gcp.sh` las configura por piezas, en este orden, y **solo simula** si no se indica `--aplicar`. Cada pieza se aplica con su propio botón de Andres.
+
+| Pieza | Qué crea | Antes hace falta |
+|---|---|---|
+| `alertas` | Canales de correo, una métrica y cuatro políticas sobre los registros `ERROR` con el campo `alerta` | Que el sitio escriba ese campo |
+| `vigilante` | Política y canal hacia Healthchecks.io solo para la prueba semanal, sin datos de pagos, y el secreto `walisuma-vigilante-url` | La cuenta de Healthchecks.io con dos controles, y que la tarea diaria del sitio ya emita `prueba_semanal`: sin ella, el control semanal da falsa alarma |
+| `tarea` | Cuenta `tarea-diaria@` sin roles, variables del servicio y tarea de Cloud Scheduler a las 06:30 de La Paz | Que la ruta `/api/tareas/diaria/` esté desplegada: si no rechaza con 401 una llamada sin token, no se programa |
+
+- Los correos y las direcciones de aviso se leen de archivos **fuera del repositorio**, que es público, y no se muestran.
+- Quien tenga `monitoring.viewer`, como el grupo de operadores, puede ver los correos y la dirección semanal. Si alguien deja el grupo, se cambian con `--pieza vigilante --renovar`.
+- `--deshacer` retira cada pieza, en orden inverso. El script reconoce lo suyo por una etiqueta o por la descripción, y se detiene si encuentra un recurso ajeno con el mismo nombre. La excepción son las variables del servicio (`TAREAS_AUDIENCIA`, `TAREAS_CUENTA`, `VIGILANTE_URL`): se reconocen solo por el nombre. El secreto se conserva.
+- `--project` y `--ambiente` deben coincidir con `.devsecops.yml`.
+- Después de `--renovar`, el sitio usa la dirección diaria nueva al publicar otra revisión; entonces se deshabilita la versión anterior del secreto.
+- Google cobrará las políticas de alerta **no antes del 1/9/2027**: USD 0,35 al mes por condición (cloud.google.com/products/observability/pricing, consultado el 2026-12-30).
 
 | Tarea | Cómo |
 |---|---|

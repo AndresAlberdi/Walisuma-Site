@@ -54,7 +54,7 @@
 # ==============================================================================
 set -euo pipefail
 
-SCRIPT_VERSION="1.4"
+SCRIPT_VERSION="1.5"
 PROYECTO="" AMBIENTE="" REGION="us-east1" SERVICIO="walisuma-site" SITE_URL=""
 MAX_INST="" MIN_INST="0" CON_ODOO=0 SIMULAR=0 SI=0
 ORGANIZACION="" CUENTA_FACT="" PRESUPUESTO="" GRUPO_OPERADORES=""
