@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { MENSAJE_TASA_VENCIDA, fechaCorta, formatoBob, formatoUsd, usdABob } from "@/lib/currency";
+import { useAntiBot } from "./useAntiBot";
 import { useCarrito } from "./useCarrito";
 import { useCotizacion } from "./useCotizacion";
 import { rutaPedido } from "@/lib/pedido-token";
@@ -17,6 +18,7 @@ export function FormularioPago() {
   const { datos, error } = useCotizacion(items, envio);
   const [enviando, setEnviando] = useState(false);
   const [fallo, setFallo] = useState<string | null>(null);
+  const antiBot = useAntiBot("checkout");
   const requiereDireccion = envio !== "recojo";
 
   if (!items.length) {
@@ -36,7 +38,7 @@ export function FormularioPago() {
     try {
       const r = await fetch("/api/checkout/", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...antiBot.cabeceras },
         body: JSON.stringify({
           items: items.map((i) => ({ productId: i.productId, variantId: i.variantId, options: i.options, quantity: i.quantity })),
           shippingId: envio,
@@ -62,13 +64,14 @@ export function FormularioPago() {
       router.push(rutaPedido(j.ref, j.token));
     } catch (err) {
       setFallo((err as Error).message);
+      antiBot.reiniciar();
       setEnviando(false);
     }
   }
 
   const q = datos?.quote;
   const tasaVencida = Boolean(datos?.rate.stale);
-  const bloqueado = !q || q.issues.length > 0 || enviando || tasaVencida;
+  const bloqueado = !q || q.issues.length > 0 || enviando || tasaVencida || !antiBot.listo;
 
   return (
     <form onSubmit={enviar} className="grid gap-12 lg:grid-cols-[1fr_380px]">
@@ -151,6 +154,7 @@ export function FormularioPago() {
           Usaremos sus datos solo para procesar y entregar su pedido, según nuestra{" "}
           <Link href="/politica-de-privacidad/" className="underline" target="_blank" rel="noopener noreferrer">política de privacidad</Link>.
         </p>
+        {antiBot.control}
         {fallo && <p role="alert" className="mt-4 text-[13px] text-terracota">{fallo}</p>}
         <button type="submit" className="boton-solido mt-6 w-full" disabled={bloqueado}>
           {enviando ? "Generando QR…" : "Pagar con QR"}

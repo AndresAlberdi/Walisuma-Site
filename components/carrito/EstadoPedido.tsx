@@ -8,6 +8,7 @@ import type { QrParaCliente } from "@/lib/checkout/servicio";
 import { fechaCorta, formatoBob, formatoUsd } from "@/lib/currency";
 import { CABECERA_TOKEN_PEDIDO, tokenDeUbicacion, vencimientoDeToken } from "@/lib/pedido-token";
 import { claveQr } from "./FormularioPago";
+import { useAntiBot } from "./useAntiBot";
 
 interface Resumen {
   ref: string;
@@ -25,6 +26,27 @@ function leerQr(ref: string): QrParaCliente | null {
   } catch {
     return null;
   }
+}
+
+/** Botón para emitir otro QR; solo aquí se pide la verificación anti-bot. */
+function GenerarQr({ ocupado, generar }: { ocupado: boolean; generar: (cabeceras: Record<string, string>) => Promise<void> }) {
+  const antiBot = useAntiBot("qr");
+  return (
+    <>
+      {antiBot.control}
+      <button
+        type="button"
+        className="boton-solido mt-5"
+        disabled={ocupado || !antiBot.listo}
+        onClick={async () => {
+          await generar(antiBot.cabeceras);
+          antiBot.reiniciar();
+        }}
+      >
+        {ocupado ? "Generando…" : "Generar nuevo QR"}
+      </button>
+    </>
+  );
 }
 
 export function EstadoPedido() {
@@ -80,11 +102,11 @@ export function EstadoPedido() {
     };
   }, [ref, consultar]);
 
-  async function accion(ruta: "qr" | "simular-pago") {
+  async function accion(ruta: "qr" | "simular-pago", extra: Record<string, string> = {}) {
     setOcupado(true);
     setError(null);
     try {
-      const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/${ruta}/`, { method: "POST", headers: cabeceras() });
+      const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/${ruta}/`, { method: "POST", headers: { ...cabeceras(), ...extra } });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Operación no disponible");
       if (ruta === "qr") {
@@ -144,9 +166,7 @@ export function EstadoPedido() {
             ) : (
               <div className="mt-6 border border-dashed border-linea p-8">
                 <p>{qr ? "El código QR venció." : "Genere el código QR para pagar este pedido."}</p>
-                <button type="button" className="boton-solido mt-5" onClick={() => accion("qr")} disabled={ocupado}>
-                  {ocupado ? "Generando…" : "Generar nuevo QR"}
-                </button>
+                <GenerarQr ocupado={ocupado} generar={(extra) => accion("qr", extra)} />
               </div>
             )}
             {qr?.simulated && !vencido && (

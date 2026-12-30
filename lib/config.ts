@@ -64,6 +64,9 @@ const esquema = z
     REVALIDATE_SECRET: z.string().min(32).optional(),
     /** Proxies propios delante de Cloud Run (Firebase Hosting, balanceador) para el límite por IP. */
     TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(3).default(0),
+    /** Cloudflare Turnstile (anti-bot en el pago): las dos claves o ninguna. */
+    TURNSTILE_SITE_KEY: z.string().regex(/^[\w-]{10,100}$/).optional(),
+    TURNSTILE_SECRET_KEY: z.string().regex(/^[\w-]{20,200}$/).optional(),
     SHIPPING_METHODS: z
       .string()
       .optional()
@@ -85,6 +88,13 @@ const esquema = z
       if (c.ODOO_PROTOCOL === "jsonrpc" && !c.ODOO_LOGIN) {
         ctx.addIssue({ code: "custom", path: ["ODOO_LOGIN"], message: "ODOO_LOGIN es obligatorio con ODOO_PROTOCOL=jsonrpc" });
       }
+    }
+    if (Boolean(c.TURNSTILE_SITE_KEY) !== Boolean(c.TURNSTILE_SECRET_KEY)) {
+      ctx.addIssue({ code: "custom", path: ["TURNSTILE_SECRET_KEY"], message: "TURNSTILE_SITE_KEY y TURNSTILE_SECRET_KEY van juntas" });
+    }
+    // Las claves públicas de prueba de Cloudflare aprueban a cualquiera.
+    if (c.APP_ENV === "production" && [c.TURNSTILE_SITE_KEY, c.TURNSTILE_SECRET_KEY].some((k) => k && /^[123]x0{10,}/.test(k))) {
+      ctx.addIssue({ code: "custom", path: ["TURNSTILE_SECRET_KEY"], message: "Las claves de prueba de Turnstile están prohibidas en producción" });
     }
     if (c.APP_ENV !== "local" && !c.ORDER_TOKEN_SECRET) {
       ctx.addIssue({ code: "custom", path: ["ORDER_TOKEN_SECRET"], message: "ORDER_TOKEN_SECRET es obligatorio fuera de local" });
