@@ -248,6 +248,11 @@ describe("alertas-gcp.sh: alertas", () => {
     expect(motivos).toContain("proveedor_no_configurado");
     expect(explicados.sort()).toEqual(motivos.sort());
     expect(texto).toContain("No prueba que haya dinero");
+    // Un pago tardío figura «en revisión», o sigue «vencido» si el banco no respondió: no se cierra el caso.
+    expect(texto).toContain("Pagada o en revisión: hay dinero");
+    expect(texto).toMatch(/Vencida o pendiente: todavía no se sabe.*extracto del banco/);
+    // Las notas del cliente son texto libre: podría escribir ahí una transacción de otro pedido.
+    expect(texto).toMatch(/No use las que estén en «Notas del cliente»/);
   });
 
   it("actualiza el texto de una política que ya existe, sin crear otra ni cambiar sus destinatarios", () => {
