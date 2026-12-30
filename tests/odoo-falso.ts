@@ -1,7 +1,7 @@
 /**
  * Odoo falso en memoria para pruebas: atiende /json/2/<modelo>/<método> y /jsonrpc
  * con un subconjunto de dominios (=, !=, in, <=, >=, like, =ilike, child_of), orden por un campo y métodos
- * (search_read, read, create, write, action_confirm, message_post).
+ * (search_read, read, create, write, action_confirm, action_cancel, message_post).
  */
 
 type Registro = Record<string, unknown> & { id: number };
@@ -140,6 +140,11 @@ export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, meth
         // Como Odoo 19: solo se confirma un presupuesto.
         if (tabla.some((r) => ids!.includes(r.id) && r.state !== "draft" && r.state !== "sent")) throw new Error("La orden no está en un estado que se pueda confirmar");
         tabla.filter((r) => ids!.includes(r.id)).forEach((r) => (r.state = "sale"));
+        return true;
+      case "action_cancel":
+        // Como Odoo 19: solo rechaza las bloqueadas; anula también una orden ya confirmada.
+        if (tabla.some((r) => ids!.includes(r.id) && r.locked)) throw new Error("No se puede anular una orden bloqueada");
+        tabla.filter((r) => ids!.includes(r.id)).forEach((r) => (r.state = "cancel"));
         return true;
       case "message_post":
         (bd["mail.message"] ??= []).push({ id: ++secuencia, model, res_id: ids![0], body: kw.body });

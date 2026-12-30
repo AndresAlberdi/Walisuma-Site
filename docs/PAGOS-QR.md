@@ -35,17 +35,50 @@ Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas 
 |---|---|---|
 | `pago_revisar` | Hay dinero sin aplicar a una orden. Una vez por pago, salvo consultas simultáneas; `sin_registrar` y `orden_inexistente` pueden repetirse | `orden_anulada`, `orden_ya_confirmada`, `no_vigente`, `monto_distinto`, `orden_inexistente`, `sin_registrar`; `prueba_semanal` no es un pago (§1.2) |
 | `aviso_pago_fallido` | Un aviso con firma válida terminó en error. Un fallo aislado se resuelve con el reintento | `error_al_procesar`, `aviso_no_reconocido` |
-| `cobro_por_verificar` | El cliente pide otro QR y su cobro anterior es de un proveedor no configurado. No prueba que haya dinero | `proveedor_no_configurado` |
+| `cobro_por_verificar` | El cliente pide otro QR y su cobro anterior es de un proveedor no configurado, o la limpieza (§1.3) no pudo comprobar un pedido que anuló. No prueba que haya dinero | `proveedor_no_configurado`, `anulacion_sin_comprobar` |
 
 ### 1.2 Tarea diaria de control
 
-`POST /api/tareas/diaria/` (`lib/tareas/diaria.ts`) cubre lo que las señales no ven: una nota «REVISAR» que quedó en Odoo sin su registro, y el silencio. Solo lee, y puede repetirse.
+`POST /api/tareas/diaria/` (`lib/tareas/diaria.ts`) cubre lo que las señales no ven: una nota «REVISAR» que quedó en Odoo sin su registro, y el silencio. Este control solo lee, y puede repetirse.
 
 1. Cuenta en Odoo las notas `[revisar:` de las últimas 72 horas. No distingue las ya resueltas.
 2. Avisa a `VIGILANTE_URL` (Healthchecks.io): normal si no hay ninguna, `/fail` si hay alguna o no pudo leer.
 3. Los lunes emite `pago_revisar` con `motivo: "prueba_semanal"`, para probar la alerta de punta a punta.
 
 Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, para que Cloud Scheduler reintente. La llama Cloud Scheduler con un token OIDC de Google: se comprueban firma, emisor, vencimiento, audiencia (`TAREAS_AUDIENCIA`) y cuenta (`TAREAS_CUENTA`, con el correo verificado). Sin esas dos variables responde 404. **La tarea programada, la cuenta y el vigilante aún no están creados**, y no hace conciliación con el proveedor.
+
+### 1.3 Limpieza de pedidos sin pagar
+
+Último paso de la tarea diaria (`lib/tareas/limpieza.ts`). **Apagada por omisión**: solo corre con `LIMPIEZA_PEDIDOS=true` y `COMMERCE_PROVIDER=odoo`, y solo si el control de §1.2 pudo leer y avisar.
+
+**Qué mira.** Pedidos `origin = walisuma.bo` en `draft` o `sent`, sin cambios desde que venció su cobro. El plazo es la vigencia del cobro en horas enteras, hasta que termine ese día en Bolivia, más 6 horas.
+
+**Qué hace con cada uno.** Consulta el cobro. Si está pagado, confirma el pedido. Si no, anula todos los QR que constan en sus notas, comprueba que hayan terminado, relee el pedido y sus notas, lo anula en Odoo con una nota y vuelve a comprobar. Si apareció un pago, lo anota y emite `pago_revisar`; si no pudo comprobarlo, emite `cobro_por_verificar` con `anulacion_sin_comprobar`. Nunca borra un pedido.
+
+**Qué no anula.** Lo cuenta en el registro «Limpieza de pedidos terminada»:
+
+| Cuenta | Motivo |
+|---|---|
+| `tarjeta` | Tuvo alguna vez un cobro con tarjeta, aunque después pasara a QR. Ese enlace no se puede anular |
+| `por_revisar` | Tiene un pago anotado o en revisión |
+| `sin_rastro` | Sus notas no bastan para saber qué cobros tuvo. Incluye los pedidos anteriores a esas notas y los que `web@` no puede leer |
+| `sin_proveedor`, `cobro_vigente` | El proveedor no está configurado, o no da el cobro por terminado |
+| `cambiaron`, `rechazados`, `con_error` | Cambió mientras se revisaba, Odoo no lo anuló, o el proveedor u Odoo fallaron |
+| `sin_tiempo`, `pendientes` | Faltó tiempo; siguen al día siguiente |
+
+`sin_comprobar` cuenta los que se anularon, o pudieron anularse, sin poder comprobar el pago: cada uno lleva su alerta.
+
+**Tiempo.** Usa lo que sobra de los 60 segundos de Cloud Run, hasta el segundo 55, con tres pedidos a la vez y en un orden distinto cada día, para que los que siempre fallan no tapen a los demás.
+
+**Límites**
+- Odoo permite anular un pedido que cambia justo después de la relectura. Un pago o un cobro nuevo del sitio en ese instante se detecta y avisa. No se detecta que una persona lo confirme a mano en ese instante, ni un cobro que se adjunte después de la última comprobación: si se paga, avisa la notificación del proveedor.
+- Un pedido web que el equipo atiende a mano debe quedar confirmado en Odoo: en presupuesto, la limpieza lo anula.
+- Todo ambiente con la limpieza encendida debe tener su propio Odoo: `origin` es el mismo en staging y producción.
+- La conciliación con Libélula, cuando exista, irá antes de la limpieza. Hasta entonces los pedidos que pasaron por tarjeta se revisan a mano.
+
+**Antes de encenderla**
+- Un QR `VENCIDO` se da por no pagado sin pedir a ManejoQRSimple que lo verifique otra vez con el banco (`cancel` en `lib/payments/manejoqr.ts`). Hay que resolverlo.
+- Con el Odoo real, comprobar que `web@` puede anular pedidos y leer las notas, también los asignados a otro vendedor, y que `transacción <id>` queda al final de la nota del QR.
 
 ## 2. Proveedor simulado (`PAYMENT_PROVIDER=mock`)
 

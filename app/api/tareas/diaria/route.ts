@@ -1,15 +1,17 @@
+import { dependencias } from "@/lib/checkout";
 import { getCommerce } from "@/lib/commerce";
 import { getConfig } from "@/lib/config";
 import { error, json, limitar, manejar, registrar } from "@/lib/http";
 import { tokenDeGoogleValido } from "@/lib/security/oidc-google";
 import { ejecutarTareaDiaria } from "@/lib/tareas/diaria";
+import { limpiarPedidos } from "@/lib/tareas/limpieza";
 
 /**
  * Tarea diaria del sitio. La llama Cloud Scheduler con un token OIDC de Google; no existe mientras no
  * se configuren la audiencia y la cuenta. Con 5xx, Scheduler reintenta.
  */
 export const POST = manejar(async (req: Request) => {
-  const { TAREAS_AUDIENCIA: audiencia, TAREAS_CUENTA: cuenta, VIGILANTE_URL: vigilante } = getConfig();
+  const { TAREAS_AUDIENCIA: audiencia, TAREAS_CUENTA: cuenta, VIGILANTE_URL: vigilante, LIMPIEZA_PEDIDOS: limpieza } = getConfig();
   if (!audiencia || !cuenta) return error("No disponible", 404);
   const token = /^Bearer (\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
   if (!token) return error("No autorizado", 401);
@@ -26,5 +28,6 @@ export const POST = manejar(async (req: Request) => {
     registrar("WARNING", "Tarea diaria rechazada: token no válido");
     return error("No autorizado", 401);
   }
-  return (await ejecutarTareaDiaria(getCommerce(), vigilante)) ? json({ ok: true }) : error("La tarea no terminó", 503);
+  const limpiar = limpieza ? (restante: () => number) => limpiarPedidos(dependencias(), restante) : undefined;
+  return (await ejecutarTareaDiaria(getCommerce(), vigilante, limpiar)) ? json({ ok: true }) : error("La tarea no terminó", 503);
 });

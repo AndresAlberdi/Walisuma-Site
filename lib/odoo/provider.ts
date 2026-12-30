@@ -7,13 +7,17 @@ import type {
   CreateOrderInput,
   ExchangeRate,
   LeadInput,
+  LimpiezaPedidos,
   MotivoRevision,
   Order,
   PaymentRecord,
   PagoConfirmado,
   PagoSinAplicar,
+  PedidoSinPagar,
+  RastroCobro,
 } from "../commerce/types";
 import { fechaBolivia, vigenciaTasa } from "../currency";
+import { registrar } from "../http";
 import { OdooClient, OdooError } from "./client";
 import {
   mapearCatalogo,
@@ -70,6 +74,41 @@ const MAX_FICHAS_POR_CORREO = 200;
 
 /** Sin mayúsculas, tildes ni espacios repetidos. */
 const nombreComparable = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+
+const NOTA_COMPRA = "Datos de esta compra";
+const NOTA_TARJETA = "Cobro con tarjeta emitido";
+const NOTA_QR = "QR emitido";
+
+/** El primer texto de una nota, hasta la siguiente etiqueta HTML. Solo para compararlo, no para mostrarlo. */
+const primerTexto = (nota: string) => /^(?:\s*<[^>]*>)*([^<]*)/.exec(nota)![1].trim();
+
+/** Lee el rastro de las notas que escribe este archivo: `NOTA_…`, `[pago:` y `[revisar:`. */
+function leerRastro(referencia: string | null, notas: (string | false)[]): Pick<PedidoSinPagar, "rastro" | "cobrosQr"> {
+  const cuerpos = notas.map((n) => n || "");
+  const textos = cuerpos.map(primerTexto);
+  const emitidos = textos.filter((t) => t.startsWith(NOTA_QR));
+  const cobrosQr = emitidos.flatMap((t) => {
+    const m = /^QR emitido \(([^)]+)\) .*transacción (\S+)$/.exec(t);
+    return m ? [{ proveedor: m[1], tx: m[2] }] : [];
+  });
+  const rastro = (): RastroCobro => {
+    // Las marcas van al final: se buscan en la nota entera.
+    if (cuerpos.some((c) => c.includes(MARCA_REVISION) || c.includes("[pago:")) || textos.some((t) => t.startsWith("Pago QR confirmado"))) return "revisar";
+    if (textos.some((t) => t.startsWith(NOTA_TARJETA))) return "tarjeta";
+    if (cobrosQr.length < emitidos.length) return "desconocido";
+    if (!referencia) return !emitidos.length && textos.some((t) => t.startsWith(NOTA_COMPRA)) ? "sin_cobro" : "desconocido";
+    return cobrosQr.some((c) => `${c.proveedor}:${c.tx}` === referencia) ? "qr" : "desconocido";
+  };
+  return { rastro: rastro(), cobrosQr };
+}
+
+/** Pedidos web sin confirmar y sin cambios desde `hasta`. */
+const vencidos = (hasta: Date) => [["origin", "=", ORIGEN], ["state", "in", ["draft", "sent"]], ["write_date", "<=", fechaOdoo(hasta)]];
+
+/** Más pedidos vencidos que estos no se leen en un día. */
+const MAX_VENCIDOS = 5000;
+
+const fechaOdoo = (d: Date) => d.toISOString().slice(0, 19).replace("T", " ");
 
 const sinConfirmar = (estado: string) => estado === "draft" || estado === "sent";
 
@@ -263,7 +302,7 @@ export class OdooCommerceProvider implements CommerceProvider {
     // En una nota interna: `note` sale impreso en la cotización y en el portal. El documento lleva solo
     // letras, números y «. / -», para que nadie imite las marcas de pago ni inserte HTML.
     const documento = customer.documentId?.replace(/[^\p{L}\p{N} ./-]/gu, "").trim();
-    await this.nota(id, `Datos de esta compra — teléfono: ${customer.phone}${documento ? ` — documento: ${documento}` : ""}`, "WARNING", { ref: orden.ref });
+    await this.nota(id, `${NOTA_COMPRA} — teléfono: ${customer.phone}${documento ? ` — documento: ${documento}` : ""}`, "WARNING", { ref: orden.ref });
     return orden;
   }
 
@@ -314,8 +353,17 @@ export class OdooCommerceProvider implements CommerceProvider {
 
   async attachPayment(ref: string, p: PaymentRecord): Promise<void> {
     const o = await this.idOrden(ref);
+    const texto = `${p.medio === "card" ? NOTA_TARJETA : NOTA_QR} (${p.provider}) por Bs ${p.amountBob.toFixed(2)} — tipo de cambio ${p.rate}${p.rateDate ? ` (vigente al ${p.rateDate})` : ""} — transacción ${p.transactionId}`;
+    // Al pasar a QR, esta nota es lo único que dice que hubo un enlace de tarjeta, que no se puede anular.
+    // Va antes y es obligatoria: si falla, el sitio no entrega el enlace al comprador.
+    if (p.medio === "card") {
+      await this.publicarNota(o.id, texto).catch((e: Error) => {
+        console.warn(JSON.stringify({ severity: "ERROR", message: "Cobro con tarjeta creado, pero sin anotar ni entregar", ref, proveedor: p.provider, tx: p.transactionId }));
+        throw e;
+      });
+    }
     await this.odoo.write("sale.order", [o.id], { reference: `${p.provider}:${p.transactionId}` });
-    await this.nota(o.id, `${p.medio === "card" ? "Cobro con tarjeta emitido" : "QR emitido"} (${p.provider}) por Bs ${p.amountBob.toFixed(2)} — tipo de cambio ${p.rate}${p.rateDate ? ` (vigente al ${p.rateDate})` : ""} — transacción ${p.transactionId}`);
+    if (p.medio !== "card") await this.nota(o.id, texto);
   }
 
   async markPaid(ref: string, p: PagoConfirmado): Promise<Order> {
@@ -393,13 +441,65 @@ export class OdooCommerceProvider implements CommerceProvider {
     const notas = await this.odoo.searchRead(
       "mail.message",
       // Odoo guarda las fechas en UTC, sin zona.
-      [["model", "=", "sale.order"], ["date", ">=", desde.toISOString().slice(0, 19).replace("T", " ")], ["body", "like", MARCA_REVISION]],
+      [["model", "=", "sale.order"], ["date", ">=", fechaOdoo(desde)], ["body", "like", MARCA_REVISION]],
       { fields: ["id"], limit: 1000 },
     );
     // Una respuesta anómala no es «cero pagos».
     if (!Array.isArray(notas)) throw new OdooError("Odoo no devolvió la lista de notas");
     return notas.length;
   }
+
+  private async notasDe(ids: number[]): Promise<{ res_id: number; body: string | false }[]> {
+    const notas = await this.odoo.searchRead<{ res_id: number; body: string | false }>(
+      "mail.message",
+      [["model", "=", "sale.order"], ["res_id", "in", ids]],
+      { fields: ["res_id", "body"] },
+    );
+    if (!Array.isArray(notas)) throw new OdooError("Odoo no devolvió la lista de notas");
+    return notas;
+  }
+
+  readonly limpieza: LimpiezaPedidos = {
+    pedidosSinPagar: async (hasta) => {
+      const filas = await this.odoo.searchRead<{ id: number }>(
+        "sale.order",
+        vencidos(hasta),
+        { fields: ["id"], order: "id asc", limit: MAX_VENCIDOS },
+      );
+      if (!Array.isArray(filas)) throw new OdooError("Odoo no devolvió la lista de pedidos");
+      if (filas.length === MAX_VENCIDOS) registrar("WARNING", "Hay más pedidos vencidos de los que la limpieza lee en un día", { leidos: MAX_VENCIDOS });
+      return filas.map((f) => f.id);
+    },
+    leer: async (ids, hasta) => {
+      const ordenes = await this.odoo.searchRead<{ id: number; name: string; reference: string | false }>(
+        "sale.order",
+        [["id", "in", ids], ...vencidos(hasta)],
+        { fields: ["name", "reference"] },
+      );
+      if (!Array.isArray(ordenes)) throw new OdooError("Odoo no devolvió la lista de pedidos");
+      const notas = await this.notasDe(ids);
+      return ordenes.map((o) => {
+        const paymentReference = o.reference || null;
+        return { id: o.id, ref: o.name, paymentReference, ...leerRastro(paymentReference, notas.filter((n) => n.res_id === o.id).map((n) => n.body)) };
+      });
+    },
+    anular: async ({ id, paymentReference }) => {
+      const { rastro } = leerRastro(paymentReference, (await this.notasDe([id])).map((n) => n.body));
+      const estado = async () => (await this.odoo.read<{ state: string; reference: string | false }>("sale.order", [id], ["state", "reference"]))[0];
+      const o = await estado();
+      if (!o || !sinConfirmar(o.state) || (o.reference || null) !== paymentReference || (rastro !== "qr" && rastro !== "sin_cobro")) return "cambio";
+      try {
+        await this.odoo.call("sale.order", "action_cancel", { ids: [id] });
+      } catch (e) {
+        // Con nombre, el error lo respondió Odoo (p. ej. orden bloqueada). Sin él, pudo haberla anulado igual.
+        if (e instanceof OdooError && e.odooName) return "rechazado";
+        throw e;
+      }
+      if ((await estado())?.state !== "cancel") return "rechazado";
+      await this.nota(id, "Pedido anulado por la limpieza diaria: venció el plazo y no constaba ningún pago");
+      return "anulado";
+    },
+  };
 
   async createLead(l: LeadInput): Promise<void> {
     await this.odoo.create(this.c.ODOO_LEAD_MODEL, {

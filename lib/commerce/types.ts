@@ -177,6 +177,43 @@ export interface LeadInput {
   message: string;
 }
 
+/**
+ * Qué se sabe del cobro de un pedido por sus notas. Solo `qr` y `sin_cobro` permiten anularlo.
+ * - `tarjeta`: tuvo alguna vez un cobro con tarjeta, cuyo enlace puede seguir pagable aunque haya pasado a QR.
+ * - `revisar`: tiene un pago anotado.
+ * - `desconocido`: faltan las notas que lo probarían (no se guardaron, o el usuario del sitio no las ve).
+ */
+export type RastroCobro = "qr" | "sin_cobro" | "tarjeta" | "revisar" | "desconocido";
+
+export interface PedidoSinPagar {
+  id: number;
+  ref: string;
+  paymentReference: string | null;
+  rastro: RastroCobro;
+  /** Todos los QR que se le emitieron, incluido el vigente. */
+  cobrosQr: { proveedor: string; tx: string }[];
+}
+
+/**
+ * `cambio`: al releerlo ya no cumplía las condiciones. `rechazado`: el origen respondió y no lo anuló.
+ * Si no se sabe qué pasó, `anular` lanza.
+ */
+export type ResultadoAnular = "anulado" | "cambio" | "rechazado";
+
+/** Lo que necesita la limpieza diaria (`lib/tareas/limpieza.ts`). El modo semilla no la tiene. */
+export interface LimpiezaPedidos {
+  /** Identificadores de los pedidos web sin confirmar ni cambios desde `hasta`. */
+  pedidosSinPagar(hasta: Date): Promise<number[]>;
+  /** Repite las condiciones de `pedidosSinPagar`: no devuelve los que cambiaron desde entonces. */
+  leer(ids: number[], hasta: Date): Promise<PedidoSinPagar[]>;
+  /**
+   * Anula el pedido si, al releerlo, sigue sin confirmar, con la misma referencia de pago y con un rastro
+   * que lo permita. Nunca lo borra. Odoo no impide anular uno que cambia justo después de esa lectura:
+   * quien llama debe volver a comprobar el pago.
+   */
+  anular(p: Pick<PedidoSinPagar, "id" | "paymentReference">): Promise<ResultadoAnular>;
+}
+
 /** Contrato que cumple cada origen de datos comerciales. */
 export interface CommerceProvider {
   readonly name: "seed" | "odoo";
@@ -195,6 +232,7 @@ export interface CommerceProvider {
   recordUnmatchedPayment(ref: string, payment: PagoSinAplicar): Promise<boolean>;
   /** Pagos que `recordUnmatchedPayment` dejó anotados desde esa fecha. Lanza si no pudo leerlos. */
   contarPagosPorRevisar(desde: Date): Promise<number>;
+  readonly limpieza?: LimpiezaPedidos;
   createLead(input: LeadInput): Promise<void>;
   getExchangeRate(): Promise<ExchangeRate>;
 }
