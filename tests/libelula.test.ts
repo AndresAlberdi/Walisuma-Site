@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { avisoValido, ErrorLibelula, idIntento, leerIntento, LibelulaClient, rutaAviso } from "@/lib/payments/libelula";
 import { LibelulaFalso } from "./libelula-falso";
@@ -197,20 +198,22 @@ describe("getStatus", () => {
     expect((await cliente().getStatus(INTENTO)).status).toBe("pending");
   });
 
-  it("no da por pagado un cobro por otro monto", async () => {
+  it("no da por pagado un cobro por otro monto: lo informa para revisión", async () => {
     falso.pagar(INTENTO);
     falso.deudas.get(INTENTO)!.valor_total = 1;
-    await expect(cliente().getStatus(INTENTO)).rejects.toMatchObject({ codigo: "MONTO_DISTINTO" });
+    expect(await cliente().getStatus(INTENTO)).toMatchObject({ status: "pending", inReview: true, amountBob: 1, requestedBob: 1183.2 });
   });
 
   it("no consulta un intento de otro ambiente", async () => {
     await expect(cliente({ ambiente: "production" }).getStatus(INTENTO)).rejects.toMatchObject({ codigo: "INTENTO_INVALIDO" });
   });
 
-  it("no da por pagado un cobro en otra moneda", async () => {
+  it("no da por pagado un cobro en otra moneda ni informa su monto como bolivianos", async () => {
     falso.pagar(INTENTO);
     falso.deudas.get(INTENTO)!.moneda = "USD";
-    await expect(cliente().getStatus(INTENTO)).rejects.toMatchObject({ codigo: "MONEDA_DISTINTA" });
+    const p = await cliente().getStatus(INTENTO);
+    expect(p).toMatchObject({ status: "pending", inReview: true, requestedBob: 1183.2 });
+    expect(p.amountBob).toBeUndefined();
   });
 
   it("rechaza la respuesta de otra deuda", async () => {
@@ -260,6 +263,27 @@ describe("aviso", () => {
     expect(avisoValido(INTENTO, firma, `${SECRETO}x`)).toBe(false);
     expect(avisoValido(INTENTO, "", SECRETO)).toBe(false);
     expect(avisoValido(INTENTO, "é".repeat(64), SECRETO)).toBe(false);
+  });
+});
+
+describe("conexión con el sitio", () => {
+  it("con la tarjeta configurada, la compra recibe una sola instancia y reconoce sus cobros", async () => {
+    for (const [k, v] of Object.entries({
+      SITE_URL: "https://local.walisuma.test", CARD_PAYMENT_PROVIDER: "libelula", LIBELULA_APPKEY: APPKEY, LIBELULA_AVISO_SECRETO: SECRETO,
+      LIBELULA_MODO: "pruebas", LIBELULA_APPKEY_SHA256: createHash("sha256").update(APPKEY).digest("hex"),
+    })) vi.stubEnv(k, v);
+    vi.resetModules();
+    try {
+      const { dependencias } = await import("@/lib/checkout");
+      const d = dependencias();
+      expect(d.tarjeta?.siteUrl).toBe("https://local.walisuma.test");
+      expect(d.proveedorPago!("libelula")).toBe(d.tarjeta!.proveedor);
+      expect(dependencias().tarjeta).toBe(d.tarjeta);
+      expect(d.proveedorPago!("mock")).toBe(d.payments);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 });
 

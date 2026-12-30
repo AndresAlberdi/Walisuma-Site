@@ -65,6 +65,8 @@ export function crearClienteOdoo(c: Config): OdooClient {
   });
 }
 
+const sinConfirmar = (estado: string) => estado === "draft" || estado === "sent";
+
 export class OdooCommerceProvider implements CommerceProvider {
   readonly name = "odoo" as const;
   constructor(
@@ -263,6 +265,13 @@ export class OdooCommerceProvider implements CommerceProvider {
     return this.leerOrden([["name", "=", ref], ["origin", "=", ORIGEN]]);
   }
 
+  async getCustomerEmail(ref: string): Promise<string | null> {
+    const [o] = await this.odoo.searchRead<Pick<OrdenOdoo, "partner_id">>("sale.order", [["name", "=", ref], ["origin", "=", ORIGEN]], { fields: ["partner_id"], limit: 1 });
+    if (!o || !Array.isArray(o.partner_id)) return null;
+    const [p] = await this.odoo.read<{ email: string | false }>("res.partner", [o.partner_id[0]], ["email"]);
+    return p?.email || null;
+  }
+
   private async idOrden(ref: string): Promise<{ id: number; state: string }> {
     const [o] = await this.odoo.searchRead<{ id: number; state: string }>("sale.order", [["name", "=", ref], ["origin", "=", ORIGEN]], {
       fields: ["id", "state"],
@@ -292,9 +301,19 @@ export class OdooCommerceProvider implements CommerceProvider {
   }
 
   async markPaid(ref: string, p: PagoConfirmado): Promise<Order> {
-    const o = await this.idOrden(ref);
-    if (o.state === "draft" || o.state === "sent") {
-      await this.odoo.call("sale.order", "action_confirm", { ids: [o.id] });
+    let o = await this.idOrden(ref);
+    let confirmada = false;
+    if (sinConfirmar(o.state)) {
+      try {
+        await this.odoo.call("sale.order", "action_confirm", { ids: [o.id] });
+        confirmada = true;
+      } catch (e) {
+        // Dos solicitudes a la vez: Odoo rechaza la segunda. Si la orden ya cambió, no es una falla.
+        o = await this.idOrden(ref);
+        if (sinConfirmar(o.state)) throw e;
+      }
+    }
+    if (confirmada) {
       await this.nota(o.id, `${p.medio === "card" ? "Pago con tarjeta confirmado" : "Pago QR confirmado"} (${p.provider})${p.amountBob != null ? ` por Bs ${p.amountBob.toFixed(2)}` : ""} — transacción ${p.transactionId} — ${p.paidAt} ${marcaPago(p)}`, "ERROR", { ref, proveedor: p.provider, tx: p.transactionId });
     } else if (o.state !== "cancel") {
       // Otra persona u otro cobro la confirmó entre la lectura y este paso.

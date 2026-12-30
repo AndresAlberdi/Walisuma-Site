@@ -55,8 +55,42 @@ export interface ProveedorPago {
   /** Sin indicar, `qr`. */
   readonly medio?: MedioPago;
   getStatus(transactionId: string): Promise<EventoPago>;
+  /** Como `getStatus`, sin reutilizar un estado reciente. Solo si el proveedor los reutiliza. */
+  consultarAhora?(transactionId: string): Promise<EventoPago>;
   /** Anula un cobro pendiente (al reemplazarlo por otro), si el proveedor lo permite. */
   cancel?(transactionId: string): Promise<void>;
+}
+
+export interface SolicitudTarjeta {
+  orderRef: string;
+  /** Monto en bolivianos calculado por el servidor, con 2 decimales. */
+  amountBob: number;
+  /** Único dato personal que se entrega a la pasarela. */
+  email: string;
+  expiresInMinutes: number;
+  /** Origen público del sitio (https). De aquí salen la URL de aviso y la de retorno. */
+  siteUrl: string;
+  /** Transacción vigente de la orden si es de este proveedor. Se reutiliza si no venció. */
+  intentoVigente?: string;
+}
+
+export interface CobroTarjeta {
+  /** Identificador del intento: es lo que se guarda en la orden y se consulta. */
+  transactionId: string;
+  redirectUrl: string;
+  expiresAt: string;
+}
+
+/** Proveedor de cobro con tarjeta en su propia página: el sitio nunca recibe los datos de la tarjeta. */
+export interface CardPaymentProvider extends ProveedorPago {
+  readonly medio: "card";
+  /** Lanza `CobroYaPagado` si el cobro que iba a ofrecer ya tiene dinero. */
+  crearCobro(s: SolicitudTarjeta): Promise<CobroTarjeta>;
+  /** ¿La dirección del aviso la firmó este sitio? No prueba ningún pago y no llama a nadie. */
+  avisoAutentico(transactionId: string, firma: string): boolean;
+  /** Referencia de la orden contenida en la transacción, para los registros. */
+  refDe(transactionId: string): string | undefined;
+  consultarAhora(transactionId: string): Promise<EventoPago>;
 }
 
 /** Aviso con firma válida cuyo contenido no se entiende: quizá el proveedor cambió su formato. */

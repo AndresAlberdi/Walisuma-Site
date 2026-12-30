@@ -87,6 +87,10 @@ export class SeedCommerceProvider implements CommerceProvider {
     return o ? copiar(o) : null;
   }
 
+  async getCustomerEmail(ref: string): Promise<string | null> {
+    return ordenes.get(ref)?.customer.email || null;
+  }
+
   async attachPayment(ref: string, p: PaymentRecord): Promise<void> {
     const o = ordenes.get(ref);
     if (!o) throw new Error(`Orden ${ref} no encontrada`);

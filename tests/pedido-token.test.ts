@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getConfig } from "@/lib/config";
-import { CABECERA_TOKEN_PEDIDO, ocultarTokenDePedido, rutaPedido, tokenDeUbicacion, tokenGuardado, vencimientoDeToken } from "@/lib/pedido-token";
+import { CABECERA_TOKEN_PEDIDO, guardarToken, ocultarTokenDePedido, rutaPedido, tokenDeUbicacion, tokenGuardado, vencimientoDeToken } from "@/lib/pedido-token";
 import { ENLACE_NO_VALIDO, autorizarOrden } from "@/lib/pedidos-api";
 import { tokenOrden, tokenOrdenDeConfig } from "@/lib/security/token";
 
@@ -101,6 +101,13 @@ describe("token del pedido mientras el anti-bot está en la página", () => {
     l.href = "https://walisuma.test/tienda/";
     reponer();
     expect(l.href).toBe("https://walisuma.test/tienda/");
+  });
+
+  it("guardado antes de ir a la pasarela, se recupera al volver por la dirección sin token", () => {
+    const l = navegador(`${RUTA}#t=v2.abc.firma`);
+    guardarToken("v2.abc.firma");
+    l.href = `https://walisuma.test${RUTA}?retorno=tarjeta`;
+    expect(tokenGuardado()).toBe("v2.abc.firma");
   });
 
   it("sin token no hace nada", () => {
