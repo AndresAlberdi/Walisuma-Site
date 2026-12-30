@@ -113,6 +113,11 @@ export class SeedCommerceProvider implements CommerceProvider {
     return true;
   }
 
+  /** Sin fecha propia del pago, se usa la de la orden. */
+  async contarPagosPorRevisar(desde: Date): Promise<number> {
+    return [...ordenes.values()].filter((o) => new Date(o.createdAt) >= desde).reduce((n, o) => n + o.sinAplicar.length, 0);
+  }
+
   async createLead(l: LeadInput): Promise<void> {
     // Sin CRM en modo semilla: se registra solo el asunto; sin datos personales (CLAUDE.md).
     console.info(JSON.stringify({ severity: "INFO", message: "Contacto web recibido (modo semilla)", asunto: l.subject }));

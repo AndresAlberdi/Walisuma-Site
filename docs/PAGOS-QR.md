@@ -33,9 +33,19 @@ Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas 
 
 | `alerta` | Cuándo | `motivo` |
 |---|---|---|
-| `pago_revisar` | Hay dinero sin aplicar a una orden. Una vez por pago, salvo consultas simultáneas; `sin_registrar` y `orden_inexistente` pueden repetirse | `orden_anulada`, `orden_ya_confirmada`, `no_vigente`, `monto_distinto`, `orden_inexistente`, `sin_registrar` |
+| `pago_revisar` | Hay dinero sin aplicar a una orden. Una vez por pago, salvo consultas simultáneas; `sin_registrar` y `orden_inexistente` pueden repetirse | `orden_anulada`, `orden_ya_confirmada`, `no_vigente`, `monto_distinto`, `orden_inexistente`, `sin_registrar`; `prueba_semanal` no es un pago (§1.2) |
 | `aviso_pago_fallido` | Un aviso con firma válida terminó en error. Un fallo aislado se resuelve con el reintento | `error_al_procesar`, `aviso_no_reconocido` |
 | `cobro_por_verificar` | El cliente pide otro QR y su cobro anterior es de un proveedor no configurado. No prueba que haya dinero | `proveedor_no_configurado` |
+
+### 1.2 Tarea diaria de control
+
+`POST /api/tareas/diaria/` (`lib/tareas/diaria.ts`) cubre lo que las señales no ven: una nota «REVISAR» que quedó en Odoo sin su registro, y el silencio. Solo lee, y puede repetirse.
+
+1. Cuenta en Odoo las notas `[revisar:` de las últimas 72 horas. No distingue las ya resueltas.
+2. Avisa a `VIGILANTE_URL` (Healthchecks.io): normal si no hay ninguna, `/fail` si hay alguna o no pudo leer.
+3. Los lunes emite `pago_revisar` con `motivo: "prueba_semanal"`, para probar la alerta de punta a punta.
+
+Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, para que Cloud Scheduler reintente. La llama Cloud Scheduler con un token OIDC de Google: se comprueban firma, emisor, vencimiento, audiencia (`TAREAS_AUDIENCIA`) y cuenta (`TAREAS_CUENTA`, con el correo verificado). Sin esas dos variables responde 404. **La tarea programada, la cuenta y el vigilante aún no están creados**, y no hace conciliación con el proveedor.
 
 ## 2. Proveedor simulado (`PAYMENT_PROVIDER=mock`)
 

@@ -66,6 +66,11 @@ const esquema = z
     /** Días de validez del enlace de un pedido (token con vencimiento firmado). */
     ORDER_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
     REVALIDATE_SECRET: z.string().min(32).optional(),
+    /** Tarea diaria: audiencia y cuenta de servicio del token de Cloud Scheduler. Sin las dos, la ruta no existe. */
+    TAREAS_AUDIENCIA: z.url().optional(),
+    TAREAS_CUENTA: z.email().optional(),
+    /** Dirección de aviso del vigilante externo (Healthchecks.io). Es un secreto. */
+    VIGILANTE_URL: z.url({ protocol: /^https$/ }).optional(),
     /** Proxies propios delante de Cloud Run (Firebase Hosting, balanceador) para el límite por IP. */
     TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(3).default(0),
     /** Cloudflare Turnstile (anti-bot en el pago): las dos claves o ninguna. */

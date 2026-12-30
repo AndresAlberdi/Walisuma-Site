@@ -16,7 +16,7 @@ const SENALES = {
 } as const;
 
 interface Motivos {
-  pago_revisar: MotivoRevision | "orden_inexistente" | "sin_registrar";
+  pago_revisar: MotivoRevision | "orden_inexistente" | "sin_registrar" | "prueba_semanal";
   aviso_pago_fallido: "error_al_procesar" | "aviso_no_reconocido";
   cobro_por_verificar: "proveedor_no_configurado";
 }
@@ -24,11 +24,11 @@ interface Motivos {
 const ID_VALIDO = /^[A-Za-z0-9._:-]{1,200}$/;
 const siCumple = (forma: RegExp, valor?: string) => (valor && forma.test(valor) ? valor : undefined);
 
-export function registrarAlerta<A extends keyof Motivos>(alerta: A, d: { ref?: string; proveedor: string; tx?: string; motivo: Motivos[A] }) {
+export function registrarAlerta<A extends keyof Motivos>(alerta: A, d: { ref?: string; proveedor?: string; tx?: string; motivo: Motivos[A] }) {
   console.warn(
     JSON.stringify({
       severity: "ERROR",
-      message: SENALES[alerta],
+      message: d.motivo === "prueba_semanal" ? "Prueba semanal de la alerta: no hay ningún pago que revisar" : SENALES[alerta],
       alerta,
       // La referencia y la transacción pueden venir de fuera: se omiten si no tienen la forma esperada.
       ref: siCumple(REF_VALIDA, d.ref),

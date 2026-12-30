@@ -191,6 +191,8 @@ export interface CommerceProvider {
    * si no pudo guardarlo. Devuelve `false` si esa transacción ya estaba registrada como pago.
    */
   recordUnmatchedPayment(ref: string, payment: PagoSinAplicar): Promise<boolean>;
+  /** Pagos que `recordUnmatchedPayment` dejó anotados desde esa fecha. Lanza si no pudo leerlos. */
+  contarPagosPorRevisar(desde: Date): Promise<number>;
   createLead(input: LeadInput): Promise<void>;
   getExchangeRate(): Promise<ExchangeRate>;
 }
