@@ -8,6 +8,7 @@
 | 1.3 | 2026-12-30 | §5: número de proxies de confianza configurable (`TRUSTED_PROXY_HOPS`) y tope de memoria del límite por IP |
 | 1.4 | 2026-12-30 | §5: anti-bot del pago con Cloudflare Turnstile, apagado sin claves salvo en producción, que las exige |
 | 1.5 | 2026-12-30 | §5: el control de mismo origen no usa `X-Forwarded-Host` |
+| 1.6 | 2026-12-30 | §5: riesgos aceptados con fecha de vencimiento |
 
 ## 1. Contexto y objetivo
 
@@ -111,6 +112,14 @@ El catálogo nunca se incrusta en la compilación (`connection()` lo difiere a l
 | Indexación | `robots.txt` solo permite indexar con `APP_ENV=production` |
 
 La CSP admite `'unsafe-inline'` en scripts porque el prerenderizado parcial inserta scripts de hidratación en línea; usar *nonces* obligaría a renderizar todo por solicitud. Se compensa con `default-src 'self'` y un único origen externo, el de Turnstile. Ese origen va en todas las páginas: al navegar desde el carrito sin recargar rige la CSP de la primera página abierta, y con la excepción solo en `/pago/` el anti-bot no cargaría.
+
+### Riesgos aceptados con vencimiento
+
+| Riesgo | Aceptado por | Vence | Qué se hace al vencer |
+|---|---|---|---|
+| 22 avisos HIGH de firebase-tools 15.28.1, que solo se usa en el pipeline: 21 de `tar` 7.5.24 y 1 de `basic-ftp` 5.3.1 (`GHSA-c475-qrg2-pj4r`). No son alcanzables con los comandos que se usan aquí | Andres, 2026-12-30 (aprobación del PR 48) | **2027-03-30** | Actualizar firebase-tools desde el estándar (la 16.0.1 no los trae) o pedir a Andres una aceptación nueva |
+
+**El CI no muestra estos avisos:** el lockfile está en `.github/herramientas-node/` con un nombre que los escáneres no reconocen. La lista completa está en SeguridadGeneral (`02-pipelines/config/herramientas-node/riesgos-aceptados.json`) y su registro de vencimientos avisa de la fecha. Su revisión semanal vigila el lockfile del estándar, no esta copia, que solo cambia al volver a copiarla. Las excepciones que sí aplica el CI están en `.devsecops.yml`.
 
 ## 6. Estado en memoria y escalado
 
