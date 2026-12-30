@@ -316,13 +316,14 @@ export class ManejoQrProvider implements QrPaymentProvider {
   }
 
   /**
-   * Anula el QR al regenerar. Un cobro ya terminado sin pago no se toca (ManejoQRSimple no
-   * admite anularlo). Lanza si está pagado o en revisión: el caso de uso no emite otro QR.
+   * Anula el QR al reemplazarlo o al limpiar el pedido. Lanza si está pagado o en revisión, o si no se
+   * pudo saber. Un `VENCIDO` también se anula: es lo que hace que ManejoQRSimple vuelva a consultar al
+   * banco y descubra un pago tardío. `ANULADO` y `RECHAZADO` son definitivos y no se tocan.
    */
   async cancel(transactionId: string): Promise<void> {
     const c = await this.cobro(transactionId);
-    if (TERMINALES_SIN_PAGO.has(c.estado)) return;
-    await this.llamar("POST", `/cobros/${encodeURIComponent(c.id)}/anular`, { motivo: "QR regenerado desde el sitio" });
+    if (c.estado === "ANULADO" || c.estado === "RECHAZADO") return;
+    await this.llamar("POST", `/cobros/${encodeURIComponent(c.id)}/anular`, { motivo: "QR reemplazado o dado de baja desde el sitio" });
   }
 
   async parseWebhook(rawBody: string, headers: Headers): Promise<EventoPago> {
@@ -345,7 +346,9 @@ export class ManejoQrProvider implements QrPaymentProvider {
   private evento(c: Cobro): EventoPago {
     const status = estadoDelSitio(c, this.o.produccion);
     // El riel simulado en producción no es dinero: no hay pago que revisar.
-    const inReview = c.estado === "CONFIRMADO" && status !== "paid" && !(this.o.produccion && c.pago?.riel === "simulado");
+    // `EN_REVISION` es un pago que no concilió o que llegó tarde; ManejoQRSimple no informa su monto.
+    const inReview =
+      c.estado === "EN_REVISION" || (c.estado === "CONFIRMADO" && status !== "paid" && !(this.o.produccion && c.pago?.riel === "simulado"));
     if (c.estado === "CONFIRMADO" && status !== "paid") {
       const motivo = !c.pago
         ? "Cobro confirmado sin datos del pago"

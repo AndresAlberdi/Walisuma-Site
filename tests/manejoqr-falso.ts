@@ -40,6 +40,8 @@ export class ManejoQrFalso {
   conImagen = true;
   /** Respuestas de anulación forzadas por id de cobro. */
   readonly anulacionFalla = new Map<string, { status: number; codigo: string }>();
+  /** Cobros vencidos que el banco ya informa pagados: solo se descubre al volver a consultarlo. */
+  readonly pagosTardios = new Set<string>();
 
   constructor(private readonly reloj: () => number = Date.now) {}
 
@@ -133,6 +135,10 @@ export class ManejoQrFalso {
     if (c.estado === "CONFIRMADO") return this.error(409, "PAGADO_NO_SE_ANULA");
     if (c.estado !== "ANULADO" && !["BORRADOR", "QR_ACTIVO", "VENCIDO"].includes(c.estado)) {
       return this.error(409, `TRANSICION_${c.estado}_A_ANULADO`);
+    }
+    if (c.estado === "VENCIDO" && this.pagosTardios.has(id)) {
+      c.estado = "EN_REVISION";
+      return this.error(409, "PAGO_TARDIO_EN_REVISION");
     }
     c.estado = "ANULADO";
     return Response.json({ resultado: "ANULADO", cobro: this.vista(c) });

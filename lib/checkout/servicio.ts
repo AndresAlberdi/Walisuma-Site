@@ -157,8 +157,14 @@ function montoACobrar(orden: Order, tasa: ExchangeRate): number {
   return amountBob;
 }
 
-/** Antes de emitir otro cobro: comprueba que el vigente no tenga dinero y lo anula. Si no puede, lanza. */
-async function liberarCobroVigente(d: Dependencias, orden: Order) {
+type CobroAnterior = NonNullable<ReturnType<typeof separarReferenciaPago>>;
+
+/**
+ * Antes de emitir otro cobro: comprueba que el vigente no tenga dinero y lo anula. Si no puede, lanza.
+ * Única excepción: el cobro ya figuraba vencido y el banco no respondió al verificarlo otra vez. Ahí
+ * lo devuelve, y quien llama avisa con `avisarSinVerificar` cuando entregue el cobro nuevo.
+ */
+async function liberarCobroVigente(d: Dependencias, orden: Order): Promise<CobroAnterior | null> {
   const anterior = separarReferenciaPago(orden.paymentReference);
   if (anterior) {
     const emisor = proveedorDe(d, anterior.proveedor);
@@ -168,19 +174,42 @@ async function liberarCobroVigente(d: Dependencias, orden: Order) {
       throw new ErrorNegocio("Este pedido tiene un pago en revisión. Contáctenos para completarlo.", 409);
     }
     // Un estado de hace unos segundos podría ocultar un pago y llevar a cobrar dos veces.
-    const estado = await (emisor.consultarAhora?.(anterior.tx) ?? emisor.getStatus(anterior.tx));
-    if (hayDinero(estado) && !montoCoincide(estado)) {
-      await registrarSinAplicar(d, orden.ref, emisor, estado, "monto_distinto");
-      throw new ErrorNegocio(EN_REVISION, 409);
+    const leer = () => emisor.consultarAhora?.(anterior.tx) ?? emisor.getStatus(anterior.tx);
+    const exigirSinDinero = async (estado: EventoPago) => {
+      if (hayDinero(estado) && !montoCoincide(estado)) {
+        await registrarSinAplicar(d, orden.ref, emisor, estado, "monto_distinto");
+        throw new ErrorNegocio(EN_REVISION, 409);
+      }
+      if (estado.status === "paid") throw new ErrorNegocio("La orden ya fue pagada", 409);
+    };
+    const estado = await leer();
+    await exigirSinDinero(estado);
+    try {
+      await emisor.cancel?.(anterior.tx);
+    } catch (e) {
+      // Al anular, el proveedor pudo descubrir un pago: se anota ahora, aunque el cliente cierre la página.
+      const despues = await leer().catch(() => null);
+      if (!despues) throw e;
+      await exigirSinDinero(despues);
+      const sinRespuesta = e instanceof ErrorNegocio && e.status >= 500;
+      if (!sinRespuesta || estado.status !== "expired") throw e;
+      // Sin respuesta, pero sí quedó anulado: está verificado.
+      if (despues.status === "failed") return null;
+      if (despues.status !== "expired") throw e;
+      return anterior;
     }
-    if (estado.status === "paid") throw new ErrorNegocio("La orden ya fue pagada", 409);
-    await emisor.cancel?.(anterior.tx);
   }
+  return null;
+}
+
+/** El cliente recibió otro cobro sin que el banco confirmara que el anterior, vencido, no se pagó. */
+function avisarSinVerificar(ref: string, anterior: CobroAnterior | null) {
+  if (anterior) registrarAlerta("cobro_por_verificar", { ref, ...anterior, motivo: "vencido_sin_verificar" });
 }
 
 export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: ExchangeRate): Promise<QrParaCliente> {
   exigirPendiente(orden);
-  await liberarCobroVigente(d, orden);
+  const sinVerificar = await liberarCobroVigente(d, orden);
   const tasa = tasaVigente ? exigirVigente(tasaVigente) : await tasaParaCobrar(d);
   const amountBob = montoACobrar(orden, tasa);
   const qr = await d.payments.createQr({
@@ -197,6 +226,7 @@ export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: Exch
     rate: tasa.usdToBob,
     rateDate: tasa.effectiveDate,
   });
+  avisarSinVerificar(orden.ref, sinVerificar);
   return {
     transactionId: qr.transactionId,
     image: qr.qrImage ?? (await qrComoDataUrl(qr.qrPayload)),
@@ -224,7 +254,7 @@ export async function iniciarTarjeta(d: Dependencias, orden: Order): Promise<{ u
   const anterior = separarReferenciaPago(orden.paymentReference);
   const intentoVigente = anterior?.proveedor === proveedor.id ? anterior.tx : undefined;
   // El intento vigente de la propia pasarela lo revisa ella: se reutiliza o informa que ya se pagó.
-  if (!intentoVigente) await liberarCobroVigente(d, orden);
+  const sinVerificar = intentoVigente ? null : await liberarCobroVigente(d, orden);
   let cobro;
   try {
     cobro = await proveedor.crearCobro({ orderRef: orden.ref, amountBob, email, expiresInMinutes: d.minutosQr, siteUrl, intentoVigente });
@@ -251,6 +281,7 @@ export async function iniciarTarjeta(d: Dependencias, orden: Order): Promise<{ u
       rate: tasa.usdToBob,
       rateDate: tasa.effectiveDate,
     });
+    avisarSinVerificar(orden.ref, sinVerificar);
   }
   return { url: cobro.redirectUrl };
 }

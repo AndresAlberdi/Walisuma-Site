@@ -67,7 +67,8 @@ async function cerrarAnterior(d: Dependencias, ref: string, proveedor: Proveedor
   let estado = await proveedor.getStatus(tx);
   // La transacción sale del texto de una nota: no se toca un cobro de otro pedido.
   if (estado.orderRef !== ref) return "sin_rastro";
-  if (!conDinero(estado) && !terminado(estado)) {
+  // Uno vencido también se cierra: así el proveedor vuelve a consultar al banco. Si no puede, lanza.
+  if (!conDinero(estado) && estado.status !== "failed") {
     await proveedor.cancel?.(tx);
     estado = await proveedor.getStatus(tx);
   }
