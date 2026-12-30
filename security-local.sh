@@ -2,7 +2,7 @@
 # ==============================================================================
 # security-local.sh — Equivalente local de _reusable-security.yml
 # ==============================================================================
-# Versión: 2.21 | Fecha: 2026-12-29
+# Versión: 2.22 | Fecha: 2026-12-30
 # Documentos relacionados: 00-gobernanza/01-politica-cicd-devsecops.md (secciones 3.1, 6 y 8),
 #   02-pipelines/workflows/_reusable-security.yml, 02-pipelines/config/{gitleaks.toml,semgrep.yml,trivy.yaml}
 #
@@ -63,7 +63,7 @@
 # ==============================================================================
 set -Eeuo pipefail
 
-readonly SCRIPT_VERSION="2.21"
+readonly SCRIPT_VERSION="2.22"
 readonly MANIFIESTO=".devsecops.yml"
 # Validador del manifiesto: el MISMO archivo que ejecuta el job `preparar` de
 # _reusable-security.yml. bootstrap-repo.sh lo copia desde
@@ -114,6 +114,7 @@ declare -a FALTANTES=()
 declare -a EJECUTADAS=()
 GUARDA_FALLO=0   # 1 si una guarda (pyproject de pip-audit) impidió analizar: el script termina con 3
 SEMGREP_FALLO=0  # 1 si semgrep terminó con error: el script termina con 3
+OSV_FALLO=0      # 1 si osv-scanner terminó con error (ni 0, ni 1, ni 128): el script termina con 3
 HAY_IAC=0   # hay archivos que activan el job iac de CI (checkov)
 # Directorios analizados (raíz + componentes del manifiesto) y, entre ellos,
 # los que tienen dependencias de cada ecosistema.
@@ -834,11 +835,16 @@ correr_osv() {
   # Sin red (api.osv.dev inalcanzable) sale 127 y aun así escribe un JSON
   # válido con "results": []: contarlo como ejecutado sería un falso limpio.
   if [[ $rc -ne 0 && $rc -ne 1 ]]; then
-    rm -f -- "$json"
+    # El JSON se conserva para el diagnóstico con otro nombre: osv.json solo existe
+    # cuando el análisis cuenta, y nadie lo lee como un resultado limpio.
+    [[ -f "$json" ]] && mv -f -- "$json" "$INFORME_DIR/osv-error.json"
     if [[ $rc -eq 128 ]]; then
       no_ejecutada osv-scanner "." "no encontró paquetes en los lockfiles (código 128); revise osv.log"
     else
-      no_ejecutada osv-scanner "." "terminó con error (código $rc; ¿sin acceso a api.osv.dev?); revise osv.log"
+      # Igual que semgrep: un error del escáner deja el análisis incompleto (salida 3).
+      OSV_FALLO=1
+      log_error "osv-scanner terminó con error (código $rc): las dependencias no quedaron auditadas"
+      no_ejecutada osv-scanner "." "terminó con error (código $rc; ¿sin acceso a api.osv.dev?); revise osv.log y osv-error.json"
     fi
     return 0
   fi
@@ -1631,6 +1637,9 @@ main() {
     exit 3
   elif [[ $rc -eq 0 && "$SEMGREP_FALLO" -eq 1 ]]; then
     log_error "Análisis incompleto: semgrep terminó con error (ver arriba). No es una aprobación."
+    exit 3
+  elif [[ $rc -eq 0 && "$OSV_FALLO" -eq 1 ]]; then
+    log_error "Análisis incompleto: osv-scanner terminó con error (ver arriba). No es una aprobación."
     exit 3
   elif [[ $rc -eq 0 ]]; then
     log_ok "Sin hallazgos por encima del umbral $UMBRAL"
