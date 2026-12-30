@@ -1,10 +1,10 @@
 # =============================================================================
 # _reusable-dast.yml — Fase 5 "dast-y-humo" (workflow reutilizable)
-# Versión: 2.5 | Fecha: 2026-11-30
+# Versión: 2.7 | Fecha: 2026-12-30
 # -----------------------------------------------------------------------------
 # Propósito: verificar la aplicación YA DESPLEGADA (normalmente staging):
-#   1. humo: la URL responde 200 con reintentos y expone cabeceras de seguridad
-#      (HSTS y CSP). Si no, falla antes de gastar minutos en ZAP.
+#   1. humo: ruta_humo (por defecto /) responde 200 con reintentos y expone
+#      cabeceras de seguridad (HSTS y CSP). Si no, falla antes de gastar minutos en ZAP.
 #   2. zap: OWASP ZAP baseline (pasivo, ~2-5 min) o full-scan (activo, puede
 #      tardar >30 min y generar carga; usar solo contra staging).
 #
@@ -16,6 +16,7 @@
 #       url_objetivo: ${{ vars.STAGING_URL }}
 #       reglas: .github/zap-rules.tsv
 #       escaneo_completo: false
+#       ruta_humo: /            # opcional; una API sin portada declara una ruta pública suya
 #
 # Servicio privado (CR-03: Cloud Run con --no-allow-unauthenticated). Con
 # `autenticacion: google-id-token` el job obtiene un ID token de Google con la
@@ -60,8 +61,12 @@ on:
         description: true = ZAP full-scan (activo); false = baseline (pasivo)
         type: boolean
         default: false
+      ruta_humo:
+        description: Ruta que debe responder 200 con HSTS y CSP (por defecto /; una API sin portada declara una ruta pública suya)
+        type: string
+        default: '/'
       ruta_salud:
-        description: Path del health check (además de /)
+        description: Path del health check (además de ruta_humo)
         type: string
         default: '/health'
       salud_obligatoria:
@@ -69,7 +74,7 @@ on:
         type: boolean
         default: false
       exigir_cabeceras:
-        description: Fallar si faltan HSTS o CSP en la respuesta de /
+        description: Fallar si faltan HSTS o CSP en la respuesta de ruta_humo
         type: boolean
         default: true
       autenticacion:
@@ -94,8 +99,9 @@ permissions:
 jobs:
   # ---------------------------------------------------------------------------
   # humo: smoke test HTTP. Reintenta hasta 10 veces (CDN/DNS pueden tardar en
-  # propagar tras un deploy). Verifica 200 en / y en ruta_salud, y presencia de
-  # Strict-Transport-Security y Content-Security-Policy.
+  # propagar tras un deploy). Verifica 200 en ruta_humo (por defecto /) y en
+  # ruta_salud, y presencia de Strict-Transport-Security y
+  # Content-Security-Policy en ruta_humo.
   # ---------------------------------------------------------------------------
   humo:
     name: Prueba de humo HTTP
@@ -123,7 +129,7 @@ jobs:
       - name: Obtener ID token de Google
         if: inputs.autenticacion == 'google-id-token'
         id: gcp
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_SA_DAST }}
@@ -142,9 +148,14 @@ jobs:
         env:
           URL: ${{ inputs.url_objetivo }}
           RUTA_SALUD: ${{ inputs.ruta_salud }}
+          RUTA_HUMO: ${{ inputs.ruta_humo }}
           SALUD_OBLIGATORIA: ${{ inputs.salud_obligatoria }}
           TOKEN: ${{ steps.gcp.outputs.id_token }}
         run: |
+          ruta_humo="${RUTA_HUMO:-/}"
+          if [[ ! "$ruta_humo" =~ ^/([A-Za-z0-9._~-][A-Za-z0-9._~/-]{0,199})?$ ]]; then
+            echo "::error::ruta_humo no válida: '${ruta_humo//[$'\n\r']/ }' (empieza con /; letras, dígitos y . _ ~ / -)"; exit 1
+          fi
           set -euo pipefail
           url="${URL%/}"
           # Con token, la cabecera entra por stdin (-H @-): nunca en argv, donde
@@ -184,7 +195,7 @@ jobs:
             done
             echo "::error::$destino no respondió 200 tras 10 intentos"; return 1
           }
-          comprobar "$url/"
+          comprobar "$url$ruta_humo"
           # El health check es opcional para SPAs estáticas: si devuelve 404 se
           # avisa pero no se bloquea; cualquier 5xx sí bloquea. Con
           # salud_obligatoria: true, cualquier código distinto de 200 bloquea.
@@ -238,13 +249,18 @@ jobs:
         if: inputs.exigir_cabeceras
         env:
           URL: ${{ inputs.url_objetivo }}
+          RUTA_HUMO: ${{ inputs.ruta_humo }}
           TOKEN: ${{ steps.gcp.outputs.id_token }}
         run: |
+          ruta_humo="${RUTA_HUMO:-/}"
+          if [[ ! "$ruta_humo" =~ ^/([A-Za-z0-9._~-][A-Za-z0-9._~/-]{0,199})?$ ]]; then
+            echo "::error::ruta_humo no válida: '${ruta_humo//[$'\n\r']/ }' (empieza con /; letras, dígitos y . _ ~ / -)"; exit 1
+          fi
           set -euo pipefail
           if [[ -n "${TOKEN:-}" ]]; then
-            cabeceras=$(printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sSI -L --max-time 15 -H @- "${URL%/}/" | tr -d '\r' | tr '[:upper:]' '[:lower:]')
+            cabeceras=$(printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sSI -L --max-time 15 -H @- "${URL%/}$ruta_humo" | tr -d '\r' | tr '[:upper:]' '[:lower:]')
           else
-            cabeceras=$(curl -sSI -L --max-time 15 "${URL%/}/" | tr -d '\r' | tr '[:upper:]' '[:lower:]')
+            cabeceras=$(curl -sSI -L --max-time 15 "${URL%/}$ruta_humo" | tr -d '\r' | tr '[:upper:]' '[:lower:]')
           fi
           faltan=0
           for h in strict-transport-security content-security-policy; do
@@ -386,7 +402,7 @@ jobs:
       - name: Obtener ID token de Google
         if: inputs.autenticacion == 'google-id-token'
         id: gcp
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_SA_DAST }}

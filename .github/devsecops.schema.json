@@ -33,6 +33,12 @@
       "default": true,
       "description": "false para repositorios que nunca despliegan a producción (bibliotecas, laboratorios)."
     },
+    "md_como_codigo": {
+      "description": "Patrones glob (el * cruza /) de archivos *.md que leen las pruebas o el build. Un PR que solo cambia documentación omite calidad y los escáneres de código; un .md que coincide con un patrón cuenta como código. Lo lee el paso `alcance` de `preparar` de cada ci-*.yml.",
+      "type": "array",
+      "maxItems": 50,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9._/*-]{1,200}$" }
+    },
     "cobertura_minima": { "type": "integer", "minimum": 0, "maximum": 100, "default": 70 },
     "componentes": {
       "type": "array",
@@ -46,8 +52,47 @@
           "ruta": { "type": "string", "description": "Directorio relativo del componente (./ para la raíz)." },
           "stack": { "type": "string", "enum": ["node", "python", "docker", "terraform", "static"] },
           "proveedor": { "type": "string", "enum": ["firebase", "cloudrun", "ecs", "oci", "ninguno"] },
-          "acceso": { "type": "string", "enum": ["publico", "iam"], "default": "publico", "description": "iam = Cloud Run con --no-allow-unauthenticated (CR-03); humo, ZAP y canary usan un ID token de Google." },
+          "acceso": { "type": "string", "enum": ["publico", "iam"], "default": "publico", "description": "iam = Cloud Run con --no-allow-unauthenticated (CR-03); humo, ZAP, canary y health check final usan un ID token de Google (ci-multicloud.yml y ci-python-cloudrun.yml)." },
           "salud_obligatoria": { "type": "boolean", "default": false, "description": "true = el humo del DAST exige que la ruta de salud (HEALTH_PATH, por defecto /health) responda 200; un 404 también falla. false = un 404 solo avisa." },
+          "ruta_humo": { "type": "string", "pattern": "^/([A-Za-z0-9._~-][A-Za-z0-9._~/-]{0,199})?$", "default": "/", "description": "Ruta que la prueba de humo del DAST exige con 200, HSTS y CSP. Por defecto /. Una API sin portada declara una ruta pública suya que responda con esas cabeceras. La leen ci-python-cloudrun.yml y ci-multicloud.yml; ci-node-firebase.yml, ci-aws-ecs.yml y los demás ci-* no la leen y usan /." },
+          "hosting_entrada": {
+            "type": "object", "additionalProperties": false, "required": ["ruta"],
+            "description": "Solo cloudrun y solo ci-multicloud.yml. Publica Firebase Hosting como entrada del servicio (rewrites a Cloud Run), sin build, con firebase deploy --only hosting y después de que Cloud Run quede sano. No admite acceso: iam.",
+            "properties": {
+              "ruta": { "type": "string", "pattern": "^\\./(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(?:/[A-Za-z0-9_][A-Za-z0-9._-]{0,63})*/?)?$", "description": "Directorio del repositorio que contiene firebase.json (./ para la raíz)." }
+            }
+          },
+          "arranque": {
+            "type": "object", "additionalProperties": false, "required": ["periodo_s", "umbral_fallos"],
+            "description": "Solo cloudrun y solo ci-python-cloudrun.yml. Sonda de arranque del contenedor (gcloud run deploy --startup-probe) en staging y producción. Sin este campo no se pasa --startup-probe y el servicio conserva su sonda vigente. Un dueño por sonda: si la gestiona Terraform (startup_probe del servicio), no se declare aquí, porque el CI la sobrescribiría y Terraform vería deriva.",
+            "properties": {
+              "tipo": { "type": "string", "enum": ["tcp", "http"], "default": "tcp" },
+              "puerto": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 8080 },
+              "ruta": { "type": "string", "pattern": "^/([A-Za-z0-9._~-][A-Za-z0-9._~/-]{0,199})?$", "description": "Solo con tipo http (obligatoria con http)." },
+              "periodo_s": { "type": "integer", "minimum": 1, "maximum": 240 },
+              "umbral_fallos": { "type": "integer", "minimum": 1 },
+              "espera_inicial_s": { "type": "integer", "minimum": 0, "maximum": 240 },
+              "tiempo_limite_s": { "type": "integer", "minimum": 1, "maximum": 240 }
+            },
+            "if": { "properties": { "tipo": { "const": "http" } }, "required": ["tipo"] },
+            "then": { "required": ["ruta"] },
+            "else": { "not": { "required": ["ruta"] } }
+          },
+          "jobs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "uniqueItems": true,
+            "description": "Solo cloudrun y solo ci-python-cloudrun.yml. Cloud Run Jobs que ya existen (los crea y configura Terraform) y cuya imagen el pipeline actualiza al mismo digest que el servicio, en staging y producción; nunca los ejecuta. La SA de despliegue necesita roles/iam.serviceAccountUser sobre la cuenta de servicio de cada job (setup-oidc-gcp.sh --sa-jobs); sin él, gcloud run jobs update falla con iam.serviceaccounts.actAs.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["nombre"],
+              "properties": {
+                "nombre": { "type": "string", "pattern": "^[a-z]([-a-z0-9]{0,47}[a-z0-9])?$", "description": "Nombre del Cloud Run Job (minúsculas, dígitos y guiones; hasta 49 caracteres; mismo nombre en staging y producción)." }
+              }
+            }
+          },
           "ambientes": {
             "type": "object",
             "additionalProperties": false,
@@ -155,15 +200,16 @@
         "servicio": { "type": "string", "description": "Nombre del servicio Cloud Run o ECS." },
         "region": { "type": "string" },
         "repositorio": { "type": "string", "description": "Repositorio de imágenes (Artifact Registry o ECR)." },
+        "copiar_imagen": { "type": "boolean", "default": false, "description": "Solo cloudrun, solo ambientes.production y solo ci-multicloud.yml. Copia la imagen y su firma, por digest, del registro de staging al repositorio de producción (exige repositorio) y despliega desde él." },
         "cluster": { "type": "string", "description": "Clúster ECS." },
         "stack_id": { "type": "string", "pattern": "^ocid1\\.ormstack\\.", "description": "OCID del stack de OCI Resource Manager." },
         "compartimento": { "type": "string", "pattern": "^ocid1\\.compartment\\.", "description": "OCID del compartment OCI." },
-        "site": { "type": "string", "description": "Sitio de Firebase Hosting (solo multi-sitio)." },
+        "site": { "type": "string", "description": "Sitio de Firebase Hosting (solo multi-sitio). Con hosting_entrada debe cumplir ^[a-z0-9][a-z0-9-]{0,62}$ (lo valida ci-multicloud.yml); los demás componentes pueden usar marcadores como ${VAR}." },
         "red": { "type": "string", "pattern": "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$", "description": "Solo cloudrun. Red VPC del mismo proyecto para la salida directa a VPC (Direct VPC egress, --network). Va con subred." },
         "subred": { "type": "string", "pattern": "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$", "description": "Solo cloudrun. Subred (/26 o mayor, dedicada) de la que Cloud Run toma las IP (--subnet). Va con red." },
         "salida_vpc": { "type": "string", "enum": ["private-ranges-only", "all-traffic"], "default": "private-ranges-only", "description": "Solo con red y subred (--vpc-egress). all-traffic envía también la salida a internet por la VPC (requiere Cloud NAT, con costo)." }
       },
-      "dependentRequired": { "red": ["subred"], "subred": ["red"], "salida_vpc": ["red", "subred"] }
+      "dependentRequired": { "red": ["subred"], "subred": ["red"], "salida_vpc": ["red", "subred"], "copiar_imagen": ["repositorio"] }
     }
   }
 }

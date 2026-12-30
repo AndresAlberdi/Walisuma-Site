@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Versión: 1.4 | Fecha: 2026-11-27
+# Versión: 1.8 | Fecha: 2026-12-30
 """Valida .devsecops.yml contra su esquema y contra lo que el esquema no puede decir.
 
 Por qué existe: hasta el 2026-09-07 nada validaba el manifiesto. Un manifiesto
@@ -24,6 +24,13 @@ Además del esquema comprueba dos cosas que un JSON Schema no puede expresar:
 
 - `red`, `subred` y `salida_vpc` de un ambiente (CR-10, salida directa a VPC) solo
   aplican a proveedor cloudrun; en otro se ignorarían sin aviso.
+- `jobs` (Cloud Run Jobs) de un componente solo aplica a proveedor cloudrun.
+- `arranque` (sonda de arranque) de un componente solo aplica a proveedor cloudrun, y su
+  `tiempo_limite_s` no puede superar `periodo_s`.
+- `hosting_entrada` (Firebase Hosting como entrada) de un componente solo aplica a
+  proveedor cloudrun y no admite `acceso: iam`.
+- `copiar_imagen` (copia de la imagen al registro de producción) solo aplica a
+  `ambientes.production` de un componente con proveedor cloudrun.
 
 - `monitoreo` (opcional, anexo 16): un `componente` debe estar declarado (error) y
   la regla de dos vigilantes en producción y ambientes de terceros (MO-06), el
@@ -255,7 +262,54 @@ def main() -> int:
                 f"componente '{c.get('nombre')}': acceso: iam solo aplica a proveedor cloudrun"
             )
             fallos_propios += 1
+        # Cloud Run Jobs: solo existen en Cloud Run y solo los actualiza ci-python-cloudrun.yml.
+        if "jobs" in c and c.get("proveedor") != "cloudrun":
+            error(
+                f"componente '{c.get('nombre')}': jobs solo aplica a proveedor cloudrun"
+            )
+            fallos_propios += 1
+        if "arranque" in c and c.get("proveedor") != "cloudrun":
+            error(
+                f"componente '{c.get('nombre')}': arranque solo aplica a proveedor cloudrun"
+            )
+            fallos_propios += 1
+        if "hosting_entrada" in c:
+            if c.get("proveedor") != "cloudrun":
+                error(
+                    f"componente '{c.get('nombre')}': "
+                    "hosting_entrada solo aplica a proveedor cloudrun"
+                )
+                fallos_propios += 1
+            if c.get("acceso") == "iam":
+                error(
+                    f"componente '{c.get('nombre')}': hosting_entrada no admite acceso: iam"
+                )
+                fallos_propios += 1
+        arranque = c.get("arranque")
+        if isinstance(arranque, dict):
+            t = arranque.get("tiempo_limite_s")
+            p = arranque.get("periodo_s")
+            # Los tipos erróneos ya los reporta el esquema.
+            if type(t) is int and type(p) is int and t > p:
+                error(
+                    f"componente '{c.get('nombre')}': arranque.tiempo_limite_s ({t}) "
+                    f"no puede superar periodo_s ({p})"
+                )
+                fallos_propios += 1
         for amb, datos in (c.get("ambientes") or {}).items():
+            if isinstance(datos, dict) and "copiar_imagen" in datos:
+                if amb != "production":
+                    error(
+                        f"componente '{c.get('nombre')}' ({amb}): "
+                        "copiar_imagen solo aplica a ambientes.production"
+                    )
+                    fallos_propios += 1
+                if c.get("proveedor") != "cloudrun":
+                    error(
+                        f"componente '{c.get('nombre')}' ({amb}): "
+                        "copiar_imagen solo aplica a proveedor cloudrun"
+                    )
+                    fallos_propios += 1
             if (
                 isinstance(datos, dict)
                 and "audiencia" in datos
