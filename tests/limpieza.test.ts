@@ -226,6 +226,18 @@ describe("qué no toca", () => {
     expect(o.state).toBe("draft");
   });
 
+  it.each([
+    ["texto plano", (t: string) => t],
+    ["dentro de varias etiquetas", (t: string) => `<div class="o_note">\n <p>${t}</p></div>`],
+  ])("reconoce las notas en %s", async (_, formato) => {
+    const t = preparar();
+    const { o } = await t.conQr();
+    const tarjeta = t.pedido({}, "Cobro con tarjeta emitido (libelula) por Bs 1.00 — transacción T1");
+    for (const m of t.bd["mail.message"]) m.body = formato(String(m.body).replace(/^<p>|<\/p>$/g, ""));
+    expect(await t.limpiar()).toMatchObject({ anulados: 1, tarjeta: 1 });
+    expect([o.state, tarjeta.state]).toEqual(["cancel", "draft"]);
+  });
+
   it("sin su nota no hay cobro con tarjeta: el comprador no recibe el enlace", async () => {
     const t = preparar();
     const o = t.pedido();
@@ -248,7 +260,7 @@ describe("qué no toca", () => {
     expect(o.state).toBe("draft");
   });
 
-  it.each(["<p>REVISAR: monto distinto [revisar:manejoqr:T1]</p>", "<p>Pago con tarjeta confirmado [pago:x:T1]</p>", "<p>Pago QR confirmado (manejoqr) — transacción T1 — x</p>"])(
+  it.each(["<p>REVISAR: monto distinto [revisar:manejoqr:T1]</p>", "<div>\n<p>REVISAR: <b>otro monto</b> [revisar:manejoqr:T1]</p></div>", "<p>Pago con tarjeta confirmado [pago:x:T1]</p>", "<p>Pago QR confirmado (manejoqr) — transacción T1 — x</p>"])(
     "un pedido con un pago anotado: %s",
     async (nota) => {
       const t = preparar();

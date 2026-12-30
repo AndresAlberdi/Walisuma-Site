@@ -79,16 +79,21 @@ const NOTA_COMPRA = "Datos de esta compra";
 const NOTA_TARJETA = "Cobro con tarjeta emitido";
 const NOTA_QR = "QR emitido";
 
+/** El primer texto de una nota, hasta la siguiente etiqueta HTML. Solo para compararlo, no para mostrarlo. */
+const primerTexto = (nota: string) => /^(?:\s*<[^>]*>)*([^<]*)/.exec(nota)![1].trim();
+
 /** Lee el rastro de las notas que escribe este archivo: `NOTA_…`, `[pago:` y `[revisar:`. */
 function leerRastro(referencia: string | null, notas: (string | false)[]): Pick<PedidoSinPagar, "rastro" | "cobrosQr"> {
-  const textos = notas.map((n) => (n || "").replace(/<[^>]*>/g, "").trim());
+  const cuerpos = notas.map((n) => n || "");
+  const textos = cuerpos.map(primerTexto);
   const emitidos = textos.filter((t) => t.startsWith(NOTA_QR));
   const cobrosQr = emitidos.flatMap((t) => {
     const m = /^QR emitido \(([^)]+)\) .*transacción (\S+)$/.exec(t);
     return m ? [{ proveedor: m[1], tx: m[2] }] : [];
   });
   const rastro = (): RastroCobro => {
-    if (textos.some((t) => t.includes(MARCA_REVISION) || t.includes("[pago:") || t.startsWith("Pago QR confirmado"))) return "revisar";
+    // Las marcas van al final: se buscan en la nota entera.
+    if (cuerpos.some((c) => c.includes(MARCA_REVISION) || c.includes("[pago:")) || textos.some((t) => t.startsWith("Pago QR confirmado"))) return "revisar";
     if (textos.some((t) => t.startsWith(NOTA_TARJETA))) return "tarjeta";
     if (cobrosQr.length < emitidos.length) return "desconocido";
     if (!referencia) return !emitidos.length && textos.some((t) => t.startsWith(NOTA_COMPRA)) ? "sin_cobro" : "desconocido";
