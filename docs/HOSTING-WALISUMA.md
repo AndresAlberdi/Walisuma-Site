@@ -9,10 +9,11 @@
 | 1.4 | 2026-12-30 | D6: Cloudflare Turnstile como anti-bot y `TRUSTED_PROXY_HOPS` implementado (§6.3) |
 | 1.5 | 2026-12-30 | D6: Turnstile implementado, apagado hasta cargar sus claves y obligatorio en producción (§6.3, §7) |
 | 1.6 | 2026-12-30 | Firebase Hosting delante de staging: `infra/firebase/`, `hosting_entrada` y requisitos (§6.2, §9, §10); `mismoOrigen` ya no usa `X-Forwarded-Host` (§6.3); el estándar publicó los puntos del §10 |
+| 1.7 | 2026-12-30 | D6: la limpieza de pedidos sin pagar la hace el sitio, no Odoo, y no al vencer el QR (Andres, por botón). §6.2 y §6.3: caché, límite por IP y saltos, medidos en staging detrás de Firebase |
 
 Plan para que walisuma.bo funcione en **infraestructura de Walisuma**, es decir, en su organización de Google Cloud y con su facturación, y no en la cuenta de NovuChat. Complementa a `DESPLIEGUE-GCP.md`, que sigue siendo la guía de comandos. Aquí se fija **dónde** vive cada cosa, **quién** tiene acceso y **en qué orden** se ejecuta.
 
-Nada de este documento se ejecutó contra GCP. La ejecución real la hacen Andres o su sesión local, siguiendo `Prompts/encargo-hosting-walisuma-local.md`, con un botón para cada paso que cree recursos, gaste, toque IAM o toque secretos.
+Nada de producción se ejecutó contra GCP; en staging, solo lo que indican los §6 y §10. La ejecución real la hacen Andres o su sesión local, siguiendo `Prompts/encargo-hosting-walisuma-local.md`, con un botón para cada paso que cree recursos, gaste, toque IAM o toque secretos.
 
 ## 1. Decisiones (Andres, 2026-12-29, por botón)
 
@@ -23,7 +24,7 @@ Nada de este documento se ejecutó contra GCP. La ejecución real la hacen Andre
 | D3 | Acceso de NovuChat | **Operador con `run.admin`**: grupo con `roles/run.admin`, `roles/logging.viewer` y `roles/monitoring.viewer`. `roles/secretmanager.secretVersionAdder` **solo sobre los secretos de terceros** (clave de Odoo y credenciales del proveedor de pago; ajuste del 2026-12-29 tras la revisión de seguridad) | Opera, revierte tráfico y rota las credenciales de terceros sin leerlas. Sin owner/editor (GCP-02), sin lectura de secretos, sin escritura de los secretos HMAC y sin `actAs` sobre la SA de runtime (§4.3) |
 | D4 | Plataforma | **Se mantiene GCP** (Cloud Run en `us-east1`) | El pipeline `ci-multicloud.yml` del estándar no se reescribe |
 | D5 | Dominio | **Firebase Hosting delante de Cloud Run** | Andres eligió primero el mapeo de dominios de Cloud Run y cambió a esta opción cuando se confirmó que Google no lo recomienda para producción (§6.1) |
-| D6 | Abuso detrás de Firebase | **Desafío anti-bot verificado en el servidor, tope global de órdenes pendientes y limpieza de órdenes sin pagar en Odoo**, en checkout y QR | Cierra el hallazgo HIGH de la revisión de seguridad (§6.3) sin costo fijo. Es requisito para asignar el dominio |
+| D6 | Abuso detrás de Firebase | **Desafío anti-bot verificado en el servidor, tope global de órdenes pendientes y limpieza diaria de órdenes sin pagar, hecha por el sitio**, en checkout y QR | Cierra el hallazgo HIGH de la revisión de seguridad (§6.3) sin costo fijo. Es requisito para asignar el dominio |
 
 ## 2. Arquitectura objetivo
 
@@ -175,7 +176,7 @@ Hechos verificados en la documentación de Firebase Hosting (consultada el 2026-
 | Se eliminan todas las cookies salvo `__session` | El sitio no usa cookies (revisado en `app/`, `lib/` y `components/`), así que no hay efecto |
 | El CDN cachea los GET/HEAD según `Cache-Control` y añade `Cookie` y `Authorization` a `Vary` | Si una página de Next.js sale con `s-maxage`, queda en el CDN, y `revalidateTag` no lo purga: precio y stock **visibles** pueden llegar con el retraso de `s-maxage`. El cobro no se ve afectado, porque el precio lo decide el servidor al crear el pedido. Medir las cabeceras en staging y acotar `s-maxage` si hace falta |
 | Certificado SSL emitido por Firebase y registros A, AAAA y TXT que muestra el asistente. El TXT debe quedarse | Walisuma carga esos registros en Cloudflare, el DNS de `walisuma.bo` (§11) |
-| La caché del CDN es por hostname, ruta y consulta | El HTML sale con `private, no-store` y no se guarda en el CDN (medido en `*.run.app` de staging el 2026-12-30). Los segmentos de precarga de Next.js sí se guardan, con `s-maxage` de un año (medido en local; sin datos personales): hay que comprobar por Firebase que un despliegue nuevo los purgue, y acotarlos si no |
+| La caché del CDN es por hostname, ruta y consulta | El HTML sale con `private, no-store` y no se guarda en el CDN (medido en `*.run.app` de staging el 2026-12-30). Los segmentos de precarga de Next.js sí se guardan, con `s-maxage` de un año y sin datos personales. Medido por Firebase el 2026-12-30: tras el despliegue siguiente, la misma URL ya no salió de la caché y trajo el contenido nuevo (una sola comprobación) |
 
 **Cloudflare (DNS de `walisuma.bo`).**
 - Los registros que pida Firebase van en modo **«DNS only» (nube gris)**: con el proxy de Cloudflare (nube naranja), Firebase no puede emitir ni renovar el certificado **(verificar** en la documentación vigente de Firebase Hosting**)**, y se agregaría un proxy más a `X-Forwarded-For` (§6.3).
@@ -188,7 +189,7 @@ Hechos verificados en la documentación de Firebase Hosting (consultada el 2026-
 
 `lib/security/rate-limit.ts` toma por omisión **el último** valor de `X-Forwarded-For` (`TRUSTED_PROXY_HOPS=0`), y `app/api/checkout/route.ts` admite 6 intentos cada 10 minutos por IP. Cada intento crea una orden en Odoo y un QR en el proveedor. Detrás de Firebase Hosting, el límite por IP falla en las dos configuraciones posibles (revisión de seguridad del 2026-12-29, severidad HIGH):
 
-- **Sin saltos de confianza:** todos los visitantes comparten el cupo de la IP del CDN, y seis POST de cualquiera bloquean el checkout de todos.
+- **Sin saltos de confianza:** el límite cuenta las IP de Firebase, no las de los visitantes. Medido en staging el 2026-12-30: las solicitudes de un solo equipo llegaron desde decenas de IP de Google y no se frenó ninguna de 95, con un cupo de 90. Es decir, casi no frena a quien abusa; y dos visitantes que coincidan en una IP comparten cupo. Medido desde un solo lugar y con poco tráfico.
 - **Con un salto de confianza:** quien llama directamente a `*.run.app` (el ingress `All` lo permite) con un `X-Forwarded-For` inventado obtiene un cupo nuevo en cada solicitud: órdenes basura ilimitadas en Odoo y QR en el proveedor.
 - La comprobación de mismo origen (`lib/http.ts`) **no frena scripts**: acepta solicitudes sin `Origin`. El token HMAC protege la consulta de una orden, no su creación. Tampoco confía en `X-Forwarded-Host`: **para comprar por la dirección de Firebase, `SITE_URL` debe ser esa dirección**. Si no, el carrito no calcula el total, y el pago, el QR y el formulario de contacto responden 403 «Origen no permitido». Por lo mismo, `www` debe **redirigir** a `walisuma.bo` y no servir el sitio.
 
@@ -196,13 +197,28 @@ Decisión D6: controles que **no dependen de la IP**, en el PR de la fase 1, con
 
 1. **Desafío anti-bot verificado en el servidor** en checkout y QR. Proveedor: **Cloudflare Turnstile** (Andres, por botón, 2026-12-30). Su plan gratuito admite uso en producción, verificaciones ilimitadas, 20 widgets y 10 dominios por widget, sin exigir otros servicios de Cloudflare (developers.cloudflare.com/turnstile/plans, consultado el 2026-12-30). Cada token vale 5 minutos y es de un solo uso, aunque dos validaciones casi simultáneas pueden pasar ambas. El token se verifica en la API antes de crear la orden, y la CSP se amplía solo para `https://challenges.cloudflare.com` (`script-src` y `frame-src`). **Implementado** en `lib/security/turnstile.ts`; queda apagado hasta cargar `TURNSTILE_SITE_KEY` y `TURNSTILE_SECRET_KEY`, que en producción son obligatorias. Antes de subir `TRUSTED_PROXY_HOPS` o asignar el dominio, separar en `lib/security/rate-limit.ts` las huellas de tokens, los cupos por IP y el tope horario de QR: hoy comparten un mapa de 10.000 entradas y llenarlo reinicia los cupos. Tras cada pase a producción, `GET /api/anti-bot/` debe dar 200 con `siteKey` no nulo: `/health/` no revisa la configuración. Con claves reales falta verificar que funcione en `/pago/pedido/`, que envía `Referrer-Policy: no-referrer`. El secreto del desafío va a Secret Manager. El widget va en las páginas de pago: hay que coordinar con los frentes 1 y 2 (`lib/payments/`, `lib/config.ts`) por medio de la Principal.
 2. **Tope global de órdenes pendientes** por ventana de tiempo, en el servidor. Si se supera, se rechazan nuevas órdenes con un mensaje útil y queda un registro sin datos personales.
-3. **Limpieza automática en Odoo de las órdenes sin pagar** cuando vence el QR (`PAYMENT_QR_EXPIRY_MINUTES`). Coordinar con el frente 4 (Odoo).
-4. **`TRUSTED_PROXY_HOPS`** configurable (implementado en `lib/security/rate-limit.ts`; 0 por omisión, que es el comportamiento anterior), para que el límite por IP siga sirviendo como capa adicional detrás de Firebase. **No se pone mayor que 0 hasta tener los puntos 1 y 2**: con saltos, quien llame directamente a `*.run.app` puede inventar la IP, para evadir el límite o para gastar el cupo de otra persona. El número debe ser exactamente el de proxies reales: uno mayor permite falsificar la IP también a través de Firebase.
+3. **Limpieza diaria de las órdenes sin pagar, hecha por el sitio** (Andres, por botón, 2026-12-30; antes decía «en Odoo, cuando vence el QR»). Una vez al día, el sitio consulta al medio de pago y anula solo lo que sigue sin pagar, desde las 6:00, hora de Bolivia, del día siguiente al vencimiento del cobro. Sin construir: hacerlo y activarlo llevan sus propios botones.
+   - Es el último paso de la tarea diaria de conciliación, con **una sola** tarea programada. Si la conciliación falla, ese día no se anula nada.
+   - Pago hecho: se confirma. Pago en revisión, error, sin respuesta o proveedor no configurado: no se toca y se cuenta.
+   - Antes de anular se relee la orden, y se vuelve a leer después: Odoo no impide anular una que se acaba de confirmar. Nunca se borra una orden.
+   - El sitio lo hace, y no Odoo, porque ya sabe consultar el cobro y anular el QR; así Odoo no guarda llaves de pago. Un enlace de tarjeta no se puede anular: ese pedido solo se anula si el proveedor da el cobro por vencido.
+4. **`TRUSTED_PROXY_HOPS`** configurable (implementado en `lib/security/rate-limit.ts`; 0 por omisión, que es el comportamiento anterior), para que el límite por IP siga sirviendo como capa adicional detrás de Firebase. **No se pone mayor que 0 hasta tener los puntos 1 y 2**: con saltos, quien llame directamente a `*.run.app` puede inventar la IP, para evadir el límite o para gastar el cupo de otra persona. El número debe ser exactamente el de proxies reales: uno mayor puede permitir falsificar la IP también a través de Firebase.
+   **Valor previsto detrás de Firebase: 1, por confirmar.** Medido en staging el 2026-12-30 con 95 consultas y un cupo de 90:
+
+   | | 0 saltos | 1 salto | 2 saltos |
+   |---|---|---|---|
+   | Por Firebase, con IP inventada o sin ella | ninguna frenada | 5 frenadas | 5 frenadas |
+   | Directo a `*.run.app`, con IP inventada | 5 frenadas | ninguna: se evade | ninguna: se evade |
+
+   - **Por qué empatan 1 y 2.** Lo más probable es que Firebase descarte el `X-Forwarded-For` del visitante y envíe solo dos valores: la IP del visitante y la suya. El código, si la cadena es más corta que los saltos pedidos, usa el primer valor (`ipCliente`), que es otra vez la IP del visitante. No se vio la cabecera: es una inferencia.
+   - **Por qué 1 y no 2.** Si Firebase empezara a conservar lo que envía el visitante, con 1 se seguiría tomando la IP real y con 2 se tomaría la inventada. Si agregara un proxy intermedio, con 1 el límite perdería precisión, pero nadie podría elegir su IP desde Firebase.
+   - **Falta una prueba.** Un segundo visitante por IPv6 tuvo cupo propio, pero eso no descarta que con 1 se tome una IP intermedia que compartan los visitantes IPv4 de una misma zona. Se prueba con 1 salto y un segundo visitante IPv4 desde otra red. Si comparten cupo, 1 no sirve y se vuelve a analizar: no se pasa a 2 sin más.
+   - **Por `*.run.app` el límite se evade con 1 y con 2.** Turnstile y el tope global de órdenes siguen siendo requisito, con cualquier valor.
 5. **Verificaciones en staging, antes del dominio:**
    - el formato real de `X-Forwarded-For` y de `Host`/`X-Forwarded-Host` detrás de Firebase, con **dos clientes distintos** **y** con una llamada directa a `*.run.app` con un `X-Forwarded-For` falsificado, y con ese mismo valor falsificado enviado **a través de Firebase**;
-   - si Firebase Hosting sigue funcionando con la URL por defecto de Cloud Run desactivada (`--no-default-url`, **verificar**). Si funciona, cierra `*.run.app` y se adopta.
+   - ~~si se puede cerrar `*.run.app`~~: **no, con esta arquitectura** (documentación de Google, 2026-12-30). Firebase Hosting usa esa dirección para llamar al servicio: desactivarla (`--no-default-url`) lo deja sin funcionar (docs.cloud.google.com/run/docs/securing/ingress), y con el ingress restringido el rewrite responde 403 (firebase.google.com/docs/hosting/cloud-run). Cerrarla exige un balanceador de carga externo, que tiene costo fijo. Mientras tanto la protegen los puntos 1 y 2, que no dependen de por dónde se entra.
 
-Rechazar por `Host` no sirve como control: Firebase probablemente reenvía con el `Host` de `*.run.app`, y `X-Forwarded-Host` se puede falsificar.
+Rechazar por `Host` no sirve como control: Firebase reenvía con el `Host` de `*.run.app` (así figura en los registros de staging, 2026-12-30), y `X-Forwarded-Host` se puede falsificar.
 
 ## 7. Secret Manager en la cuenta de Walisuma
 
