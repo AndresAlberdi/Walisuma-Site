@@ -4,6 +4,8 @@
  * lib/payments/<proveedor>.ts y se registra en lib/payments/index.ts.
  */
 
+export type MedioPago = "qr" | "card";
+
 export type EstadoPago = "pending" | "paid" | "expired" | "failed";
 
 export interface SolicitudQr {
@@ -38,14 +40,22 @@ export interface EventoPago {
   paidAt?: string;
   /** Monto efectivamente cobrado, para conciliación. */
   amountBob?: number;
+  /** Monto solicitado al emitir el cobro. Un pago solo confirma la orden si ambos montos coinciden. */
+  requestedBob?: number;
 }
 
-export interface QrPaymentProvider {
+/** Lo que la compra necesita de cualquier proveedor para seguir un cobro ya emitido. */
+export interface ProveedorPago {
   readonly id: string;
-  createQr(s: SolicitudQr): Promise<QrEmitido>;
+  /** Sin indicar, `qr`. */
+  readonly medio?: MedioPago;
   getStatus(transactionId: string): Promise<EventoPago>;
-  /** Anula un QR pendiente (al reemplazarlo por otro), si el proveedor lo permite. */
+  /** Anula un cobro pendiente (al reemplazarlo por otro), si el proveedor lo permite. */
   cancel?(transactionId: string): Promise<void>;
+}
+
+export interface QrPaymentProvider extends ProveedorPago {
+  createQr(s: SolicitudQr): Promise<QrEmitido>;
   /**
    * Verifica la autenticidad de una notificación (webhook) y la interpreta.
    * Debe lanzar un error si la firma no es válida.

@@ -10,6 +10,7 @@ import type {
   Order,
   PaymentRecord,
   PagoConfirmado,
+  PagoSinAplicar,
 } from "./types";
 
 /**
@@ -28,6 +29,7 @@ export function imagenCategoriaLocal(slug: string): string | null {
 
 interface OrdenSemilla extends Order {
   pagos: (PaymentRecord | PagoConfirmado)[];
+  sinAplicar: PagoSinAplicar[];
 }
 
 const g = globalThis as unknown as { __walisumaOrdenes?: Map<string, OrdenSemilla> };
@@ -39,8 +41,9 @@ export function generarReferencia(fecha = new Date()): string {
 }
 
 const copiar = (o: OrdenSemilla): Order => {
-  const { pagos, ...orden } = o;
+  const { pagos, sinAplicar, ...orden } = o;
   void pagos;
+  void sinAplicar;
   return structuredClone(orden);
 };
 
@@ -73,6 +76,7 @@ export class SeedCommerceProvider implements CommerceProvider {
       currency: "USD",
       paymentReference: null,
       pagos: [],
+      sinAplicar: [],
     };
     ordenes.set(ref, orden);
     return copiar(orden);
@@ -98,6 +102,15 @@ export class SeedCommerceProvider implements CommerceProvider {
       o.pagos.push(p);
     }
     return copiar(o);
+  }
+
+  async recordUnmatchedPayment(ref: string, p: PagoSinAplicar): Promise<boolean> {
+    const o = ordenes.get(ref);
+    if (!o) throw new Error(`Orden ${ref} no encontrada`);
+    const mismo = (x: { provider: string; transactionId: string }) => x.provider === p.provider && x.transactionId === p.transactionId;
+    if (o.sinAplicar.some(mismo) || o.pagos.some((x: PaymentRecord | PagoConfirmado) => "paidAt" in x && mismo(x))) return false;
+    o.sinAplicar.push(p);
+    return true;
   }
 
   async createLead(l: LeadInput): Promise<void> {

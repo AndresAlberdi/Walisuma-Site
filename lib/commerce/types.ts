@@ -1,5 +1,7 @@
 /** Modelo de dominio del sitio, independiente del origen (semilla u Odoo). Montos en USD. */
 
+import type { MedioPago } from "../payments/types";
+
 export interface ProductImage {
   src: string;
   alt: string;
@@ -140,6 +142,8 @@ export interface ExchangeRate {
 
 export interface PaymentRecord {
   provider: string;
+  /** Sin indicar, `qr`. */
+  medio?: MedioPago;
   transactionId: string;
   amountBob: number;
   rate: number;
@@ -149,9 +153,20 @@ export interface PaymentRecord {
 
 export interface PagoConfirmado {
   provider: string;
+  /** Sin indicar, `qr`. */
+  medio?: MedioPago;
   transactionId: string;
   amountBob?: number;
   paidAt: string;
+}
+
+/** Por qué un pago real no confirmó la orden y debe revisarlo una persona. */
+export type MotivoRevision = "orden_anulada" | "orden_ya_confirmada" | "no_vigente" | "monto_distinto";
+
+export interface PagoSinAplicar extends Omit<PagoConfirmado, "paidAt"> {
+  reason: MotivoRevision;
+  requestedBob?: number;
+  paidAt?: string;
 }
 
 export interface LeadInput {
@@ -171,6 +186,11 @@ export interface CommerceProvider {
   attachPayment(ref: string, payment: PaymentRecord): Promise<void>;
   /** Idempotente: confirmar dos veces no duplica efectos. */
   markPaid(ref: string, payment: PagoConfirmado): Promise<Order>;
+  /**
+   * Deja en la orden un pago que no la confirmó, para que lo revise una persona. Obligatorio: lanza
+   * si no pudo guardarlo. Devuelve `false` si esa transacción ya estaba registrada como pago.
+   */
+  recordUnmatchedPayment(ref: string, payment: PagoSinAplicar): Promise<boolean>;
   createLead(input: LeadInput): Promise<void>;
   getExchangeRate(): Promise<ExchangeRate>;
 }

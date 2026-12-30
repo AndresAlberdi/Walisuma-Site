@@ -356,7 +356,7 @@ export class ManejoQrProvider implements QrPaymentProvider {
       transactionId: c.id,
       orderRef: referenciaPedido(c.referenciaExterna),
       status,
-      ...(status === "paid" && c.pago ? { paidAt: c.pago.ocurridoEn ?? c.pago.confirmadoEn, amountBob: centavosDesdeDecimal(c.pago.monto) / 100 } : {}),
+      ...(status === "paid" && c.pago ? { paidAt: c.pago.ocurridoEn ?? c.pago.confirmadoEn, amountBob: centavosDesdeDecimal(c.pago.monto) / 100, requestedBob: centavosDesdeDecimal(c.monto) / 100 } : {}),
     };
   }
 }

@@ -6,9 +6,11 @@ import type {
   CreateOrderInput,
   ExchangeRate,
   LeadInput,
+  MotivoRevision,
   Order,
   PaymentRecord,
   PagoConfirmado,
+  PagoSinAplicar,
 } from "../commerce/types";
 import { fechaBolivia, vigenciaTasa } from "../currency";
 import { OdooClient, OdooError } from "./client";
@@ -30,6 +32,18 @@ import {
 import { imagenCategoriaLocal } from "../commerce/seed-provider";
 
 const ORIGEN = "walisuma.bo";
+
+const MOTIVOS: Record<MotivoRevision, string> = {
+  orden_anulada: "pago recibido con la orden anulada",
+  orden_ya_confirmada: "pago recibido con la orden ya confirmada, sin registro previo",
+  no_vigente: "pago recibido por un cobro que no es el vigente de la orden",
+  monto_distinto: "el monto pagado no es el solicitado",
+};
+
+/** Marca que identifica un pago en las notas de la orden: permite no registrarlo dos veces. */
+const marcaPago = (p: { provider: string; transactionId: string }) => `[pago:${p.provider}:${p.transactionId}]`;
+
+const bs = (monto: number | undefined) => (monto == null ? "un monto no informado" : `Bs ${monto.toFixed(2)}`);
 
 export function crearClienteOdoo(c: Config): OdooClient {
   return new OdooClient({
@@ -246,30 +260,60 @@ export class OdooCommerceProvider implements CommerceProvider {
     return o;
   }
 
-  private async nota(id: number, cuerpo: string) {
+  private async publicarNota(id: number, cuerpo: string) {
+    await this.odoo.call("sale.order", "message_post", { ids: [id], kwargs: { body: cuerpo } });
+  }
+
+  private async nota(id: number, cuerpo: string, severity: "WARNING" | "ERROR" = "WARNING") {
     try {
-      await this.odoo.call("sale.order", "message_post", { ids: [id], kwargs: { body: cuerpo } });
+      await this.publicarNota(id, cuerpo);
     } catch (e) {
       // El registro en el chatter es informativo: su falla no debe impedir el cobro.
-      console.warn(JSON.stringify({ severity: "WARNING", message: "No se pudo registrar la nota en Odoo", error: (e as Error).message }));
+      console.warn(JSON.stringify({ severity, message: "No se pudo registrar la nota en Odoo", error: (e as Error).message }));
     }
   }
 
   async attachPayment(ref: string, p: PaymentRecord): Promise<void> {
     const o = await this.idOrden(ref);
     await this.odoo.write("sale.order", [o.id], { reference: `${p.provider}:${p.transactionId}` });
-    await this.nota(o.id, `QR emitido (${p.provider}) por Bs ${p.amountBob.toFixed(2)} — tipo de cambio ${p.rate}${p.rateDate ? ` (vigente al ${p.rateDate})` : ""} — transacción ${p.transactionId}`);
+    await this.nota(o.id, `${p.medio === "card" ? "Cobro con tarjeta emitido" : "QR emitido"} (${p.provider}) por Bs ${p.amountBob.toFixed(2)} — tipo de cambio ${p.rate}${p.rateDate ? ` (vigente al ${p.rateDate})` : ""} — transacción ${p.transactionId}`);
   }
 
   async markPaid(ref: string, p: PagoConfirmado): Promise<Order> {
     const o = await this.idOrden(ref);
     if (o.state === "draft" || o.state === "sent") {
       await this.odoo.call("sale.order", "action_confirm", { ids: [o.id] });
-      await this.nota(o.id, `Pago QR confirmado (${p.provider})${p.amountBob != null ? ` por Bs ${p.amountBob.toFixed(2)}` : ""} — transacción ${p.transactionId} — ${p.paidAt}`);
+      await this.nota(o.id, `${p.medio === "card" ? "Pago con tarjeta confirmado" : "Pago QR confirmado"} (${p.provider})${p.amountBob != null ? ` por Bs ${p.amountBob.toFixed(2)}` : ""} — transacción ${p.transactionId} — ${p.paidAt} ${marcaPago(p)}`, "ERROR");
     }
     const orden = await this.getOrder(ref);
     if (!orden) throw new OdooError(`Orden ${ref} no encontrada`, 404);
     return orden;
+  }
+
+  /** ¿Ya hay una nota de este pago? Ante la duda responde que no: repetir una nota es mejor que perder un pago. */
+  private async pagoRegistrado(id: number, p: PagoSinAplicar): Promise<boolean> {
+    try {
+      const notas = await this.odoo.searchRead<{ id: number }>(
+        "mail.message",
+        [["model", "=", "sale.order"], ["res_id", "=", id], ["body", "like", marcaPago(p)]],
+        { fields: ["id"], limit: 1 },
+      );
+      return notas.length > 0;
+    } catch (e) {
+      console.warn(JSON.stringify({ severity: "WARNING", message: "No se pudieron leer las notas de la orden en Odoo", error: (e as Error).message }));
+      return false;
+    }
+  }
+
+  async recordUnmatchedPayment(ref: string, p: PagoSinAplicar): Promise<boolean> {
+    const o = await this.idOrden(ref);
+    if (await this.pagoRegistrado(o.id, p)) return false;
+    const solicitado = p.reason === "monto_distinto" ? ` (solicitado: ${bs(p.requestedBob)})` : "";
+    await this.publicarNota(
+      o.id,
+      `REVISAR: ${MOTIVOS[p.reason]}. ${bs(p.amountBob)}${solicitado} por ${p.medio === "card" ? "tarjeta" : "QR"} (${p.provider}) — transacción ${p.transactionId}${p.paidAt ? ` — ${p.paidAt}` : ""} ${marcaPago(p)}`,
+    );
+    return true;
   }
 
   async createLead(l: LeadInput): Promise<void> {

@@ -53,7 +53,7 @@ export class MockQrProvider implements QrPaymentProvider {
     const t = transacciones.get(transactionId);
     if (!t) return { transactionId, status: "failed" };
     if (t.status === "pending" && this.reloj() > t.expiresAt) return { transactionId, orderRef: t.orderRef, status: "expired" };
-    return { transactionId, orderRef: t.orderRef, status: t.status, paidAt: t.paidAt, amountBob: t.amountBob };
+    return { transactionId, orderRef: t.orderRef, status: t.status, paidAt: t.paidAt, amountBob: t.amountBob, requestedBob: t.amountBob };
   }
 
   async cancel(transactionId: string): Promise<void> {

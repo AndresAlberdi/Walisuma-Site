@@ -1,6 +1,6 @@
 /**
  * Odoo falso en memoria para pruebas: atiende /json/2/<modelo>/<método> y /jsonrpc
- * con un subconjunto de dominios (=, !=, in, <=, >=, =ilike, child_of), orden por un campo y métodos
+ * con un subconjunto de dominios (=, !=, in, <=, >=, like, =ilike, child_of), orden por un campo y métodos
  * (search_read, read, create, write, action_confirm, message_post).
  */
 
@@ -43,6 +43,8 @@ function cumple(bd: Bd, modelo: string, r: Registro, dominio: unknown[]): boolea
         return v !== false && v != null && (v as string | number) <= (valor as string | number);
       case ">=":
         return v !== false && v != null && (v as string | number) >= (valor as string | number);
+      case "like":
+        return String(v ?? "").includes(String(valor));
       case "=ilike":
         return String(v).toLowerCase() === String(valor).toLowerCase();
       case "child_of": {
@@ -123,7 +125,7 @@ export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, meth
         tabla.filter((r) => ids!.includes(r.id)).forEach((r) => (r.state = "sale"));
         return true;
       case "message_post":
-        (bd["mail.message"] ??= []).push({ id: ++secuencia, res_id: ids![0], body: kw.body });
+        (bd["mail.message"] ??= []).push({ id: ++secuencia, model, res_id: ids![0], body: kw.body });
         return ++secuencia;
       default:
         throw new Error(`Método no soportado en el Odoo falso: ${method}`);
