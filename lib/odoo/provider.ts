@@ -10,6 +10,7 @@ import type {
   PaymentRecord,
   PagoConfirmado,
 } from "../commerce/types";
+import { fechaBolivia, vigenciaTasa } from "../currency";
 import { OdooClient, OdooError } from "./client";
 import {
   mapearCatalogo,
@@ -47,11 +48,12 @@ export class OdooCommerceProvider implements CommerceProvider {
   constructor(
     private readonly c: Config,
     private readonly odoo: OdooClient = crearClienteOdoo(c),
+    private readonly reloj: () => Date = () => new Date(),
   ) {}
 
   private async monedas(): Promise<MonedaOdoo[]> {
     return this.odoo.searchRead<MonedaOdoo>("res.currency", [], {
-      fields: ["name", "rate"],
+      fields: ["id", "name", "rate"],
       context: { active_test: false },
     });
   }
@@ -124,10 +126,49 @@ export class OdooCommerceProvider implements CommerceProvider {
   }
 
   async getExchangeRate(): Promise<ExchangeRate> {
+    const ahora = this.reloj();
     if (this.c.exchangeRateSource === "fixed") {
-      return { usdToBob: this.c.EXCHANGE_RATE_USD_BOB, source: "fixed", at: new Date().toISOString() };
+      return { usdToBob: this.c.EXCHANGE_RATE_USD_BOB, source: "fixed", at: ahora.toISOString(), effectiveDate: null, stale: false };
     }
-    return { usdToBob: tasaUsdBob(await this.monedas()), source: "odoo", at: new Date().toISOString() };
+    const monedas = await this.monedas();
+    const tasas = await this.ultimasTasas(monedas, ahora);
+    // Sin tasas registradas se conserva el valor de res.currency solo para informar; queda vencida.
+    const usdToBob = tasas ? tasas.usdToBob : tasaUsdBob(monedas);
+    const effectiveDate = tasas?.fecha ?? null;
+    const { antiguedadDias, vencida } = vigenciaTasa(effectiveDate, ahora, this.c.EXCHANGE_RATE_MAX_AGE_DAYS);
+    if (vencida) {
+      console.warn(JSON.stringify({ severity: "WARNING", message: "Tipo de cambio de Odoo vencido", effectiveDate, antiguedadDias, maxDias: this.c.EXCHANGE_RATE_MAX_AGE_DAYS }));
+    }
+    return { usdToBob, source: "odoo", at: ahora.toISOString(), effectiveDate, stale: vencida };
+  }
+
+  /**
+   * Valor y fecha de vigencia salen de los mismos registros `res.currency.rate`: la última tasa
+   * de USD y de BOB con fecha ≤ hoy en Bolivia (con ODOO_COMPANY_ID, de esa compañía o
+   * compartida). No se usa el campo calculado `res.currency.rate`, que Odoo evalúa con la
+   * fecha y la compañía del usuario técnico (en UTC, por la noche ya sería «mañana» y se
+   * cobraría el TCO publicado la víspera). La moneda sin tasas (la de la compañía) vale 1.
+   * La fecha informada es la más antigua de las dos: la tasa es tan reciente como su parte
+   * más vieja. Devuelve null si ninguna de las dos tiene tasas.
+   */
+  private async ultimasTasas(monedas: MonedaOdoo[], ahora: Date): Promise<{ usdToBob: number; fecha: string } | null> {
+    const hoy = fechaBolivia(ahora);
+    const ultima = async (codigo: "USD" | "BOB") => {
+      const m = monedas.find((x) => x.name === codigo && typeof x.id === "number");
+      if (!m) return null;
+      const dominio: unknown[] = [["currency_id", "=", m.id], ["name", "<=", hoy]];
+      if (this.c.ODOO_COMPANY_ID) dominio.push(["company_id", "in", [this.c.ODOO_COMPANY_ID, false]]);
+      const [r] = await this.odoo.searchRead<{ name: string | false; rate: number }>("res.currency.rate", dominio, {
+        fields: ["name", "rate"],
+        order: "name desc",
+        limit: 1,
+      });
+      return r && typeof r.name === "string" && r.rate > 0 ? { fecha: r.name.slice(0, 10), rate: r.rate } : null;
+    };
+    const [usd, bob] = await Promise.all([ultima("USD"), ultima("BOB")]);
+    if (!usd && !bob) return null;
+    const fechas = [usd?.fecha, bob?.fecha].filter((f): f is string => Boolean(f)).sort();
+    return { usdToBob: (bob?.rate ?? 1) / (usd?.rate ?? 1), fecha: fechas[0] };
   }
 
   private async socio(input: CreateOrderInput["customer"]): Promise<number> {
@@ -217,7 +258,7 @@ export class OdooCommerceProvider implements CommerceProvider {
   async attachPayment(ref: string, p: PaymentRecord): Promise<void> {
     const o = await this.idOrden(ref);
     await this.odoo.write("sale.order", [o.id], { reference: `${p.provider}:${p.transactionId}` });
-    await this.nota(o.id, `QR emitido (${p.provider}) por Bs ${p.amountBob.toFixed(2)} — tipo de cambio ${p.rate} — transacción ${p.transactionId}`);
+    await this.nota(o.id, `QR emitido (${p.provider}) por Bs ${p.amountBob.toFixed(2)} — tipo de cambio ${p.rate}${p.rateDate ? ` (vigente al ${p.rateDate})` : ""} — transacción ${p.transactionId}`);
   }
 
   async markPaid(ref: string, p: PagoConfirmado): Promise<Order> {

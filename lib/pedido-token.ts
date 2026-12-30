@@ -1,0 +1,34 @@
+/**
+ * Token de acceso a un pedido en el navegador. La página del pedido lo recibe en el
+ * fragmento (`#t=`), que el navegador no envía al servidor: no queda en los registros
+ * de solicitudes del alojamiento ni en el Referer. Las llamadas a la API lo envían en la
+ * cabecera `CABECERA_TOKEN_PEDIDO`, nunca en la URL.
+ * Sin dependencias de servidor: lo usan los componentes de cliente y la API.
+ */
+
+export const CABECERA_TOKEN_PEDIDO = "x-pedido-token";
+
+/** Ruta de la página de un pedido, con el token en el fragmento. */
+export function rutaPedido(ref: string, token: string): string {
+  return `/pago/pedido/${encodeURIComponent(ref)}/#t=${encodeURIComponent(token)}`;
+}
+
+/**
+ * Lee el token de la ubicación: primero del fragmento y, si no está, del parámetro `?t=`
+ * de los enlaces anteriores. `legado` indica que hay que quitarlo de la URL visible.
+ */
+export function tokenDeUbicacion(hash: string, search: string): { token: string; legado: boolean } {
+  const fragmento = new URLSearchParams(hash.replace(/^#/, "")).get("t");
+  if (fragmento) return { token: fragmento, legado: false };
+  const consulta = new URLSearchParams(search).get("t");
+  return consulta ? { token: consulta, legado: true } : { token: "", legado: false };
+}
+
+/**
+ * Vencimiento de un token v2 (`v2.<segundos unix en base 36>.<firma>`), solo para mostrarlo.
+ * No valida nada: la firma y el vencimiento los comprueba el servidor.
+ */
+export function vencimientoDeToken(token: string): Date | null {
+  const m = /^v2\.([0-9a-z]{1,10})\./.exec(token);
+  return m ? new Date(parseInt(m[1], 36) * 1000) : null;
+}
