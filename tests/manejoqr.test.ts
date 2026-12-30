@@ -218,6 +218,7 @@ describe("proveedor ManejoQRSimple contra el servicio simulado", () => {
       status: "paid",
       paidAt: new Date(AHORA).toISOString(),
       amountBob: 50,
+      requestedBob: 50,
     });
   });
 

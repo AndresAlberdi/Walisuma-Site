@@ -282,7 +282,7 @@ export class LibelulaClient {
     if (!d.pagado) return { transactionId, orderRef, status: d.deuda_expirada ? "expired" : "pending" };
     if (d.moneda !== "BOB") throw this.falla("Libélula informa un pago en otra moneda", "MONEDA_DISTINTA", { intento: transactionId });
     if (d.valor_total !== i.centavos) throw this.falla("Libélula informa un pago por otro monto", "MONTO_DISTINTO", { intento: transactionId });
-    return { transactionId, orderRef, status: "paid", paidAt: fechaPagoIso(d.fecha_pago), amountBob: d.valor_total / 100 };
+    return { transactionId, orderRef, status: "paid", paidAt: fechaPagoIso(d.fecha_pago), amountBob: d.valor_total / 100, requestedBob: i.centavos / 100 };
   }
 
   private async consultar(intento: string): Promise<Deuda> {

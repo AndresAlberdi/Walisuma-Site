@@ -2,7 +2,7 @@ import "server-only";
 import { getConfig } from "../config";
 import { ManejoQrProvider } from "./manejoqr";
 import { MockQrProvider } from "./mock";
-import type { QrPaymentProvider } from "./types";
+import type { ProveedorPago, QrPaymentProvider } from "./types";
 
 let instancia: QrPaymentProvider | null = null;
 
@@ -27,6 +27,12 @@ export function getPayments(): QrPaymentProvider {
       break;
   }
   return instancia!;
+}
+
+/** Proveedor configurado que emitió un cobro, según la referencia de la orden; `null` si no lo está. */
+export function getProveedorPago(id: string): ProveedorPago | null {
+  const qr = getPayments();
+  return qr.id === id ? qr : null;
 }
 
 export function esSimulado(p: QrPaymentProvider): p is MockQrProvider {

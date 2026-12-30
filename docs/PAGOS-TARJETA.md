@@ -224,21 +224,20 @@ aditivo** y se coordina con la sesión Principal antes de editarlos.
 Caso: el cliente paga por QR, la orden se confirma, y luego llega un pago
 aprobado con tarjeta (o al revés, o un QR anterior pagado tarde).
 
-Hoy `procesarEvento` **ignora** el evento de una transacción que no es la
-vigente: el dinero quedaría cobrado sin rastro en Odoo. Se propone:
+Los puntos 1 y 4 ya están en la base de pagos (`lib/checkout/servicio.ts`), salvo la
+alerta: hoy es un registro `ERROR` que nadie vigila todavía. Reglas:
 
 1. Todo pago `paid` verificado que no confirme la orden (no vigente u orden ya
    pagada) se registra como **pago sobrante** con nota en la `sale.order`
    (proveedor, transacción, monto, fecha) y una alerta. Vale también para una orden
-   **cancelada**. El registro es obligatorio: hoy `nota()` ignora sus fallos (§8, C2).
+   **cancelada**. El registro es obligatorio: si falla, se reintenta (§8, C2).
 2. No se reembolsa automáticamente (decisión de Andrés, §6): el reembolso lo
    inicia una persona con Libélula, porque la API no lo ofrece.
 3. Se reduce la ventana del caso: al pasar a tarjeta se anula el QR vigente, y
    la página de tarjeta solo se abre si la orden sigue `pending_payment`. Con
    Libélula la ventana no se cierra: un enlace emitido vive hasta el fin del día.
-4. Cambios necesarios en `lib/odoo/provider.ts`: `markPaid` no deja nota si la orden
-   ya está confirmada, y las notas dicen «QR emitido» y «Pago QR confirmado» para
-   cualquier medio.
+4. Las notas de Odoo nombran el medio (QR o tarjeta), y cada pago lleva una marca
+   `[pago:<proveedor>:<transacción>]` que evita registrarlo dos veces.
 
 ### 4.6 Reembolsos
 
@@ -339,7 +338,7 @@ fusionarse sin conectar; **no se conecta** hasta cerrar esta lista.
 | # | Severidad | Condición |
 |---|---|---|
 | C1 | HIGH | Impedir que producción use una llave de pruebas (entregaría pedidos sin cobrar) y que otro ambiente use la real. Declarar por ambiente el modo de la llave y su huella SHA-256, y no arrancar si no coinciden. Repetir la compra real mínima en cada rotación. Tras rotar, una orden con un intento de la llave anterior no podrá pagar con tarjeta: ofrecer QR o revisión manual |
-| C2 | HIGH | Ningún pago real sin registro: guardar todos los intentos de la orden y no solo el último; registrar con alerta el pago sobrante, también en órdenes canceladas, con escritura **obligatoria** y no de mejor esfuerzo; dejar horas de margen antes de cancelar, porque algunos canales confirman «algunas horas después» (p. 18); y tener la conciliación diaria funcionando |
+| C2 | HIGH | Ningún pago real sin registro: guardar todos los intentos de la orden y no solo el último; registrar con alerta el pago sobrante, también en órdenes canceladas, con escritura **obligatoria** y no de mejor esfuerzo; que `LibelulaClient.getStatus` informe `inReview` con ambos montos en vez de lanzar `MONTO_DISTINTO` o `MONEDA_DISTINTA`, para que la base de pagos lo registre; dejar horas de margen antes de cancelar, porque algunos canales confirman «algunas horas después» (p. 18); y tener la conciliación diaria funcionando |
 | C3 | MEDIUM | Ruta del aviso: verificar la firma antes de cualquier llamada externa, limitar por IP y por intento, confirmar solo con `getStatus`, responder 5xx si la consulta falla y probar el identificador con «/» en la referencia |
 | C4 | MEDIUM | Sondeo: reutilizar unos segundos el estado de cada intento, unir consultas simultáneas, limitar por pedido y cortar las llamadas si Libélula falla. Fijar un plazo total: crear un cobro hace hasta tres llamadas de 15 s |
 | C5 | MEDIUM | Concurrencia: exclusión por orden que sirva entre instancias, para no registrar dos cobros ni confirmar dos veces. Probar con la llave de pruebas dos registros simultáneos |

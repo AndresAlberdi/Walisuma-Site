@@ -172,7 +172,7 @@ describe("getStatus", () => {
     expect((await cliente().getStatus(INTENTO)).status).toBe("expired");
     falso.pagar(INTENTO);
     expect(await cliente().getStatus(INTENTO)).toEqual({
-      transactionId: INTENTO, orderRef: "S00012", status: "paid", paidAt: "2026-12-30T14:15:00.000Z", amountBob: 1183.2,
+      transactionId: INTENTO, orderRef: "S00012", status: "paid", paidAt: "2026-12-30T14:15:00.000Z", amountBob: 1183.2, requestedBob: 1183.2,
     });
   });
 

@@ -22,8 +22,9 @@ El caso de uso (`lib/checkout/servicio.ts`) ya resuelve lo que es común a cualq
 
 - Monto en BOB calculado en centavos enteros con la tasa vigente; la tasa queda anotada en el pedido.
 - Un solo QR vigente por pedido; regenerar anula el anterior; un pedido pagado no admite otro QR.
-- Solo la **transacción vigente** puede confirmar el pedido; los eventos de transacciones anteriores se ignoran.
+- Solo la **transacción vigente** puede confirmar el pedido; el pago de una transacción anterior se comprueba con el proveedor y queda como nota «REVISAR» en la orden.
 - Confirmación idempotente en Odoo (`action_confirm` una sola vez) con nota del monto cobrado.
+- El pago solo confirma si el monto cobrado (`amountBob`) es igual al solicitado (`requestedBob`): todo proveedor debe informar ambos.
 - Sondeo del navegador cada 4 s (`GET /api/pedidos/<ref>/`) **y** webhook (`POST /api/pagos/webhook/<proveedor>/`): basta con que llegue uno.
 
 ## 2. Proveedor simulado (`PAYMENT_PROVIDER=mock`)
