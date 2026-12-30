@@ -10,6 +10,7 @@
 | 1.5 | 2026-12-30 | D6: Turnstile implementado, apagado hasta cargar sus claves y obligatorio en producción (§6.3, §7) |
 | 1.6 | 2026-12-30 | Firebase Hosting delante de staging: `infra/firebase/`, `hosting_entrada` y requisitos (§6.2, §9, §10); `mismoOrigen` ya no usa `X-Forwarded-Host` (§6.3); el estándar publicó los puntos del §10 |
 | 1.7 | 2026-12-30 | D6: la limpieza de pedidos sin pagar la hace el sitio, no Odoo, y no al vencer el QR (Andres, por botón). §6.2 y §6.3: caché, límite por IP y saltos, medidos en staging detrás de Firebase |
+| 1.8 | 2026-12-30 | §10: firebase-tools con lockfile desde el estándar 2.35 |
 
 Plan para que walisuma.bo funcione en **infraestructura de Walisuma**, es decir, en su organización de Google Cloud y con su facturación, y no en la cuenta de NovuChat. Complementa a `DESPLIEGUE-GCP.md`, que sigue siendo la guía de comandos. Aquí se fija **dónde** vive cada cosa, **quién** tiene acceso y **en qué orden** se ejecuta.
 
@@ -295,7 +296,7 @@ Requisitos del relevo que siguen vigentes: el proveedor de QR o de tarjeta real 
 - Punto 6: `ambientes.production.copiar_imagen: true`, que exige `production.repositorio` y el secreto `GCP_WIF_PROVIDER_STAGING`. Copia la imagen y su firma por digest, sin permisos entre organizaciones.
 - Punto 7: `hosting_entrada: { ruta: ./ }` en el componente `cloudrun`. No se declara un componente `firebase` ficticio ni se publica la entrada a mano.
 
-**Publicado el 2026-12-30** en el estándar (`427fde1`) y adoptado aquí: `ci-multicloud.yml` 2.33 y `setup-oidc-gcp.sh` 2.7. `hosting_entrada` ya está declarada, con `ruta: ./infra/firebase/`. `copiar_imagen` espera el proyecto de producción.
+**Publicado el 2026-12-30** en el estándar (`427fde1`) y adoptado aquí: `ci-multicloud.yml` 2.33 y `setup-oidc-gcp.sh` 2.7. `hosting_entrada` ya está declarada, con `ruta: ./infra/firebase/`. Desde la 2.35 (`b163da2`), firebase-tools se instala con el lockfile de `.github/herramientas-node/`, que se copia junto con el workflow. `copiar_imagen` espera el proyecto de producción.
 
 ### Activación en staging
 

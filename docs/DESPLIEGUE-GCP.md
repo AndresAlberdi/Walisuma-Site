@@ -7,6 +7,7 @@
 | 1.2 | 2026-12-30 | Producción: producto de envío obligatorio, acceso público sin `allUsers` y `CLOUD_RUN_SECRETS` propia del Environment |
 | 1.3 | 2026-12-30 | Firebase Hosting delante de staging: rol necesario (§5) |
 | 1.4 | 2026-12-30 | §10: script de alertas de pagos y tarea diaria |
+| 1.5 | 2026-12-30 | §10: avisos que se pueden perder justo después de aplicar las alertas y cómo buscar registros por texto |
 
 Guía paso a paso para la cuenta del propietario. Los comandos se ejecutan en **Cloud Shell** (ya trae `gcloud`, `gh`, `git`, `openssl`), autenticado como el administrador del proyecto. Los pasos marcados con ⚠️ requieren una decisión.
 
@@ -178,6 +179,8 @@ Las URL del sitio nuevo son las mismas que las de WordPress (`/product/<slug>/`,
 - `--deshacer` retira cada pieza, en orden inverso. El script reconoce lo suyo por una etiqueta o por la descripción, y se detiene si encuentra un recurso ajeno con el mismo nombre. La excepción son las variables del servicio (`TAREAS_AUDIENCIA`, `TAREAS_CUENTA`, `VIGILANTE_URL`): se reconocen solo por el nombre. El secreto se conserva.
 - `--project` y `--ambiente` deben coincidir con `.devsecops.yml`.
 - Después de `--renovar`, el sitio usa la dirección diaria nueva al publicar otra revisión; entonces se deshabilita la versión anterior del secreto.
+- **Después de aplicar `alertas`, los avisos de pagos pueden perderse durante unos minutos.** En staging, un pago por revisar no avisó 1 min 43 s después de actualizar la política, recién creada, y otro sí a los 7 minutos (2026-12-30; no se sabe si lo causa crearla o actualizarla). El registro queda; solo falta el correo. En producción, `alertas` se aplica antes de abrir la venta y no se repite sin motivo: para revisar basta la simulación. Si se repite, 10 minutos después se buscan los registros de ese lapso y se atienden a mano: `gcloud logging read 'severity=ERROR AND jsonPayload.alerta:*' --project <proyecto> --freshness 30m`. `vigilante` no toca esas políticas; se espera lo mismo antes de probar la prueba semanal.
+- Al buscar registros por texto, no indicar el campo: si solo llevan mensaje y severidad, Cloud Run los guarda en `textPayload` y no en `jsonPayload.message`.
 - Google cobrará las políticas de alerta **no antes del 1/9/2027**: USD 0,35 al mes por condición (cloud.google.com/products/observability/pricing, consultado el 2026-12-30).
 
 | Tarea | Cómo |
