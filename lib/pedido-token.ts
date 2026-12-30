@@ -32,3 +32,35 @@ export function vencimientoDeToken(token: string): Date | null {
   const m = /^v2\.([0-9a-z]{1,10})\./.exec(token);
   return m ? new Date(parseInt(m[1], 36) * 1000) : null;
 }
+
+const claveToken = (ruta: string) => `walisuma.pedido.${ruta}`;
+
+/**
+ * Quita el token de la dirección visible mientras un tercero (el anti-bot) está en la página, y
+ * lo guarda en la pestaña para que recargar siga funcionando. Devuelve la función que lo repone,
+ * para que el enlace se pueda volver a guardar; no hace nada si ya se navegó a otra página.
+ */
+export function ocultarTokenDePedido(): () => void {
+  const { pathname, search, hash } = window.location;
+  const { token } = tokenDeUbicacion(hash, search);
+  if (!token) return () => undefined;
+  try {
+    sessionStorage.setItem(claveToken(pathname), token);
+  } catch {
+    // Sin almacenamiento, el token vuelve a la dirección al terminar; solo se pierde si se recarga antes.
+  }
+  window.history.replaceState(null, "", pathname);
+  return () => {
+    if (window.location.pathname !== pathname || window.location.hash) return;
+    window.history.replaceState(null, "", `${pathname}#t=${encodeURIComponent(token)}`);
+  };
+}
+
+/** Token guardado por `ocultarTokenDePedido` en esta pestaña, o cadena vacía. */
+export function tokenGuardado(): string {
+  try {
+    return sessionStorage.getItem(claveToken(window.location.pathname)) ?? "";
+  } catch {
+    return "";
+  }
+}

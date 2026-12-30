@@ -4,14 +4,18 @@ import type { NextConfig } from "next";
  * Política de contenido. Next.js inserta scripts en línea para la hidratación del
  * shell prerenderizado; usar nonces obligaría a renderizar todo por solicitud y
  * perder el prerenderizado parcial, por lo que se admite 'unsafe-inline' en scripts
- * y se compensa con el resto de directivas restrictivas (sin orígenes externos).
+ * y se compensa con el resto de directivas restrictivas. El único origen externo es el de
+ * Cloudflare Turnstile (anti-bot del pago). Va en todas las páginas porque, al navegar desde
+ * el carrito sin recargar, rige la CSP de la primera página abierta.
  * En desarrollo React requiere eval() para reconstruir pilas de llamadas; nunca
  * se permite en la compilación de producción.
  */
 const EVAL_DESARROLLO = process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : "";
+const TURNSTILE = "https://challenges.cloudflare.com";
 const CSP = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${EVAL_DESARROLLO}`,
+  `script-src 'self' 'unsafe-inline' ${TURNSTILE}${EVAL_DESARROLLO}`,
+  `frame-src ${TURNSTILE}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self'",

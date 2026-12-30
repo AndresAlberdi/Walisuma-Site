@@ -310,7 +310,8 @@ export const PRIVACIDAD = {
         "Pedidos: su nombre, correo electrónico, teléfono, dirección y ciudad de entrega, el método de entrega, el número de CI o NIT que indique para la factura (opcional), las notas que agregue y el detalle de los productos que compra.",
         "WhatsApp: su número de teléfono, el nombre de su perfil y el contenido de los mensajes que nos envíe; si nos escribe desde la ficha de un producto, el mensaje incluye el producto consultado.",
         "Datos técnicos: nuestro proveedor de alojamiento registra, por seguridad y durante un plazo limitado, la dirección IP, el navegador y la dirección visitada en cada solicitud. Para limitar intentos abusivos usamos su dirección IP de forma transitoria, sin guardarla.",
-        "En su navegador guardamos el carrito de compras (almacenamiento local) y el código QR de su pago mientras la pestaña esté abierta. No usamos cookies de seguimiento, publicidad ni herramientas de analítica.",
+        "Para frenar pedidos automatizados, las páginas de pago pueden usar Cloudflare Turnstile, un servicio de Cloudflare, Inc. que comprueba que quien paga es una persona. Para ello Cloudflare recibe su dirección IP, datos técnicos de su navegador y la dirección de la página, que puede incluir el número de su pedido, y usa esas señales también para mejorar su servicio, según su propia política de privacidad. No le enviamos su nombre, sus datos de contacto ni el detalle de su compra.",
+        "En su navegador guardamos el carrito de compras (almacenamiento local) y, mientras la pestaña esté abierta, el código QR de su pago y la clave de acceso a su pedido. No usamos cookies de seguimiento, publicidad ni herramientas de analítica.",
       ],
     },
     {
@@ -330,7 +331,7 @@ export const PRIVACIDAD = {
     {
       titulo: "Con quién compartimos sus datos",
       parrafos: [
-        "Solo con quienes nos ayudan a prestar el servicio y en la medida necesaria: nuestro sistema de gestión de ventas, el proveedor del canal de WhatsApp (NovuChat), las entidades que procesan los pagos, los proveedores de infraestructura en la nube que alojan el sitio y la empresa de transporte que entrega su pedido.",
+        "Solo con quienes nos ayudan a prestar el servicio y en la medida necesaria: nuestro sistema de gestión de ventas, el proveedor del canal de WhatsApp (NovuChat), las entidades que procesan los pagos, los proveedores de infraestructura en la nube que alojan el sitio, el servicio que comprueba que quien paga no es un robot (Cloudflare) y la empresa de transporte que entrega su pedido.",
         "Las entidades de pago (el banco, la pasarela de tarjetas y su intermediario tecnológico) reciben la referencia y el monto del pedido y, cuando la pasarela lo exige, su nombre y correo electrónico. El banco, además, conoce los datos de quien paga desde su propia cuenta bancaria.",
         "Este sitio no recibe ni almacena los datos de su tarjeta ni de su cuenta bancaria: el pago se hace en el entorno de la entidad de pago.",
         "También podemos entregar datos a una autoridad competente cuando la ley lo exija.",

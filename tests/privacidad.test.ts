@@ -43,12 +43,16 @@ describe("política de privacidad", () => {
         .map((f) => readFileSync(join(process.cwd(), d, f), "utf8")),
     );
     for (const f of fuentes) expect(f).not.toMatch(/googletagmanager|gtag\(|fbq\(|connect\.facebook\.net|google-analytics|document\.cookie/i);
-    // La CSP bloquea cualquier script, conexión o imagen de terceros: ningún origen externo admitido.
-    const csp = readFileSync(join(process.cwd(), "next.config.ts"), "utf8").match(/const CSP = \[([\s\S]*?)\]/)?.[1] ?? "";
+    // La CSP solo admite un origen externo, el anti-bot del pago, que la política declara.
+    const config = readFileSync(join(process.cwd(), "next.config.ts"), "utf8");
+    const csp = config.match(/const CSP = \[([\s\S]*?)\]/)?.[1] ?? "";
     expect(csp).toMatch(/script-src 'self'/);
+    expect(config).toContain('const TURNSTILE = "https://challenges.cloudflare.com";');
+    expect(csp.match(/\$\{TURNSTILE\}/g)).toHaveLength(2);
+    expect(texto()).toMatch(/Cloudflare Turnstile/);
     for (const directiva of ["script-src", "connect-src", "img-src", "frame-src"]) {
       const linea = csp.split("\n").find((l) => l.includes(directiva)) ?? "";
-      expect(linea).not.toMatch(/https?:|\*/);
+      expect(linea.replaceAll("${TURNSTILE}", "")).not.toMatch(/https?:|\*|\$\{(?!EVAL_DESARROLLO)/);
     }
   });
 
