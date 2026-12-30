@@ -50,6 +50,8 @@ const esquema = z
 
     EXCHANGE_RATE_SOURCE: z.enum(["fixed", "odoo"]).optional(),
     EXCHANGE_RATE_USD_BOB: z.coerce.number().positive().default(6.96),
+    // Antigüedad máxima (días) de la tasa de Odoo; pasada, no se cobra en BOB (docs/INTEGRACION-ODOO.md §2.2).
+    EXCHANGE_RATE_MAX_AGE_DAYS: z.coerce.number().int().min(0).max(14).default(4),
 
     PAYMENT_PROVIDER: z.enum(["mock"]).default("mock"),
     PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: booleano,
@@ -86,6 +88,14 @@ const esquema = z
     }
     if (c.APP_ENV !== "local" && !c.ORDER_TOKEN_SECRET) {
       ctx.addIssue({ code: "custom", path: ["ORDER_TOKEN_SECRET"], message: "ORDER_TOKEN_SECRET es obligatorio fuera de local" });
+    }
+    // Con el tipo de cambio flotante del BCB una tasa fija cobraría mal: en producción la tasa viene de Odoo.
+    if (c.APP_ENV === "production" && (c.EXCHANGE_RATE_SOURCE ?? (c.COMMERCE_PROVIDER === "odoo" ? "odoo" : "fixed")) === "fixed") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["EXCHANGE_RATE_SOURCE"],
+        message: "La tasa fija está prohibida en producción: use COMMERCE_PROVIDER=odoo con EXCHANGE_RATE_SOURCE=odoo",
+      });
     }
     if (c.APP_ENV === "production" && c.PAYMENT_PROVIDER === "mock" && !c.PAYMENTS_ALLOW_MOCK_IN_PRODUCTION) {
       ctx.addIssue({

@@ -106,6 +106,6 @@ export class SeedCommerceProvider implements CommerceProvider {
   }
 
   async getExchangeRate(): Promise<ExchangeRate> {
-    return { usdToBob: this.c.EXCHANGE_RATE_USD_BOB, source: "fixed", at: new Date().toISOString() };
+    return { usdToBob: this.c.EXCHANGE_RATE_USD_BOB, source: "fixed", at: new Date().toISOString(), effectiveDate: null, stale: false };
   }
 }

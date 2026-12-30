@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { QrParaCliente } from "@/lib/checkout/servicio";
-import { formatoBob, formatoUsd } from "@/lib/currency";
+import { fechaCorta, formatoBob, formatoUsd } from "@/lib/currency";
 import { CABECERA_TOKEN_PEDIDO, tokenDeUbicacion, vencimientoDeToken } from "@/lib/pedido-token";
 import { claveQr } from "./FormularioPago";
 
@@ -135,7 +135,7 @@ export function EstadoPedido() {
                   <Image src={qr.image} alt={`Código QR para pagar ${formatoBob(qr.amountBob)}`} width={280} height={280} unoptimized />
                 </div>
                 <p className="mt-5 text-[26px] text-tinta">{formatoBob(qr.amountBob)}</p>
-                <p className="text-[12px]">Tipo de cambio aplicado: Bs {qr.rate.toFixed(2)} por USD</p>
+                <p className="text-[12px]">Tipo de cambio aplicado: Bs {qr.rate.toFixed(2)} por USD{qr.rateDate ? ` (oficial del BCB vigente al ${fechaCorta(qr.rateDate)})` : ""}</p>
                 <p className="mt-2 text-[13px]" aria-live="polite">
                   Vence en {Math.floor(restante / 60000)}:{String(Math.floor((restante % 60000) / 1000)).padStart(2, "0")}
                 </p>
