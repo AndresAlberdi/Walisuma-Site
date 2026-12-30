@@ -4,6 +4,13 @@ import { ErrorNegocio } from "./checkout/servicio";
 import { CABECERA_TOKEN_PEDIDO } from "./pedido-token";
 import { tokenOrdenValido } from "./security/token";
 
+/**
+ * Un solo mensaje para «no existe», «token falso» y «enlace vencido»: no revela qué órdenes
+ * existen y tranquiliza a quien vuelve con un enlace vencido de un pedido ya pagado.
+ */
+export const ENLACE_NO_VALIDO =
+  "Este enlace no es válido o venció. Si ya pagó, su pedido sigue registrado: contáctenos con su número de pedido.";
+
 const REF_VALIDA = /^[A-Za-z0-9/_-]{3,40}$/;
 
 /**
@@ -19,7 +26,7 @@ export async function autorizarOrden(req: Request, params: Promise<{ ref: string
   const token = req.headers.get(CABECERA_TOKEN_PEDIDO) || new URL(req.url).searchParams.get("t");
   if (!REF_VALIDA.test(ref) || !tokenOrdenValido(ref, token, getConfig().orderTokenSecret)) {
     // Misma respuesta para «no existe» y «sin permiso»: no revela qué órdenes existen.
-    throw new ErrorNegocio("Orden no encontrada", 404);
+    throw new ErrorNegocio(ENLACE_NO_VALIDO, 404);
   }
   return ref;
 }

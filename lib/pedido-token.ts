@@ -23,3 +23,12 @@ export function tokenDeUbicacion(hash: string, search: string): { token: string;
   const consulta = new URLSearchParams(search).get("t");
   return consulta ? { token: consulta, legado: true } : { token: "", legado: false };
 }
+
+/**
+ * Vencimiento de un token v2 (`v2.<segundos unix en base 36>.<firma>`), solo para mostrarlo.
+ * No valida nada: la firma y el vencimiento los comprueba el servidor.
+ */
+export function vencimientoDeToken(token: string): Date | null {
+  const m = /^v2\.([0-9a-z]{1,10})\./.exec(token);
+  return m ? new Date(parseInt(m[1], 36) * 1000) : null;
+}
