@@ -44,7 +44,8 @@ const MOTIVOS: Record<MotivoRevision, string> = {
 type RefPago = { provider: string; transactionId: string };
 /** Marcas que identifican en las notas de la orden un pago aplicado y uno por revisar: evitan repetirlos. */
 const marcaPago = (p: RefPago) => `[pago:${p.provider}:${p.transactionId}]`;
-const marcaRevision = (p: RefPago) => `[revisar:${p.provider}:${p.transactionId}]`;
+const MARCA_REVISION = "[revisar:";
+const marcaRevision = (p: RefPago) => `${MARCA_REVISION}${p.provider}:${p.transactionId}]`;
 
 /** Cuánto esperar a que otra solicitud termine de anotar el pago que acaba de confirmar la orden. */
 const ESPERA_NOTA_MS = 1500;
@@ -349,6 +350,16 @@ export class OdooCommerceProvider implements CommerceProvider {
     if (this.revisiones.size >= MAX_REVISIONES_EN_MEMORIA) this.revisiones.clear();
     this.revisiones.add(clave);
     return true;
+  }
+
+  async contarPagosPorRevisar(desde: Date): Promise<number> {
+    const notas = await this.odoo.searchRead(
+      "mail.message",
+      // Odoo guarda las fechas en UTC, sin zona.
+      [["model", "=", "sale.order"], ["date", ">=", desde.toISOString().slice(0, 19).replace("T", " ")], ["body", "like", MARCA_REVISION]],
+      { fields: ["id"], limit: 1000 },
+    );
+    return notas.length;
   }
 
   async createLead(l: LeadInput): Promise<void> {
