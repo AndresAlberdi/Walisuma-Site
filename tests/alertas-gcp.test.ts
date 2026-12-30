@@ -67,20 +67,24 @@ elif a[:2] == ["monitoring", "policies"]:
         c = [x for x in d["notificationChannels"] if x != menos]
         if mas and mas not in c: c.append(mas)
         d["notificationChannels"] = c; recurso("politica", "update", a[3], d)
-elif a[:2] == ["logging", "metrics"]: recurso("metrica", a[2], a[3], {"filtro": op("--log-filter")})
+elif a[:2] == ["logging", "metrics"]: 
+    recurso("metrica", a[2], a[3], {"filtro": op("--log-filter"), "descripcion": op("--description")})
+    if a[2] == "describe": print(json.load(open(ruta("metrica", a[3])))["descripcion"])
 elif a[:3] == ["secrets", "versions", "list"]:
     if os.path.exists(ruta("version", a[3])): print("1")
 elif a[:3] == ["secrets", "versions", "add"]: json.dump(open(op("--data-file")).read(), open(ruta("version", a[3]), "w"))
 elif a[:2] == ["secrets", "add-iam-policy-binding"]: pass
-elif a[0] == "secrets": recurso("secreto", a[1], a[2])
+elif a[0] == "secrets":
+    recurso("secreto", a[1], a[2], {"etiquetas": op("--labels")})
+    if a[1] == "describe": print((json.load(open(ruta("secreto", a[2]))).get("etiquetas") or "").replace("origen=", ""))
 elif a[:2] == ["iam", "service-accounts"]:
     c = a[3].split("@")[0]; recurso("cuenta", a[2], c, {"descripcion": op("--description")})
     if a[2] == "describe": print(json.load(open(ruta("cuenta", c)))["descripcion"])
 elif a[:2] == ["scheduler", "jobs"]:
     n = a[4] if a[3] == "http" else a[3]; f = ruta("tarea", n)
-    previo = json.load(open(f))["state"] if os.path.exists(f) else "ENABLED"
-    recurso("tarea", a[2], n, {"linea": linea, "state": previo})
-    if a[2] == "describe": print(previo)
+    previo = json.load(open(f)) if os.path.exists(f) else {"state": "ENABLED"}
+    recurso("tarea", a[2], n, {"linea": linea, "state": previo["state"], "descripcion": op("--description")})
+    if a[2] == "describe": print(previo["descripcion" if "description" in linea else "state"])
 `;
 
 /** Anota sus argumentos, que cualquier usuario del equipo puede ver, y llama al verdadero. */
@@ -132,12 +136,12 @@ function archivo(nombre: string, texto: string) {
   return f;
 }
 
-function correr(pieza: string, extra: string[] = [], { aplicar = true, ambiente = "staging", fallo = "", codigo = "401" } = {}) {
+function correr(pieza: string, extra: string[] = [], { aplicar = true, proyecto = "walisuma-site-staging", ambiente = "staging", fallo = "", codigo = "401" } = {}) {
   const registro = path.join(estado, "registro");
   rmSync(registro, { force: true });
   const r = spawnSync(
     "bash",
-    [SCRIPT, "--project", "proyecto-prueba", "--ambiente", ambiente, "--pieza", pieza, ...(aplicar ? ["--aplicar", "--si"] : []), ...extra],
+    [SCRIPT, "--project", proyecto, "--ambiente", ambiente, "--pieza", pieza, ...(aplicar ? ["--aplicar", "--si"] : []), ...extra],
     {
       encoding: "utf8",
       env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, ESTADO: estado, ESPERA_REINTENTO: "0", FALLO: fallo, CODIGO_RUTA: codigo },
@@ -171,6 +175,29 @@ describe("alertas-gcp.sh: alertas", () => {
     expect(r.stdout).toContain("SIMULACIÓN");
     expect(r.stdout.match(/\[simulación\] gcloud monitoring policies create/g)).toHaveLength(4);
     expect(r.stdout + r.stderr).not.toContain("uno@example.com");
+  });
+
+  it.each([["walisuma-site", "staging"], ["walisuma-site-staging", "production"], ["otro-proyecto", "staging"]])(
+    "rechaza %s como %s: el par debe ser el de .devsecops.yml",
+    (proyecto, ambiente) => {
+      const r = correr("alertas", ["--correos-desde", archivo("c", "uno@example.com\n")], { proyecto, ambiente });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain(".devsecops.yml");
+      expect(r.llamadas).toEqual([]);
+    },
+  );
+
+  it("acepta el proyecto de producción con su ambiente, sin marca en el asunto", () => {
+    bien(correr("alertas", ["--correos-desde", archivo("c", "uno@example.com\n")], { proyecto: "walisuma-site", ambiente: "production" }));
+    expect(politica("pago-revisar").displayName).not.toContain("[");
+  });
+
+  it("no cambia ni borra una métrica con el mismo nombre que no creó", () => {
+    writeFileSync(path.join(estado, "metrica__walisuma_aviso_pago_fallido"), JSON.stringify({ filtro: "ajeno", descripcion: "otro uso" }));
+    for (const r of [alertas(), correr("alertas", ["--deshacer"])]) {
+      expect(r.status).toBe(2);
+      expect(r.escrituras).toEqual([]);
+    }
   });
 
   it("crea una política por señal, con los nombres del código y sin correos en la línea de comandos", () => {
@@ -319,10 +346,20 @@ describe("alertas-gcp.sh: vigilante", () => {
   it("--renovar reemplaza las dos direcciones", () => {
     bien(alertas());
     bien(correr("vigilante", ["--vigilante-desde", vigilante()]));
-    bien(correr("vigilante", ["--renovar", "--vigilante-desde", archivo("v2", `semanal=${OTRA}\ndiaria=${SEMANAL}\n`)]));
+    const r = bien(correr("vigilante", ["--renovar", "--vigilante-desde", archivo("v2", `semanal=${OTRA}\ndiaria=${SEMANAL}\n`)]));
     const canales = guardados<Canal>("canal").filter((c) => c.type === "webhook_tokenauth");
     expect(canales.map((c) => c.labels.url)).toEqual([OTRA]);
     expect(guardados<string>("version")).toEqual([SEMANAL]);
+    expect(r.stdout).toContain("siguen con la dirección diaria anterior");
+    expect(r.stdout).toContain("sigue legible");
+  });
+
+  it("no usa un secreto con el mismo nombre que no creó", () => {
+    bien(alertas());
+    writeFileSync(path.join(estado, "secreto__walisuma-vigilante-url"), "{}");
+    const r = correr("vigilante", ["--vigilante-desde", vigilante()]);
+    expect(r.status).toBe(2);
+    expect(r.escrituras).toEqual([]);
   });
 
   describe("si --renovar se corta", () => {
@@ -384,7 +421,7 @@ describe("alertas-gcp.sh: vigilante", () => {
 
 describe("alertas-gcp.sh: tarea", () => {
   /** Estado que dejan las dos piezas anteriores, escrito a mano; el caso completo está en «se deshace en orden». */
-  const listo = () => writeFileSync(path.join(estado, "secreto__walisuma-vigilante-url"), "{}");
+  const listo = () => writeFileSync(path.join(estado, "secreto__walisuma-vigilante-url"), JSON.stringify({ etiquetas: "origen=walisuma-alertas" }));
 
   it("programa una llamada diaria con identidad propia, y repetir la actualiza", () => {
     listo();
@@ -392,7 +429,7 @@ describe("alertas-gcp.sh: tarea", () => {
     const r = bien(correr("tarea"));
     const [t] = guardados<{ linea: string }>("tarea");
     expect(t.linea).toContain("--schedule 30 6 * * * --time-zone America/La_Paz --uri https://sitio.example.com/api/tareas/diaria/ --http-method POST");
-    expect(t.linea).toContain("--oidc-service-account-email tarea-diaria@proyecto-prueba.iam.gserviceaccount.com --oidc-token-audience https://sitio.example.com");
+    expect(t.linea).toContain("--oidc-service-account-email tarea-diaria@walisuma-site-staging.iam.gserviceaccount.com --oidc-token-audience https://sitio.example.com");
     expect(guardados("tarea")).toHaveLength(1);
     expect(r.llamadas.join("\n")).not.toContain("projects add-iam-policy-binding");
   });
@@ -427,13 +464,19 @@ describe("alertas-gcp.sh: tarea", () => {
     expect(guardados<{ state: string }>("tarea")[0].state).toBe("ENABLED");
   });
 
-  it("no usa ni borra una cuenta con el mismo nombre que no creó", () => {
+  it.each([
+    ["cuenta__tarea-diaria", { descripcion: "otro uso" }],
+    ["tarea__walisuma-tarea-diaria", { descripcion: "otro uso", state: "ENABLED" }],
+  ])("si %s existe y no la creó, no escribe ni retira nada", (recurso, datos) => {
     listo();
-    writeFileSync(path.join(estado, "cuenta__tarea-diaria"), JSON.stringify({ descripcion: "otro uso" }));
-    expect(correr("tarea").status).toBe(2);
-    expect(correr("tarea", ["--deshacer"]).status).toBe(2);
+    bien(correr("tarea"));
+    writeFileSync(path.join(estado, recurso), JSON.stringify(datos));
+    for (const r of [correr("tarea"), correr("tarea", ["--deshacer"])]) {
+      expect(r.status).toBe(2);
+      expect(r.escrituras).toEqual([]);
+    }
+    expect(guardados("tarea")).toHaveLength(1);
     expect(guardados("cuenta")).toHaveLength(1);
-    expect(guardados("tarea")).toHaveLength(0);
   });
 
   it("exige el vigilante", () => {
@@ -460,5 +503,7 @@ describe("alertas-gcp.sh: tarea", () => {
     const r = bien(correr("tarea", [], { aplicar: false }));
     expect(r.escrituras).toEqual([]);
     expect(r.llamadas.filter((l) => l.startsWith("curl"))).toEqual([]);
+    expect(r.stdout).toContain("se comprobará al aplicar");
+    expect(r.stdout).not.toContain("La ruta rechaza");
   });
 });

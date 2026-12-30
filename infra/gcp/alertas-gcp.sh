@@ -91,6 +91,26 @@ for c in gcloud python3 curl git; do command -v "$c" >/dev/null || die 3 "No se 
 export CLOUDSDK_CORE_DISABLE_PROMPTS=1
 # gcloud copia lo que imprime a sus registros locales, incluidos los correos de los canales.
 export CLOUDSDK_CORE_DISABLE_FILE_LOGGING=1
+# El par proyecto y ambiente sale del manifiesto: así no se crean en producción alertas de staging.
+MANIFIESTO="$(dirname "${BASH_SOURCE[0]}")/../../.devsecops.yml"
+ESPERADO="$(python3 -I -S - "$MANIFIESTO" "$AMBIENTE" <<'PY'
+import re, sys
+try: lineas = open(sys.argv[1], encoding="utf-8").read().splitlines()
+except OSError: sys.exit(0)
+hallados, nivel, dentro = set(), None, False
+for l in lineas:
+    l = l.split(" #")[0].rstrip()
+    if not l.strip() or l.lstrip().startswith("#"): continue
+    sangria = len(l) - len(l.lstrip())
+    if dentro and sangria <= nivel: dentro = False
+    if re.fullmatch(r"\s*%s:" % re.escape(sys.argv[2]), l): dentro, nivel = True, sangria
+    m = re.fullmatch(r"""\s*proyecto:\s*["']?([-a-z0-9]+)["']?""", l)
+    if dentro and m: hallados.add(m.group(1))
+if len(hallados) == 1: print(hallados.pop())
+PY
+)"
+[[ -n "$ESPERADO" ]] || die 2 "No se encontró un único proyecto para $AMBIENTE en .devsecops.yml"
+[[ "$PROYECTO" == "$ESPERADO" ]] || die 2 "El proyecto $PROYECTO no es el de $AMBIENTE en .devsecops.yml ($ESPERADO)"
 exec 3>&1 # El plan de la simulación se ve siempre, aunque se descarte la salida de gcloud.
 
 TMP="$(mktemp -d)"; chmod 700 "$TMP"
@@ -156,6 +176,31 @@ correr() { # Ejecuta y, si gcloud escribe algo por stderr, lo muestra sin datos.
 crear() { # Crea un recurso y devuelve su nombre.
   if [[ "$SIMULAR" -eq 1 ]]; then printf '   [simulación] %s\n' "$*" >&3; echo "projects/${PROYECTO}/simulado"; return 0; fi
   correr "$@" --format='value(name)'
+}
+
+# Lo que no es de Monitoring se reconoce por una marca, en su descripción o en una etiqueta.
+MARCA="Creada por alertas-gcp.sh"
+marca() { # $1 qué es  $2 marca esperada  $3.. comando que la lee
+  local que="$1" esperada="$2" leida; shift 2
+  leida="$("$@" 2>/dev/null)" || die 3 "No se pudo leer: ${que}. Se detuvo aquí; repita el script"
+  [[ "$leida" == *"$esperada" ]] || die 2 "Ya existe ${que} y no la creó este script: revísela a mano"
+}
+# Cada una responde si el recurso existe, y se detiene si existe pero es ajeno.
+hay_metrica() {
+  existe gcloud logging metrics describe "$METRICA" --project "$PROYECTO" || return 1
+  marca "la métrica $METRICA" "$MARCA" gcloud logging metrics describe "$METRICA" --project "$PROYECTO" --format='value(description)'
+}
+hay_secreto() {
+  existe gcloud secrets describe "$SECRETO" --project "$PROYECTO" || return 1
+  marca "la entrada $SECRETO de Secret Manager" walisuma-alertas gcloud secrets describe "$SECRETO" --project "$PROYECTO" --format='value(labels.origen)'
+}
+hay_tarea() {
+  existe gcloud scheduler jobs describe "$TAREA" --location "$REGION" --project "$PROYECTO" || return 1
+  marca "la tarea $TAREA" "$MARCA" gcloud scheduler jobs describe "$TAREA" --location "$REGION" --project "$PROYECTO" --format='value(description)'
+}
+hay_cuenta() {
+  existe gcloud iam service-accounts describe "$CUENTA_TAREA" --project "$PROYECTO" || return 1
+  marca "la cuenta ${SA_TAREA}@" "$MARCA" gcloud iam service-accounts describe "$CUENTA_TAREA" --project "$PROYECTO" --format='value(description)'
 }
 
 # Recursos de Monitoring que creó este script, por su etiqueta `pieza`. Nunca toca los demás.
@@ -265,8 +310,9 @@ guardar_politica() { # $1 pieza  $2.. canales
 
 # ------------------------------------------------------------------ alertas ---
 aplicar_alertas() {
-  local correo nombre canales=() sobran=()
+  local correo nombre accion=create canales=() sobran=()
   listar channels; listar policies
+  if hay_metrica; then accion=update; fi
   info "Canales de correo"
   python3 -I -S - "$TMP/channels.json" >"$TMP/actuales" <<'PY'
 import json, sys
@@ -295,8 +341,7 @@ PY
   ok "${#canales[@]} destinatarios"
 
   info "Métrica de avisos de pago fallidos"
-  local descripcion="Avisos de pago con firma válida que terminaron en error" filtro="${FILTRO_BASE}\"aviso_pago_fallido\"" accion=create
-  if existe gcloud logging metrics describe "$METRICA" --project "$PROYECTO"; then accion=update; fi
+  local descripcion="Avisos de pago con firma válida que terminaron en error. ${MARCA}" filtro="${FILTRO_BASE}\"aviso_pago_fallido\""
   ejecutar gcloud logging metrics "$accion" "$METRICA" --description "$descripcion" --log-filter "$filtro" --project "$PROYECTO" --quiet
   ok "$METRICA"
 
@@ -310,14 +355,15 @@ PY
   [[ ${#sobran[@]} -eq 0 ]] || ok "${#sobran[@]} destinatarios retirados"
 }
 deshacer_alertas() {
-  local p n
+  local p n metrica=0
   listar policies; listar channels
   [[ -z "$(nombres channels vigilante)$(nombres policies prueba-semanal)" ]] || die 2 "Primero deshaga la pieza vigilante"
+  if hay_metrica; then metrica=1; fi
   info "Retirar políticas, métrica y canales de correo"
   for p in pago-revisar pago-sin-registrar cobro-por-verificar aviso-pago-fallido; do
     for n in $(nombres policies "$p"); do ejecutar gcloud monitoring policies delete "$n" --project "$PROYECTO" --quiet; done
   done
-  if existe gcloud logging metrics describe "$METRICA" --project "$PROYECTO"; then
+  if [[ "$metrica" -eq 1 ]]; then
     ejecutar gcloud logging metrics delete "$METRICA" --project "$PROYECTO" --quiet
   fi
   for n in $(nombres channels correo); do borrar_canal "$n"; done
@@ -342,7 +388,7 @@ aplicar_vigilante() {
   # Una renovación cortada deja más de un canal: se conserva el enlazado y se retiran los demás.
   mapfile -t previos < <(nombres channels vigilante)
   canal="$(enlazado "${previos[@]}")"
-  if existe gcloud secrets describe "$SECRETO" --project "$PROYECTO"; then
+  if hay_secreto; then
     versiones="$(gcloud secrets versions list "$SECRETO" --project "$PROYECTO" --filter='state=ENABLED' --format='value(name)' --limit 1 2>/dev/null)" \
       || die 3 "No se pudieron consultar las versiones de $SECRETO. No se modificó"
   else
@@ -368,7 +414,7 @@ aplicar_vigilante() {
 
   info "Secreto del vigilante diario"
   if [[ "$versiones" == sin_secreto ]]; then
-    ejecutar gcloud secrets create "$SECRETO" --replication-policy automatic --project "$PROYECTO" --quiet
+    ejecutar gcloud secrets create "$SECRETO" --replication-policy automatic --labels origen=walisuma-alertas --project "$PROYECTO" --quiet
   fi
   if [[ -z "$versiones" || "$versiones" == sin_secreto || "$RENOVAR" -eq 1 ]]; then
     tr -d '\n' <"$TMP/diaria" >"$TMP/valor"
@@ -377,6 +423,10 @@ aplicar_vigilante() {
   ejecutar gcloud secrets add-iam-policy-binding "$SECRETO" --member "serviceAccount:${SA_RUNTIME}" \
     --role roles/secretmanager.secretAccessor --project "$PROYECTO" --quiet >/dev/null
   ok "$SECRETO, legible solo por la cuenta del sitio"
+  if [[ "$RENOVAR" -eq 1 ]]; then
+    echo "   Aviso: las instancias activas del sitio siguen con la dirección diaria anterior hasta que se publique otra revisión,"
+    echo "   y la versión anterior de $SECRETO sigue legible: después de publicar, deshabilítela en Secret Manager"
+  fi
   # Al final: mientras quede más de un canal se sabe que la renovación no terminó.
   for n in "${previos[@]}"; do [[ "$n" == "$canal" ]] || borrar_canal "$n"; done
 }
@@ -392,36 +442,27 @@ deshacer_vigilante() {
 
 # -------------------------------------------------------------------- tarea ---
 CUENTA_TAREA="${SA_TAREA}@${PROYECTO}.iam.gserviceaccount.com"
-MARCA_CUENTA="Creada por alertas-gcp.sh"
-cuenta_propia() { # La cuenta se reconoce por su descripción: otra con el mismo nombre no se usa ni se borra.
-  local d
-  d="$(gcloud iam service-accounts describe "$CUENTA_TAREA" --project "$PROYECTO" --format='value(description)' 2>/dev/null)" \
-    || die 3 "No se pudo leer la cuenta de la tarea. Se detuvo aquí; repita el script"
-  [[ "$d" == "$MARCA_CUENTA" ]] || die 2 "Ya existe una cuenta ${SA_TAREA}@ que no creó este script: revísela a mano"
-}
 # Google solo admite pausar una tarea ENABLED y reanudar una PAUSED.
 estado_tarea() {
   gcloud scheduler jobs describe "$TAREA" --location "$REGION" --project "$PROYECTO" --format='value(state)' 2>/dev/null \
     || die 3 "No se pudo leer el estado de la tarea. Se detuvo aquí; repita el script"
 }
 aplicar_tarea() {
-  local codigo="" estado="" intento accion=create
-  existe gcloud secrets describe "$SECRETO" --project "$PROYECTO" || die 2 "Primero aplique la pieza vigilante"
+  local codigo="" estado="" cuenta=0 intento accion=create
+  hay_secreto || die 2 "Primero aplique la pieza vigilante"
+  # Se comprueba todo antes de escribir.
+  if hay_cuenta; then cuenta=1; fi
+  if hay_tarea; then accion=update; estado="$(estado_tarea)"; fi
   info "Cuenta de servicio de la tarea (sin roles)"
   ejecutar gcloud services enable cloudscheduler.googleapis.com --project "$PROYECTO" --quiet
-  if existe gcloud iam service-accounts describe "$CUENTA_TAREA" --project "$PROYECTO"; then
-    cuenta_propia
-  else
-    ejecutar gcloud iam service-accounts create "$SA_TAREA" --display-name "Tarea diaria de walisuma.bo" --description "$MARCA_CUENTA" --project "$PROYECTO" --quiet
+  if [[ "$cuenta" -eq 0 ]]; then
+    ejecutar gcloud iam service-accounts create "$SA_TAREA" --display-name "Tarea diaria de walisuma.bo" --description "$MARCA" --project "$PROYECTO" --quiet
   fi
   ok "$CUENTA_TAREA"
 
   info "Variables del servicio (crea una revisión nueva)"
   ejecutar gcloud run services update "$SERVICIO" --region "$REGION" --project "$PROYECTO" --quiet \
     --update-env-vars "TAREAS_AUDIENCIA=${URL},TAREAS_CUENTA=${CUENTA_TAREA}" --update-secrets "VIGILANTE_URL=${SECRETO}:latest"
-  if existe gcloud scheduler jobs describe "$TAREA" --location "$REGION" --project "$PROYECTO"; then
-    accion=update; estado="$(estado_tarea)"
-  fi
   # Sin token la ruta debe rechazar con 401. Un 403 no sirve: Cloud Run lo da antes de llegar a ella.
   if [[ "$SIMULAR" -eq 0 ]]; then
     for intento in 1 2 3; do
@@ -437,12 +478,14 @@ aplicar_tarea() {
       fi
       die 3 "La ruta ${RUTA} respondió ${codigo:-nada} sin token, y debía rechazar con 401. No se programó la tarea${estado:+; la que ya existía queda en estado ${estado}}. Para quitar lo ya hecho use --deshacer"
     fi
+    ok "La ruta rechaza llamadas sin token"
+  else
+    echo "   · Que la ruta rechace llamadas sin token se comprobará al aplicar"
   fi
-  ok "La ruta rechaza llamadas sin token"
 
   info "Cloud Scheduler"
   ejecutar gcloud scheduler jobs "$accion" http "$TAREA" --location "$REGION" --project "$PROYECTO" --quiet \
-    --schedule "30 6 * * *" --time-zone "America/La_Paz" --uri "${URL}${RUTA}" --http-method POST \
+    --description "$MARCA" --schedule "30 6 * * *" --time-zone "America/La_Paz" --uri "${URL}${RUTA}" --http-method POST \
     --oidc-service-account-email "$CUENTA_TAREA" --oidc-token-audience "$URL" \
     --attempt-deadline 300s --max-retry-attempts 2 --min-backoff 60s
   # `update` no reanuda una tarea en pausa.
@@ -450,16 +493,15 @@ aplicar_tarea() {
   ok "$TAREA: todos los días a las 06:30 de La Paz"
 }
 deshacer_tarea() {
+  local tarea=0 cuenta=0
+  # Primero se comprueba que las dos sean propias: si una es ajena, no se retira nada.
+  if hay_tarea; then tarea=1; fi
+  if hay_cuenta; then cuenta=1; fi
   info "Retirar la tarea diaria"
-  if existe gcloud scheduler jobs describe "$TAREA" --location "$REGION" --project "$PROYECTO"; then
-    ejecutar gcloud scheduler jobs delete "$TAREA" --location "$REGION" --project "$PROYECTO" --quiet
-  fi
+  [[ "$tarea" -eq 0 ]] || ejecutar gcloud scheduler jobs delete "$TAREA" --location "$REGION" --project "$PROYECTO" --quiet
   ejecutar gcloud run services update "$SERVICIO" --region "$REGION" --project "$PROYECTO" --quiet \
     --remove-env-vars TAREAS_AUDIENCIA,TAREAS_CUENTA --remove-secrets VIGILANTE_URL
-  if existe gcloud iam service-accounts describe "$CUENTA_TAREA" --project "$PROYECTO"; then
-    cuenta_propia
-    ejecutar gcloud iam service-accounts delete "$CUENTA_TAREA" --project "$PROYECTO" --quiet
-  fi
+  [[ "$cuenta" -eq 0 ]] || ejecutar gcloud iam service-accounts delete "$CUENTA_TAREA" --project "$PROYECTO" --quiet
   ok "Tarea, variables y cuenta retiradas"
 }
 
