@@ -1,7 +1,7 @@
 import "server-only";
 import { getConfig } from "./config";
 import { ErrorNegocio } from "./checkout/servicio";
-import { CABECERA_TOKEN_PEDIDO } from "./pedido-token";
+import { CABECERA_TOKEN_PEDIDO, REF_VALIDA } from "./pedido-token";
 import { tokenOrdenValido } from "./security/token";
 
 /**
@@ -10,8 +10,6 @@ import { tokenOrdenValido } from "./security/token";
  */
 export const ENLACE_NO_VALIDO =
   "Este enlace no es válido o venció. Si ya pagó, su pedido sigue registrado: contáctenos con su número de pedido.";
-
-const REF_VALIDA = /^[A-Za-z0-9/_-]{3,40}$/;
 
 /**
  * Valida la referencia y el token de acceso a una orden. El token llega en la cabecera
