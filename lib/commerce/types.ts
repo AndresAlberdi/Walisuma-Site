@@ -130,7 +130,12 @@ export interface ExchangeRate {
   /** Bolivianos por 1 USD. */
   usdToBob: number;
   source: "fixed" | "odoo";
+  /** Momento de la consulta (ISO 8601). */
   at: string;
+  /** Fecha (AAAA-MM-DD, Bolivia) desde la que rige la tasa; null si es fija o desconocida. */
+  effectiveDate: string | null;
+  /** Vencida: más antigua que EXCHANGE_RATE_MAX_AGE_DAYS. Con tasa vencida no se emite cobro en BOB. */
+  stale: boolean;
 }
 
 export interface PaymentRecord {
@@ -138,6 +143,8 @@ export interface PaymentRecord {
   transactionId: string;
   amountBob: number;
   rate: number;
+  /** Fecha de vigencia de la tasa aplicada (AAAA-MM-DD), si se conoce. */
+  rateDate?: string | null;
 }
 
 export interface PagoConfirmado {

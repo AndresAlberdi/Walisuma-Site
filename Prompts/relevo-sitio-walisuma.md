@@ -70,8 +70,9 @@ Hay copia de este archivo en `~/CLAUDE_DESCARGAS/`.
   `--si` y sin terminal, la confirmación inicial sale sin mensaje (defecto anterior).
 - **`github/codeql-action` 4.39.6** sigue en el rango de un aviso alto que no
   aplica aquí (no se usan sus entradas afectadas); subirá cuando el estándar lo fije.
-- **Producción no existe.** No hay Environment `production`, ni tag `v*`, ni
-  proyecto de producción. Nada de esto se tocó.
+- **Producción no existe.** El Environment `production` está creado desde el
+  16/12/2026 (revisor AndresAlberdi, solo tags de versión), sin secretos ni
+  variables. No hay tag `v*` ni proyecto de producción (`docs/HOSTING-WALISUMA.md`).
 - **Todo lo de NovuSitios** (sección 5) es informe de su sesión, no verificado aquí.
 
 ## 2. Pendientes, con dueño y fecha
@@ -82,7 +83,7 @@ Hay copia de este archivo en `~/CLAUDE_DESCARGAS/`.
 | Conectar el Odoo real (`COMMERCE_PROVIDER=odoo`) | Sesión del sitio, con credenciales de Walisuma | Sin fecha: antes de producción |
 | Plazo de devolución (`lib/content/sitio.ts`) | Dato de Walisuma (Silvana) | Sin fecha |
 | Proxies confiables configurables y prueba con dos clientes | Sesión del sitio | Antes de asignar walisuma.bo |
-| Environment `production` con revisor, antes de cualquier tag | Andres autoriza | Antes de producción |
+| Secretos y variables del Environment `production` (ya creado, con revisor) | Andres autoriza | Antes de producción |
 | PR 12 de Dependabot (Tailwind y ESLint, desarrollo): fusión autorizada el 23/12 si su CI queda en verde | Sesión del sitio | 23/12 |
 | Subida planificada de Node (compilación, ejecución, `engines` y CI juntos); el PR 2 se cerró por subir solo la compilación | Sesión del sitio, si Andres lo pide | Sin fecha |
 | `security-local.sh` 2.14 → 2.15 del estándar (solo comentarios) | Sesión del sitio | Sin fecha |

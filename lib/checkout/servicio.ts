@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { cotizar } from "../commerce/catalog";
-import type { Catalog, CommerceProvider, Order } from "../commerce/types";
-import { usdABob } from "../currency";
+import type { Catalog, CommerceProvider, ExchangeRate, Order } from "../commerce/types";
+import { MENSAJE_TASA_VENCIDA, usdABob } from "../currency";
 import { qrComoDataUrl } from "../qr";
 import type { EventoPago, QrPaymentProvider } from "../payments/types";
 
@@ -70,6 +70,8 @@ export interface QrParaCliente {
   amountBob: number;
   rate: number;
   rateSource: string;
+  /** Fecha de vigencia de la tasa (AAAA-MM-DD), si se conoce. */
+  rateDate: string | null;
   expiresAt: string;
   simulated: boolean;
 }
@@ -87,7 +89,14 @@ export function separarReferenciaPago(ref: string | null): { proveedor: string; 
   return i > 0 ? { proveedor: ref.slice(0, i), tx: ref.slice(i + 1) } : null;
 }
 
-export async function emitirQr(d: Dependencias, orden: Order): Promise<QrParaCliente> {
+function exigirVigente(tasa: ExchangeRate): ExchangeRate {
+  if (tasa.stale) throw new ErrorNegocio(MENSAJE_TASA_VENCIDA, 503);
+  return tasa;
+}
+
+const tasaParaCobrar = async (d: Dependencias) => exigirVigente(await d.commerce.getExchangeRate());
+
+export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: ExchangeRate): Promise<QrParaCliente> {
   if (orden.status !== "pending_payment") throw new ErrorNegocio("La orden ya no admite pagos", 409);
   const anterior = separarReferenciaPago(orden.paymentReference);
   if (anterior && anterior.proveedor === d.payments.id) {
@@ -95,7 +104,7 @@ export async function emitirQr(d: Dependencias, orden: Order): Promise<QrParaCli
     if (estado.status === "paid") throw new ErrorNegocio("La orden ya fue pagada", 409);
     await d.payments.cancel?.(anterior.tx);
   }
-  const tasa = await d.commerce.getExchangeRate();
+  const tasa = tasaVigente ? exigirVigente(tasaVigente) : await tasaParaCobrar(d);
   const amountBob = montoEnBob(orden, tasa.usdToBob);
   if (amountBob <= 0) throw new ErrorNegocio("El total de la orden no es cobrable", 422);
   const qr = await d.payments.createQr({
@@ -103,12 +112,14 @@ export async function emitirQr(d: Dependencias, orden: Order): Promise<QrParaCli
     amountBob,
     description: `Walisuma ${orden.ref}`,
     expiresInMinutes: d.minutosQr,
+    idempotencyKey: orden.paymentReference ?? "inicial",
   });
   await d.commerce.attachPayment(orden.ref, {
     provider: d.payments.id,
     transactionId: qr.transactionId,
     amountBob,
     rate: tasa.usdToBob,
+    rateDate: tasa.effectiveDate,
   });
   return {
     transactionId: qr.transactionId,
@@ -116,6 +127,7 @@ export async function emitirQr(d: Dependencias, orden: Order): Promise<QrParaCli
     amountBob,
     rate: tasa.usdToBob,
     rateSource: tasa.source,
+    rateDate: tasa.effectiveDate,
     expiresAt: qr.expiresAt,
     simulated: d.payments.id === "mock",
   };
@@ -127,12 +139,14 @@ export async function iniciarCheckout(d: Dependencias, entrada: EntradaCheckout)
   const quote = cotizar(await d.catalogo(), entrada.items, envio);
   if (quote.issues.length) throw new ErrorNegocio("Hay productos del carrito que requieren atención", 409, quote.issues);
   if (!quote.lines.length) throw new ErrorNegocio("El carrito está vacío");
+  // La tasa se valida antes de crear el pedido: con tasa vencida no queda un borrador huérfano en Odoo.
+  const tasa = await tasaParaCobrar(d);
   const orden = await d.commerce.createOrder({ quote, customer: entrada.customer });
   if (Math.abs(orden.currency === "USD" ? orden.total - quote.total : 0) > 0.01) {
     // El total autoritativo es el del origen (Odoo aplica su lista de precios e impuestos).
     console.warn(JSON.stringify({ severity: "WARNING", message: "Diferencia entre cotización web y orden", ref: orden.ref, web: quote.total, origen: orden.total }));
   }
-  const qr = await emitirQr(d, orden);
+  const qr = await emitirQr(d, orden, tasa);
   return { orden, qr };
 }
 

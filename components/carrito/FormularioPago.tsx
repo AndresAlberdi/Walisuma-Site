@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { formatoBob, formatoUsd, usdABob } from "@/lib/currency";
+import { MENSAJE_TASA_VENCIDA, fechaCorta, formatoBob, formatoUsd, usdABob } from "@/lib/currency";
 import { useCarrito } from "./useCarrito";
 import { useCotizacion } from "./useCotizacion";
+import { rutaPedido } from "@/lib/pedido-token";
 
 export const claveQr = (ref: string) => `walisuma.qr.${ref}`;
 
@@ -58,7 +59,7 @@ export function FormularioPago() {
       }
       sessionStorage.setItem(claveQr(j.ref), JSON.stringify(j.qr));
       vaciar();
-      router.push(`/pago/pedido/${encodeURIComponent(j.ref)}/?t=${encodeURIComponent(j.token)}`);
+      router.push(rutaPedido(j.ref, j.token));
     } catch (err) {
       setFallo((err as Error).message);
       setEnviando(false);
@@ -66,7 +67,8 @@ export function FormularioPago() {
   }
 
   const q = datos?.quote;
-  const bloqueado = !q || q.issues.length > 0 || enviando;
+  const tasaVencida = Boolean(datos?.rate.stale);
+  const bloqueado = !q || q.issues.length > 0 || enviando || tasaVencida;
 
   return (
     <form onSubmit={enviar} className="grid gap-12 lg:grid-cols-[1fr_380px]">
@@ -124,18 +126,31 @@ export function FormularioPago() {
           <div className="flex justify-between"><dt>Subtotal</dt><dd className="text-tinta">{q ? formatoUsd(q.subtotal) : "…"}</dd></div>
           <div className="flex justify-between"><dt>Envío</dt><dd className="text-tinta">{q?.shipping ? formatoUsd(q.shipping.price) : "…"}</dd></div>
           <div className="flex justify-between text-[17px]"><dt className="text-tinta">Total</dt><dd className="text-cafe">{q ? formatoUsd(q.total) : "…"}</dd></div>
-          {q && datos && (
+          {q && datos && !tasaVencida && (
             <div className="flex justify-between text-[13px]">
               <dt>A pagar con QR</dt>
               <dd className="text-tinta">{formatoBob(usdABob(q.total, datos.rate.usdToBob))}</dd>
             </div>
           )}
         </dl>
-        {datos && <p className="mt-2 text-[11px]">Tipo de cambio: Bs {datos.rate.usdToBob.toFixed(2)} por USD. El monto final se fija al generar el QR.</p>}
+        {datos && !tasaVencida && (
+          <p className="mt-2 text-[11px]">
+            Tipo de cambio{datos.rate.effectiveDate ? ` oficial del BCB vigente al ${fechaCorta(datos.rate.effectiveDate)}` : ""}: Bs {datos.rate.usdToBob.toFixed(2)} por USD. El monto final se fija al generar el QR.
+          </p>
+        )}
+        {tasaVencida && (
+          <p role="alert" className="mt-4 text-[13px] text-terracota">
+            {MENSAJE_TASA_VENCIDA}
+          </p>
+        )}
         <label className="mt-6 flex items-start gap-3 text-[13px]">
           <input type="checkbox" name="acceptTerms" required className="mt-1 accent-cafe" />
           <span>He leído y acepto la <Link href="/privacy-policy/" className="underline" target="_blank">política de cambios y devoluciones</Link>.</span>
         </label>
+        <p className="mt-3 text-[12px] font-normal">
+          Usaremos sus datos solo para procesar y entregar su pedido, según nuestra{" "}
+          <Link href="/politica-de-privacidad/" className="underline" target="_blank" rel="noopener noreferrer">política de privacidad</Link>.
+        </p>
         {fallo && <p role="alert" className="mt-4 text-[13px] text-terracota">{fallo}</p>}
         <button type="submit" className="boton-solido mt-6 w-full" disabled={bloqueado}>
           {enviando ? "Generando QR…" : "Pagar con QR"}

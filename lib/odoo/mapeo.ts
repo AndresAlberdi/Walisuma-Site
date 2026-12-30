@@ -56,6 +56,7 @@ export interface ItemListaPrecios {
 }
 
 export interface MonedaOdoo {
+  id?: number;
   name: string;
   rate: number;
 }

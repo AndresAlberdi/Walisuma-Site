@@ -162,8 +162,9 @@ describe("OdooCommerceProvider", () => {
     expect(bd["res.partner"].some((r) => r.email === "ana@ejemplo.bo")).toBe(true);
     expect(bd["sale.order.line"].map((l) => l.name)).toEqual(["Chal de Alpaca\nColor: Negro", "Envío: Envío La Paz"]);
 
-    await p.attachPayment(orden.ref, { provider: "mock", transactionId: "TX1", amountBob: 765.6, rate: 6.96 });
+    await p.attachPayment(orden.ref, { provider: "mock", transactionId: "TX1", amountBob: 765.6, rate: 6.96, rateDate: "2026-12-14" });
     expect((await p.getOrder(orden.ref))?.paymentReference).toBe("mock:TX1");
+    expect(String(bd["mail.message"].at(-1)?.body)).toContain("tipo de cambio 6.96 (vigente al 2026-12-14)");
 
     const pagada = await p.markPaid(orden.ref, { provider: "mock", transactionId: "TX1", amountBob: 765.6, paidAt: "2026-12-15T10:05:00Z" });
     expect(pagada.status).toBe("paid");
@@ -189,7 +190,7 @@ describe("OdooCommerceProvider", () => {
     const bd = bdEjemplo();
     bd["product.template"][0].image_1024 = Buffer.from("imagen").toString("base64");
     const { c } = cliente("json2", bd);
-    expect((await new OdooCommerceProvider(config(), c).getExchangeRate()).usdToBob).toBeCloseTo(6.96, 2);
+    expect((await new OdooCommerceProvider(config(), c, () => new Date("2026-12-15T15:00:00Z")).getExchangeRate()).usdToBob).toBeCloseTo(6.96, 2);
     expect((await new OdooCommerceProvider(config({ EXCHANGE_RATE_SOURCE: "fixed", EXCHANGE_RATE_USD_BOB: "6.97" }), c).getExchangeRate()).usdToBob).toBe(6.97);
     const p = new OdooCommerceProvider(config(), c);
     expect((await p.imagen("product.template", 100, "image_1024"))?.toString()).toBe("imagen");

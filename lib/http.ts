@@ -53,7 +53,7 @@ export function mismoOrigen(req: Request): boolean {
 }
 
 export function limitar(req: Request, ambito: string, maximo: number, ventanaMs: number): boolean {
-  return permitir(`${ambito}:${ipCliente(req.headers)}`, maximo, ventanaMs);
+  return permitir(`${ambito}:${ipCliente(req.headers, getConfig().TRUSTED_PROXY_HOPS)}`, maximo, ventanaMs);
 }
 
 export async function validar<T>(esquema: z.ZodType<T>, datos: unknown): Promise<T> {
