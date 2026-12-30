@@ -75,8 +75,8 @@ describe("política de privacidad", () => {
     expect(html()).toContain("30 de diciembre de 2026");
   });
 
-  it("está en el mapa del sitio, en el pie y en el formulario de contacto", () => {
-    for (const archivo of ["app/sitemap.xml/route.ts", "components/Pie.tsx", "components/FormularioContacto.tsx"]) {
+  it("está en el mapa del sitio, en el pie y en los formularios de contacto y de pago", () => {
+    for (const archivo of ["app/sitemap.xml/route.ts", "components/Pie.tsx", "components/FormularioContacto.tsx", "components/carrito/FormularioPago.tsx"]) {
       expect(readFileSync(join(process.cwd(), archivo), "utf8")).toContain("/politica-de-privacidad/");
     }
   });
