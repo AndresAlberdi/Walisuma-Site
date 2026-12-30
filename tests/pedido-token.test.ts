@@ -39,7 +39,10 @@ describe("autorización del pedido en la API", () => {
 
   it("responde 404 sin token, con uno inválido o con el de otro pedido", async () => {
     await expect(autorizarOrden(new Request(url), params)).rejects.toMatchObject({ status: 404 });
-    await expect(autorizarOrden(new Request(url, { headers: { [CABECERA_TOKEN_PEDIDO]: "x".repeat(43) } }), params)).rejects.toMatchObject({ status: 404 });
+    // Mismo largo que un token real: llega a la comparación HMAC.
+    const falso = "x".repeat(token().length);
+    await expect(autorizarOrden(new Request(url, { headers: { [CABECERA_TOKEN_PEDIDO]: falso } }), params)).rejects.toMatchObject({ status: 404 });
+    await expect(autorizarOrden(new Request(url, { headers: { [CABECERA_TOKEN_PEDIDO]: "" } }), params)).rejects.toMatchObject({ status: 404 });
     const ajeno = tokenOrden("WS-20261230-ZZ99", getConfig().orderTokenSecret);
     await expect(autorizarOrden(new Request(url, { headers: { [CABECERA_TOKEN_PEDIDO]: ajeno } }), params)).rejects.toMatchObject({ status: 404 });
   });

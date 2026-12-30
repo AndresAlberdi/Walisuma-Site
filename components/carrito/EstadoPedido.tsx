@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { QrParaCliente } from "@/lib/checkout/servicio";
 import { formatoBob, formatoUsd } from "@/lib/currency";
 import { CABECERA_TOKEN_PEDIDO, tokenDeUbicacion } from "@/lib/pedido-token";
@@ -30,10 +30,9 @@ function leerQr(ref: string): QrParaCliente | null {
 export function EstadoPedido() {
   const { ref: refCodificada } = useParams<{ ref: string }>();
   const ref = decodeURIComponent(refCodificada);
-  // El token viaja en el fragmento (#t=), que solo existe en el navegador (no se muestra: sin desajuste de hidratación).
-  const [token] = useState<string | null>(() =>
-    typeof window === "undefined" ? null : tokenDeUbicacion(window.location.hash, window.location.search).token,
-  );
+  // El token viaja en el fragmento (#t=), que solo existe en el navegador. Se lee en un efecto y
+  // no al dibujar: tras router.push, el App Router escribe la URL nueva después del primer dibujo.
+  const token = useRef("");
   const [resumen, setResumen] = useState<Resumen | null>(null);
   // El QR emitido viaja en sessionStorage; solo se muestra tras la primera consulta (sin desajuste de hidratación).
   const [qr, setQr] = useState<QrParaCliente | null>(() => (typeof window === "undefined" ? null : leerQr(ref)));
@@ -41,13 +40,15 @@ export function EstadoPedido() {
   const [ocupado, setOcupado] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());
 
+  // Debe declararse antes del efecto de sondeo: los efectos corren en orden de declaración.
   useEffect(() => {
     const { token: t, legado } = tokenDeUbicacion(window.location.hash, window.location.search);
+    token.current = t;
     // Un enlace anterior con ?t=: se pasa al fragmento para que no vuelva a viajar al servidor.
     if (legado) window.history.replaceState(null, "", `${window.location.pathname}#t=${encodeURIComponent(t)}`);
   }, []);
 
-  const cabeceras = useCallback((): HeadersInit => ({ [CABECERA_TOKEN_PEDIDO]: token ?? "" }), [token]);
+  const cabeceras = useCallback((): HeadersInit => (token.current ? { [CABECERA_TOKEN_PEDIDO]: token.current } : {}), []);
 
   const consultar = useCallback(async () => {
     const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/`, { cache: "no-store", headers: cabeceras() });
@@ -58,7 +59,6 @@ export function EstadoPedido() {
   }, [ref, cabeceras]);
 
   useEffect(() => {
-    if (token === null) return;
     let activo = true;
     let t: ReturnType<typeof setTimeout>;
     const ciclo = async () => {
@@ -76,7 +76,7 @@ export function EstadoPedido() {
       clearTimeout(t);
       clearInterval(reloj);
     };
-  }, [ref, token, consultar]);
+  }, [ref, consultar]);
 
   async function accion(ruta: "qr" | "simular-pago") {
     setOcupado(true);
