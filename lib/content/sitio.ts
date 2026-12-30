@@ -7,11 +7,14 @@ export const CONTACTO = {
   direccion: "Calle Claudio Aliaga 1231, San Miguel",
   ciudad: "La Paz, Bolivia",
   telefonos: ["2 2145704", "76767529"],
+  /** Número de WhatsApp de Walisuma, atendido por el asistente de NovuChat. */
   whatsapp: "59176767529",
   correoProductores: "prodriguez@walisuma.org",
   horarios: ["Lun.–Vier.: 10:00–20:00", "Sáb.: 10:30–19:00"],
   giftShop: "Muy pronto en calle 15 de Calacoto, La Paz",
   facebook: "https://www.facebook.com/walisuma.org",
+  /** Pendiente: URL oficial por confirmar con Walisuma. Vacía, no se muestra. */
+  instagram: "",
 };
 
 export const NAVEGACION = [
