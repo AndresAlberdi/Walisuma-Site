@@ -29,7 +29,7 @@ const registros = () => lineas.map((l) => JSON.parse(l) as Record<string, unknow
 const alertas = () => registros().filter((r) => "alerta" in r);
 const red = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
 const pings = () => red.mock.calls.filter(([u]) => String(u).startsWith("https://vigilante.test")).map(([u]) => String(u));
-let clavesCaidas = false;
+let clavesGoogle: () => Promise<Response>;
 let vigilante: () => Promise<Response>;
 
 beforeAll(async () => {
@@ -40,10 +40,10 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.useFakeTimers({ now: MIERCOLES, toFake: ["Date"] });
   for (const m of ["log", "warn"] as const) vi.spyOn(console, m).mockImplementation((l) => void lineas.push(String(l)));
-  clavesCaidas = false;
+  clavesGoogle = async () => Response.json(jwks);
   vigilante = async () => new Response("OK");
   red.mockImplementation(async (url) => {
-    if (String(url) === CLAVES_GOOGLE) return clavesCaidas ? new Response("no", { status: 500 }) : Response.json(jwks);
+    if (String(url) === CLAVES_GOOGLE) return clavesGoogle();
     if (String(url).startsWith("https://vigilante.test")) return vigilante();
     throw new Error("Salida a la red no prevista");
   });
@@ -52,6 +52,7 @@ beforeEach(() => {
   vi.stubEnv("TAREAS_CUENTA", CUENTA);
   vi.stubEnv("VIGILANTE_URL", VIGILANTE);
   reiniciarConfig();
+  (globalThis as unknown as { __walisumaLimites?: Map<string, unknown> }).__walisumaLimites?.clear();
   vi.resetModules(); // las claves de Google quedan en memoria del módulo
 });
 afterEach(() => {
@@ -140,9 +141,32 @@ describe("quién puede ejecutarla", () => {
     expect((await correr(`Bearer ${falso}`)).status).toBe(401);
   });
 
-  it("si no se pueden leer las claves de Google, responde 503 y no hace nada", async () => {
+  it("solo acepta RS256, aunque Google publique la clave sin algoritmo", async () => {
+    odoo();
+    const rs512 = await generateKeyPair("RS512", { extractable: true });
+    const publica = await exportJWK(rs512.publicKey);
+    clavesGoogle = async () => Response.json({ keys: [{ ...publica, kid: "k1", use: "sig" }] });
+    expect((await correr(`Bearer ${await token({}, rs512, { alg: "RS512" })}`)).status).toBe(401);
+  });
+
+  it("limita las solicitudes repetidas con un token cualquiera", async () => {
+    odoo();
+    clavesGoogle = async () => new Response("no", { status: 500 });
+    const t = `Bearer ${await token()}`;
+    const estados: number[] = [];
+    for (let i = 0; i < 31; i++) estados.push((await correr(t)).status);
+    expect(estados.slice(0, 30).every((s) => s === 503)).toBe(true);
+    expect(estados[30]).toBe(429);
+  });
+
+  it.each([
+    ["responde error", async () => new Response("no", { status: 500 })],
+    ["no hay red", async () => Promise.reject(new TypeError("fetch failed"))],
+    ["se agota el tiempo", async () => Promise.reject(new DOMException("tiempo", "TimeoutError"))],
+    ["no devuelve claves", async () => Response.json({ otra: 1 })],
+  ])("si no se pueden leer las claves de Google (%s), responde 503 y no hace nada", async (_, respuesta) => {
     const { llamadas } = odoo();
-    clavesCaidas = true;
+    clavesGoogle = respuesta;
     expect((await correrBien()).status).toBe(503);
     expect(llamadas).toHaveLength(0);
     expect(pings()).toEqual([]);
@@ -173,6 +197,7 @@ describe("qué hace", () => {
     expect((await correrBien()).status).toBe(200);
     expect(pings()).toEqual([`${VIGILANTE}/fail`]);
     const init = red.mock.calls.find(([u]) => String(u).endsWith("/fail"))![1];
+    expect(init).toMatchObject({ method: "POST", redirect: "error" });
     expect(init?.body).toBeUndefined();
     expect(registros()).toContainEqual(expect.objectContaining({ message: "Tarea diaria terminada", porRevisar: 1 }));
   });
@@ -181,6 +206,27 @@ describe("qué hace", () => {
     odoo().fallas.add("mail.message.search_read");
     expect((await correrBien()).status).toBe(503);
     expect(pings()).toEqual([`${VIGILANTE}/fail`]);
+  });
+
+  it.each([{}, false, "", null])("una respuesta anómala de Odoo (%j) también es una falla", async (respuesta) => {
+    const c = construirConfig({ COMMERCE_PROVIDER: "odoo", ODOO_URL: "https://erp.walisuma.test", ODOO_DB: "walisuma", ODOO_API_KEY: CLAVE_ODOO });
+    comercio.actual = new OdooCommerceProvider(
+      c,
+      new OdooClient({ url: c.ODOO_URL!, db: "walisuma", apiKey: CLAVE_ODOO, protocol: "json2", fetchImpl: async () => Response.json(respuesta) }),
+    );
+    expect((await correrBien()).status).toBe(503);
+    expect(pings()).toEqual([`${VIGILANTE}/fail`]);
+  });
+
+  it("el peor caso termina antes de los 60 s de Cloud Run", async () => {
+    odoo();
+    const limites = vi.spyOn(AbortSignal, "timeout");
+    vigilante = async () => new Response("no", { status: 500 });
+    await correrBien();
+    const lectura = 30_000; // lo fija la prueba siguiente
+    const externos = limites.mock.calls.map(([ms]) => ms).filter((ms) => ms !== 15_000); // sin el límite propio de Odoo
+    expect(externos).toHaveLength(3); // claves de Google y dos avisos
+    expect(externos.reduce((a, b) => a + b, lectura)).toBeLessThanOrEqual(52_000);
   });
 
   it("una lectura que no termina se corta y es una falla", async () => {
@@ -242,10 +288,12 @@ describe("prueba semanal", () => {
     expect(alertas()).toHaveLength(esperadas);
   });
 
-  it("no la escribe en una corrida que se va a reintentar", async () => {
+  it.each(["la lectura", "el aviso"])("no la escribe si falla %s, porque la corrida se va a reintentar", async (falla) => {
     vi.setSystemTime(new Date(LUNES));
-    odoo().fallas.add("mail.message.search_read");
-    await correrBien();
+    const { fallas } = odoo();
+    if (falla === "la lectura") fallas.add("mail.message.search_read");
+    else vigilante = async () => new Response("no", { status: 500 });
+    expect((await correrBien()).status).toBe(503);
     expect(alertas()).toEqual([]);
   });
 });

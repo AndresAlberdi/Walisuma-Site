@@ -1,6 +1,6 @@
 import { getCommerce } from "@/lib/commerce";
 import { getConfig } from "@/lib/config";
-import { error, json, manejar, registrar } from "@/lib/http";
+import { error, json, limitar, manejar, registrar } from "@/lib/http";
 import { tokenDeGoogleValido } from "@/lib/security/oidc-google";
 import { ejecutarTareaDiaria } from "@/lib/tareas/diaria";
 
@@ -13,6 +13,8 @@ export const POST = manejar(async (req: Request) => {
   if (!audiencia || !cuenta) return error("No disponible", 404);
   const token = /^Bearer (\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
   if (!token) return error("No autorizado", 401);
+  // Con las claves de Google caídas, cada verificación vuelve a pedirlas.
+  if (!limitar(req, "tareas", 30, 60_000)) return error("Demasiadas solicitudes", 429);
   let valido: boolean;
   try {
     valido = await tokenDeGoogleValido(token, { audiencia, cuenta });

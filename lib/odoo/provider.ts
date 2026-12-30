@@ -359,6 +359,8 @@ export class OdooCommerceProvider implements CommerceProvider {
       [["model", "=", "sale.order"], ["date", ">=", desde.toISOString().slice(0, 19).replace("T", " ")], ["body", "like", MARCA_REVISION]],
       { fields: ["id"], limit: 1000 },
     );
+    // Una respuesta anómala no es «cero pagos».
+    if (!Array.isArray(notas)) throw new OdooError("Odoo no devolvió la lista de notas");
     return notas.length;
   }
 
