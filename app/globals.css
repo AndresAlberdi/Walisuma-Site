@@ -13,6 +13,8 @@
   --color-terracota: #b5412f;
   --color-linea: #e3e3e3;
   --color-exito: #2f6b3a;
+  /* Verde de WhatsApp oscuro: el ícono blanco y el borde del botón superan 3:1 (WCAG 1.4.11). */
+  --color-whatsapp: #128c7e;
   --tracking-amplio: 0.25em;
 }
 
@@ -64,5 +66,16 @@
   }
   .prosa ul {
     @apply mb-4 list-disc pl-5;
+  }
+}
+
+/* Botón flotante de WhatsApp (asistente de NovuChat). */
+@layer components {
+  .boton-whatsapp {
+    @apply fixed bottom-5 right-5 z-40 inline-flex h-14 w-14 items-center justify-center rounded-full bg-whatsapp text-white shadow-lg transition-transform hover:scale-105 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-white focus-visible:ring-[7px] focus-visible:ring-tinta;
+  }
+  /* En la ficha de producto se muestra solo el botón con el producto prellenado. */
+  body:has([data-whatsapp="producto"]) [data-whatsapp="general"] {
+    display: none;
   }
 }
