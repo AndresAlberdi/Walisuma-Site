@@ -1,6 +1,8 @@
+import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { ErrorNegocio } from "../checkout/servicio";
+import { fechaBolivia } from "../currency";
 import type { EventoPago } from "./types";
 
 /**
@@ -18,11 +20,15 @@ import type { EventoPago } from "./types";
  * Todavía no está registrado en lib/payments/index.ts ni conectado al flujo de compra.
  */
 
+export type AmbienteLibelula = "local" | "staging" | "production";
+
 export interface OpcionesLibelula {
   /** Llave del comercio. La de pruebas usa la misma URL que la de producción (guía, p. 4). */
   appkey: string;
   /** Secreto propio del sitio para firmar la URL de aviso (`callback_url`). */
   secretoAviso: string;
+  /** Va dentro del identificador: dos ambientes con la misma llave no comparten deudas. */
+  ambiente: AmbienteLibelula;
   baseUrl?: string;
   /** Dominios (y sus subdominios) a los que se acepta redirigir al cliente. */
   dominiosPasarela?: readonly string[];
@@ -35,13 +41,16 @@ export interface SolicitudTarjeta {
   orderRef: string;
   /** Monto en bolivianos calculado por el servidor, con 2 decimales. */
   amountBob: number;
-  /** Único dato personal que la guía exige (`email_cliente`, p. 5). */
+  /**
+   * Único dato personal que la guía exige siempre (`email_cliente`, p. 5). Con la facturación
+   * SFE pide además el documento (p. 6): falta confirmar que `emite_factura: false` lo exime.
+   */
   email: string;
   expiresInMinutes: number;
-  /** Origen público del sitio, p. ej. `https://walisuma.bo`. */
+  /** Origen público del sitio (https). De aquí salen la URL de aviso y la de retorno. */
   siteUrl: string;
-  /** Página a la que vuelve el navegador. No confirma nada y no debe llevar el token del pedido. */
-  returnUrl: string;
+  /** Transacción de Libélula registrada hoy en la orden, si la hay: se reutiliza si sigue vigente. */
+  intentoVigente?: string;
 }
 
 export interface CobroTarjeta {
@@ -70,7 +79,7 @@ const DOMINIOS_PASARELA = ["libelula.bo", "todotix.com"] as const;
 
 // --- Esquemas de lo que responde Libélula (validar en el borde) --------------------------
 
-/** La guía declara booleanos, pero sus ejemplos traen 0 y 1 (p. 11 y 32). */
+/** La guía declara booleanos, pero sus ejemplos traen `error: 0` (p. 11 y 32). */
 const logico = z
   .union([z.boolean(), z.literal(0), z.literal(1), z.enum(["0", "1", "true", "false"])])
   .transform((v) => v === true || v === 1 || v === "1" || v === "true");
@@ -79,8 +88,7 @@ const centavos = z
   .union([z.number().nonnegative(), z.string().regex(/^\d+(\.\d{1,4})?$/)])
   .transform((v) => Math.round(Number(v) * 100));
 
-const cabecera = z.object({ error: logico, existente: logico.optional(), mensaje: z.string().nullish() });
-const registro = z.object({ url_pasarela_pagos: z.string() });
+const cabecera = z.object({ error: logico, mensaje: z.string().nullish() });
 const consulta = z.object({
   datos: z.object({
     identificador: z.string(),
@@ -98,7 +106,8 @@ type Deuda = z.infer<typeof consulta>["datos"];
 // --- Identificador del intento -----------------------------------------------------------
 
 const REF_VALIDA = /^[A-Za-z0-9/_-]{3,40}$/;
-const INTENTO_VALIDO = /^([A-Za-z0-9:_-]{3,40})\.(\d{1,12})\.(\d{8})$/;
+const INTENTO_VALIDO = /^([lsp])\.([A-Za-z0-9:_-]{3,40})\.(\d{1,12})\.(\d{4})(\d{2})(\d{2})$/;
+const PREFIJO: Record<AmbienteLibelula, string> = { local: "l", staging: "s", production: "p" };
 
 function centavosDeBob(amountBob: number): number {
   const c = Math.round(amountBob * 100);
@@ -106,24 +115,28 @@ function centavosDeBob(amountBob: number): number {
   return c;
 }
 
-/** Fecha (AAAA-MM-DD) en Bolivia, UTC−4 todo el año. */
-export function fechaBolivia(ms: number): string {
-  return new Date(ms - 4 * 3_600_000).toISOString().slice(0, 10);
-}
-
 /**
- * Determinista: la misma orden, por el mismo monto y con el mismo vencimiento es la misma deuda.
- * Un reintento tras un corte de red, o volver a elegir tarjeta, no crea una segunda deuda pagable.
+ * Determinista: el mismo pedido, monto y día de vencimiento dan el mismo identificador. Así un
+ * reintento puede reconocer la deuda ya registrada. Que Libélula no cree una segunda deuda con un
+ * identificador repetido es un supuesto por comprobar con la llave de pruebas (documento, §4.3).
  */
-export function idIntento(orderRef: string, amountBob: number, fechaVencimiento: string): string {
+export function idIntento(ambiente: AmbienteLibelula, orderRef: string, amountBob: number, vence: string): string {
   if (!REF_VALIDA.test(orderRef)) throw new RangeError("Referencia de pedido inválida");
-  return `${orderRef.replaceAll("/", ":")}.${centavosDeBob(amountBob)}.${fechaVencimiento.replaceAll("-", "")}`;
+  return [PREFIJO[ambiente], orderRef.replaceAll("/", ":"), centavosDeBob(amountBob), vence.replaceAll("-", "")].join(".");
 }
 
-/** Referencia de la orden a la que pertenece un intento, o `null` si no tiene la forma esperada. */
-export function ordenDeIntento(intento: string): string | null {
+export interface Intento {
+  orderRef: string;
+  centavos: number;
+  /** AAAA-MM-DD */
+  vence: string;
+}
+
+/** Datos contenidos en un identificador, o `null` si no tiene la forma o el ambiente esperados. */
+export function leerIntento(ambiente: AmbienteLibelula, intento: string): Intento | null {
   const m = INTENTO_VALIDO.exec(intento);
-  return m ? m[1]!.replaceAll(":", "/") : null;
+  if (!m || m[1] !== PREFIJO[ambiente]) return null;
+  return { orderRef: m[2]!.replaceAll(":", "/"), centavos: Number(m[3]), vence: `${m[4]}-${m[5]}-${m[6]}` };
 }
 
 // --- Aviso de pago -----------------------------------------------------------------------
@@ -147,12 +160,33 @@ export function avisoValido(intento: string, firma: string, secreto: string): bo
   return esperada.length === recibida.length && timingSafeEqual(esperada, recibida);
 }
 
-/** Fecha de pago de Libélula → ISO. La guía no indica la zona: se asume la hora de Bolivia. */
+/**
+ * Fecha de pago de Libélula → ISO, solo si trae hora (algunos ejemplos traen solo el día, p. 32).
+ * La guía no indica la zona: se asume la hora de Bolivia.
+ */
 function fechaPagoIso(texto: string | null | undefined): string | undefined {
-  const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}:\d{2}))?/.exec(texto ?? "");
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2})?/.exec(texto ?? "");
   if (!m) return undefined;
-  const d = new Date(`${m[1]}T${m[2] ?? "00:00:00"}-04:00`);
+  const d = new Date(`${m[1]}T${m[2]}${m[3] ?? ":00"}-04:00`);
   return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+}
+
+const MAX_RESPUESTA = 256 * 1024;
+
+/** Lee el cuerpo con un tope: una respuesta anómala no debe agotar la memoria. */
+async function leerJson(r: Response): Promise<unknown> {
+  const partes: Uint8Array[] = [];
+  let total = 0;
+  const lector = r.body?.getReader();
+  for (let p = await lector?.read(); p && !p.done; p = await lector?.read()) {
+    total += p.value.length;
+    if (total > MAX_RESPUESTA) {
+      await lector?.cancel();
+      throw new Error("Respuesta demasiado grande");
+    }
+    partes.push(p.value);
+  }
+  return JSON.parse(Buffer.concat(partes).toString("utf8"));
 }
 
 // --- Cliente -----------------------------------------------------------------------------
@@ -176,53 +210,70 @@ export class LibelulaClient {
     this.reloj = o.reloj ?? Date.now;
   }
 
-  /** Registra la deuda y devuelve la URL de la pasarela (REGISTRAR DEUDA, p. 4 a 11). */
+  /**
+   * Registra la deuda (REGISTRAR DEUDA, p. 4 a 11) y devuelve la URL de la pasarela. La respuesta
+   * del registro no basta: siempre se consulta qué deuda quedó y se comprueba antes de redirigir.
+   */
   async crearCobro(s: SolicitudTarjeta): Promise<CobroTarjeta> {
-    const vence = fechaBolivia(this.reloj() + s.expiresInMinutes * 60_000);
-    const intento = idIntento(s.orderRef, s.amountBob, vence);
+    const sitio = new URL(s.siteUrl);
+    if (sitio.protocol !== "https:") throw new Error("La URL del sitio debe usar https para cobrar con Libélula");
     const esperado = centavosDeBob(s.amountBob);
-    const { cab, datos } = await this.llamar("registrar", {
+
+    const vigente = s.intentoVigente ? leerIntento(this.o.ambiente, s.intentoVigente) : null;
+    if (vigente && vigente.orderRef === s.orderRef) {
+      const deuda = await this.consultar(s.intentoVigente!);
+      if (deuda.pagado) throw new ErrorLibelula("La orden ya fue pagada", 409, "YA_PAGADA");
+      // Cerca de la medianoche el vencimiento nuevo cae otro día: sin esto habría dos deudas pagables.
+      if (!deuda.deuda_expirada && vigente.centavos === esperado) return this.cobro(s.intentoVigente!, vigente, deuda);
+    }
+
+    const vence = fechaBolivia(new Date(this.reloj() + s.expiresInMinutes * 60_000));
+    const intento = idIntento(this.o.ambiente, s.orderRef, s.amountBob, vence);
+    const { cab } = await this.llamar("registrar", {
       email_cliente: s.email,
       // La tabla (p. 5) lo llama `identificador_deuda`; todos los ejemplos y las consultas, `identificador`.
       identificador: intento,
       fecha_vencimiento: vence,
       descripcion: `Pedido ${s.orderRef}`,
-      callback_url: new URL(rutaAviso(intento, this.o.secretoAviso), s.siteUrl).href,
-      url_retorno: s.returnUrl,
+      callback_url: new URL(rutaAviso(intento, this.o.secretoAviso), sitio).href,
+      // Sin el token del pedido: esta dirección la recibe un tercero.
+      url_retorno: new URL(`/pago/pedido/${encodeURIComponent(s.orderRef)}/?retorno=tarjeta`, sitio).href,
       moneda: "BOB",
       emite_factura: false,
       // Una sola línea con el total: el monto no depende de cómo redondee la pasarela cada ítem.
       lineas_detalle_deuda: [{ concepto: `Pedido ${s.orderRef}`, cantidad: 1, costo_unitario: esperado / 100 }],
     });
+    // Un rechazo puede deberse a que la deuda ya existe: lo decide la consulta.
+    if (cab.error) this.registrar("WARNING", "Libélula rechazó el registro de la deuda", { intento, mensaje: this.limpiar(cab.mensaje) });
+    const deuda = await this.consultar(intento);
+    if (deuda.pagado) throw new ErrorLibelula("La orden ya fue pagada", 409, "YA_PAGADA");
+    return this.cobro(intento, { orderRef: s.orderRef, centavos: esperado, vence }, deuda);
+  }
 
-    let url: string | null | undefined;
-    if (cab.error || cab.existente) {
-      // Puede ser un reintento de la misma deuda: se recupera por consulta y se comprueba el monto.
-      if (cab.error) this.registrar("WARNING", "Libélula rechazó el registro de la deuda", { intento, mensaje: this.limpiar(cab.mensaje) });
-      const deuda = await this.consultar(intento);
-      if (deuda.pagado) throw new ErrorLibelula("La orden ya fue pagada", 409, "YA_PAGADA");
-      if (deuda.deuda_expirada || deuda.moneda !== "BOB" || deuda.valor_total !== esperado) {
-        throw this.falla("La deuda existente no coincide con el cobro", "DEUDA_DISTINTA", { intento });
-      }
-      url = deuda.url_pasarela_pagos;
-    } else {
-      url = registro.safeParse(datos).data?.url_pasarela_pagos;
+  private cobro(intento: string, datos: Intento, deuda: Deuda): CobroTarjeta {
+    if (deuda.deuda_expirada || deuda.moneda !== "BOB" || deuda.valor_total !== datos.centavos) {
+      throw this.falla("La deuda registrada no coincide con el cobro", "DEUDA_DISTINTA", { intento });
     }
     return {
       transactionId: intento,
-      redirectUrl: this.urlPasarela(url, intento),
-      expiresAt: new Date(`${vence}T23:59:59-04:00`).toISOString(),
+      redirectUrl: this.urlPasarela(deuda.url_pasarela_pagos, intento),
+      expiresAt: new Date(`${datos.vence}T23:59:59-04:00`).toISOString(),
     };
   }
 
-  /** Estado real de un intento (CONSULTAR DEUDAS POR IDENTIFICADOR, p. 34 a 38). */
+  /**
+   * Estado real de un intento (CONSULTAR DEUDAS POR IDENTIFICADOR, p. 34 a 38). Solo es `paid` si
+   * la moneda y el monto son los del cobro. `amountBob` es el valor total de la deuda: el monto
+   * abonado solo lo informa CONSULTAR PAGOS (p. 20), que usa la conciliación.
+   */
   async getStatus(transactionId: string): Promise<EventoPago> {
-    const orderRef = ordenDeIntento(transactionId);
-    if (!orderRef) throw new ErrorLibelula("Transacción no reconocida", 400, "INTENTO_INVALIDO");
+    const i = leerIntento(this.o.ambiente, transactionId);
+    if (!i) throw new ErrorLibelula("Transacción no reconocida", 400, "INTENTO_INVALIDO");
+    const { orderRef } = i;
     const d = await this.consultar(transactionId);
     if (!d.pagado) return { transactionId, orderRef, status: d.deuda_expirada ? "expired" : "pending" };
     if (d.moneda !== "BOB") throw this.falla("Libélula informa un pago en otra moneda", "MONEDA_DISTINTA", { intento: transactionId });
-    // Quien confirma la orden debe comparar `amountBob` con el monto registrado en ella.
+    if (d.valor_total !== i.centavos) throw this.falla("Libélula informa un pago por otro monto", "MONTO_DISTINTO", { intento: transactionId });
     return { transactionId, orderRef, status: "paid", paidAt: fechaPagoIso(d.fecha_pago), amountBob: d.valor_total / 100 };
   }
 
@@ -238,7 +289,6 @@ export class LibelulaClient {
 
   private async llamar(ruta: string, cuerpo: Record<string, unknown>) {
     let r: Response;
-    let datos: unknown;
     try {
       r = await this.fetcher(`${this.base}/rest/deuda/${ruta}`, {
         method: "POST",
@@ -249,11 +299,16 @@ export class LibelulaClient {
         cache: "no-store",
         signal: AbortSignal.timeout(this.timeoutMs),
       });
-      datos = await r.json();
     } catch {
-      throw this.falla("Libélula no respondió o respondió sin JSON", "SIN_RESPUESTA", { ruta });
+      throw this.falla("Libélula no respondió", "SIN_RESPUESTA", { ruta });
     }
     if (!r.ok) throw this.falla("Libélula respondió con error HTTP", "HTTP", { ruta, status: r.status });
+    let datos: unknown;
+    try {
+      datos = await leerJson(r);
+    } catch {
+      throw this.falla("Libélula respondió sin JSON legible", "RESPUESTA_ILEGIBLE", { ruta });
+    }
     const cab = cabecera.safeParse(datos);
     if (!cab.success) throw this.falla("Respuesta de Libélula con forma inesperada", "RESPUESTA_INVALIDA", { ruta });
     return { cab: cab.data, datos };
@@ -282,6 +337,8 @@ export class LibelulaClient {
   private limpiar(mensaje: string | null | undefined): string | undefined {
     return mensaje
       ?.replaceAll(this.o.appkey, "[llave]")
+      // Después de quitar la llave, para no dejar un trozo de ella; antes de buscar correos, que es costoso.
+      .slice(0, 2_000)
       .replace(/[^\s@]+@[^\s@]+/g, "[correo]")
       .slice(0, 200);
   }

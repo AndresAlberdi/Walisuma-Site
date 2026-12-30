@@ -22,7 +22,7 @@ export class LibelulaFalso {
   /** Respuesta forzada para la próxima llamada (error HTTP, JSON roto, corte de red…). */
   proxima: (() => Response | Promise<Response>) | null = null;
   /** Cómo responde ante un identificador repetido; la guía no lo documenta. */
-  duplicado: "existente" | "error" = "existente";
+  duplicado: "existente" | "error" | "silencioso" = "existente";
   urlPasarela = "https://pagos.libelula.bo/?id=";
 
   constructor(private readonly appkey: string) {}
@@ -54,7 +54,7 @@ export class LibelulaFalso {
     if (previa) {
       return this.duplicado === "error"
         ? Response.json({ error: 1, existente: 1, mensaje: `Deuda ya registrada para ${String(c.email_cliente)}` })
-        : Response.json({ error: 0, existente: 1, mensaje: "Deuda existente", url_pasarela_pagos: previa.url_pasarela_pagos });
+        : Response.json({ error: 0, ...(this.duplicado === "existente" && { existente: 1 }), mensaje: "Deuda existente", url_pasarela_pagos: previa.url_pasarela_pagos });
     }
     const deuda: DeudaFalsa = {
       identificador,
