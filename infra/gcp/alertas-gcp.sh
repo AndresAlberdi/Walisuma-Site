@@ -353,6 +353,9 @@ aplicar_vigilante() {
   fi
 
   info "Prueba semanal"
+  if [[ ${#previos[@]} -gt 1 && "$RENOVAR" -eq 0 ]]; then
+    echo "   Aviso: una renovación anterior quedó a medias. Repita con --renovar para cambiar las dos direcciones"
+  fi
   if [[ -n "$VIGILANTE" && "$RENOVAR" -eq 0 && -n "$canal" && -n "$versiones" && "$versiones" != sin_secreto ]]; then
     echo "   Ya había direcciones y se conservan. Para cambiarlas use --renovar"
   fi
@@ -362,7 +365,6 @@ aplicar_vigilante() {
     canal="$(crear gcloud beta monitoring channels create --channel-content-from-file "$TMP/canal.json" --project "$PROYECTO" --quiet)"
   fi
   guardar_politica prueba-semanal "$canal"
-  for n in "${previos[@]}"; do [[ "$n" == "$canal" ]] || borrar_canal "$n"; done
 
   info "Secreto del vigilante diario"
   if [[ "$versiones" == sin_secreto ]]; then
@@ -375,6 +377,8 @@ aplicar_vigilante() {
   ejecutar gcloud secrets add-iam-policy-binding "$SECRETO" --member "serviceAccount:${SA_RUNTIME}" \
     --role roles/secretmanager.secretAccessor --project "$PROYECTO" --quiet >/dev/null
   ok "$SECRETO, legible solo por la cuenta del sitio"
+  # Al final: mientras quede más de un canal se sabe que la renovación no terminó.
+  for n in "${previos[@]}"; do [[ "$n" == "$canal" ]] || borrar_canal "$n"; done
 }
 deshacer_vigilante() {
   local n
@@ -395,8 +399,13 @@ cuenta_propia() { # La cuenta se reconoce por su descripción: otra con el mismo
     || die 3 "No se pudo leer la cuenta de la tarea. Se detuvo aquí; repita el script"
   [[ "$d" == "$MARCA_CUENTA" ]] || die 2 "Ya existe una cuenta ${SA_TAREA}@ que no creó este script: revísela a mano"
 }
+# Google solo admite pausar una tarea ENABLED y reanudar una PAUSED.
+estado_tarea() {
+  gcloud scheduler jobs describe "$TAREA" --location "$REGION" --project "$PROYECTO" --format='value(state)' 2>/dev/null \
+    || die 3 "No se pudo leer el estado de la tarea. Se detuvo aquí; repita el script"
+}
 aplicar_tarea() {
-  local codigo="" intento accion=create
+  local codigo="" estado="" intento accion=create
   existe gcloud secrets describe "$SECRETO" --project "$PROYECTO" || die 2 "Primero aplique la pieza vigilante"
   info "Cuenta de servicio de la tarea (sin roles)"
   ejecutar gcloud services enable cloudscheduler.googleapis.com --project "$PROYECTO" --quiet
@@ -410,17 +419,23 @@ aplicar_tarea() {
   info "Variables del servicio (crea una revisión nueva)"
   ejecutar gcloud run services update "$SERVICIO" --region "$REGION" --project "$PROYECTO" --quiet \
     --update-env-vars "TAREAS_AUDIENCIA=${URL},TAREAS_CUENTA=${CUENTA_TAREA}" --update-secrets "VIGILANTE_URL=${SECRETO}:latest"
-  if existe gcloud scheduler jobs describe "$TAREA" --location "$REGION" --project "$PROYECTO"; then accion=update; fi
+  if existe gcloud scheduler jobs describe "$TAREA" --location "$REGION" --project "$PROYECTO"; then
+    accion=update; estado="$(estado_tarea)"
+  fi
   # Sin token la ruta debe rechazar con 401. Un 403 no sirve: Cloud Run lo da antes de llegar a ella.
   if [[ "$SIMULAR" -eq 0 ]]; then
     for intento in 1 2 3; do
-      codigo="$(curl -s -o /dev/null -m 30 -w '%{http_code}' -X POST "${URL}${RUTA}" || true)"
+      codigo="$(curl -s -o /dev/null -m 30 -w '%{http_code}' -X POST -d '' "${URL}${RUTA}" || true)"
       [[ "$codigo" != 401 ]] || break
       [[ "$intento" -eq 3 ]] || sleep "${ESPERA_REINTENTO:-10}"
     done
     if [[ "$codigo" != 401 ]]; then
-      [[ "$accion" == create ]] || ejecutar gcloud scheduler jobs pause "$TAREA" --location "$REGION" --project "$PROYECTO" --quiet
-      die 3 "La ruta ${RUTA} respondió ${codigo} sin token, y debía rechazar con 401. No se programó la tarea (si ya existía, quedó en pausa); para quitar lo ya hecho use --deshacer"
+      # Sin respuesta (000) o con un fallo del servidor (5xx) no se sabe si la ruta está protegida: no se pausa.
+      if [[ "$estado" == ENABLED && ! "$codigo" =~ ^(000|5..)?$ ]]; then
+        ejecutar gcloud scheduler jobs pause "$TAREA" --location "$REGION" --project "$PROYECTO" --quiet
+        estado="PAUSED"
+      fi
+      die 3 "La ruta ${RUTA} respondió ${codigo:-nada} sin token, y debía rechazar con 401. No se programó la tarea${estado:+; la que ya existía queda en estado ${estado}}. Para quitar lo ya hecho use --deshacer"
     fi
   fi
   ok "La ruta rechaza llamadas sin token"
@@ -431,7 +446,7 @@ aplicar_tarea() {
     --oidc-service-account-email "$CUENTA_TAREA" --oidc-token-audience "$URL" \
     --attempt-deadline 300s --max-retry-attempts 2 --min-backoff 60s
   # `update` no reanuda una tarea en pausa.
-  [[ "$accion" == create ]] || ejecutar gcloud scheduler jobs resume "$TAREA" --location "$REGION" --project "$PROYECTO" --quiet
+  [[ "$estado" != PAUSED ]] || ejecutar gcloud scheduler jobs resume "$TAREA" --location "$REGION" --project "$PROYECTO" --quiet
   ok "$TAREA: todos los días a las 06:30 de La Paz"
 }
 deshacer_tarea() {

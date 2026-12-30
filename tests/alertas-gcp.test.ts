@@ -35,7 +35,10 @@ def recurso(t, accion, nombre, datos=None):
     elif not os.path.exists(r): salir("NOT_FOUND: no existe")
     elif accion == "update" and datos is not None: json.dump(datos, open(r, "w"))
     elif accion == "delete": os.remove(r)
-    elif accion in ("pause", "resume"): json.dump({**json.load(open(r)), "pausada": accion == "pause"}, open(r, "w"))
+    elif accion in ("pause", "resume"):
+        d = json.load(open(r))
+        if d["state"] != ("ENABLED" if accion == "pause" else "PAUSED"): salir("FAILED_PRECONDITION: estado " + d["state"])
+        json.dump({**d, "state": "PAUSED" if accion == "pause" else "ENABLED"}, open(r, "w"))
 if a[:2] == ["auth", "list"]: print("prueba@example.com")
 elif a[:3] == ["run", "services", "describe"]: print("https://sitio.example.com")
 elif a[:3] == ["beta", "monitoring", "channels"]:
@@ -73,7 +76,11 @@ elif a[0] == "secrets": recurso("secreto", a[1], a[2])
 elif a[:2] == ["iam", "service-accounts"]:
     c = a[3].split("@")[0]; recurso("cuenta", a[2], c, {"descripcion": op("--description")})
     if a[2] == "describe": print(json.load(open(ruta("cuenta", c)))["descripcion"])
-elif a[:2] == ["scheduler", "jobs"]: recurso("tarea", a[2], a[4] if a[3] == "http" else a[3], {"linea": linea})
+elif a[:2] == ["scheduler", "jobs"]:
+    n = a[4] if a[3] == "http" else a[3]; f = ruta("tarea", n)
+    previo = json.load(open(f))["state"] if os.path.exists(f) else "ENABLED"
+    recurso("tarea", a[2], n, {"linea": linea, "state": previo})
+    if a[2] == "describe": print(previo)
 `;
 
 /** Anota sus argumentos, que cualquier usuario del equipo puede ver, y llama al verdadero. */
@@ -339,7 +346,7 @@ describe("alertas-gcp.sh: vigilante", () => {
       it("sin --renovar conserva el canal enlazado, y alertas sigue funcionando", () => {
         const [enlazado] = politica("prueba-semanal").notificationChannels;
         bien(correr("alertas"));
-        bien(correr("vigilante"));
+        expect(bien(correr("vigilante")).stdout).toContain("quedó a medias");
         expect(webhooks().map((c) => c.name)).toEqual([enlazado]);
       });
 
@@ -399,13 +406,25 @@ describe("alertas-gcp.sh: tarea", () => {
   });
 
   it("si la ruta deja de rechazar, pausa la tarea que ya existía; al arreglarla, la reanuda", () => {
-    const pausada = () => guardados<{ pausada?: boolean }>("tarea")[0].pausada;
+    const situacion = () => guardados<{ state: string }>("tarea")[0].state;
     listo();
     bien(correr("tarea"));
-    expect(correr("tarea", [], { codigo: "200" }).status).toBe(3);
-    expect(pausada()).toBe(true);
+    for (let i = 0; i < 2; i++) {
+      const r = correr("tarea", [], { codigo: "200" });
+      expect(r.status).toBe(3);
+      expect(r.stderr).toContain("respondió 200 sin token");
+      expect(r.stderr).toContain("queda en estado PAUSED");
+      expect(situacion()).toBe("PAUSED");
+    }
     bien(correr("tarea"));
-    expect(pausada()).toBe(false);
+    expect(situacion()).toBe("ENABLED");
+  });
+
+  it.each(["000", "503"])("un fallo de red o del servidor (%s) no pausa una tarea sana", (codigo) => {
+    listo();
+    bien(correr("tarea"));
+    expect(correr("tarea", [], { codigo }).status).toBe(3);
+    expect(guardados<{ state: string }>("tarea")[0].state).toBe("ENABLED");
   });
 
   it("no usa ni borra una cuenta con el mismo nombre que no creó", () => {
