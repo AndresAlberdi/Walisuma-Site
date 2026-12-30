@@ -311,7 +311,7 @@ export const PRIVACIDAD = {
         "WhatsApp: su número de teléfono, el nombre de su perfil y el contenido de los mensajes que nos envíe; si nos escribe desde la ficha de un producto, el mensaje incluye el producto consultado.",
         "Datos técnicos: nuestro proveedor de alojamiento registra, por seguridad y durante un plazo limitado, la dirección IP, el navegador y la dirección visitada en cada solicitud. Para limitar intentos abusivos usamos su dirección IP de forma transitoria, sin guardarla.",
         "Para frenar pedidos automatizados, las páginas de pago pueden usar Cloudflare Turnstile, un servicio de Cloudflare, Inc. que comprueba que quien paga es una persona. Para ello Cloudflare recibe su dirección IP, datos técnicos de su navegador y la dirección de la página, que puede incluir el número de su pedido, y usa esas señales también para mejorar su servicio, según su propia política de privacidad. No le enviamos su nombre, sus datos de contacto ni el detalle de su compra.",
-        "En su navegador guardamos el carrito de compras (almacenamiento local) y el código QR de su pago mientras la pestaña esté abierta. No usamos cookies de seguimiento, publicidad ni herramientas de analítica.",
+        "En su navegador guardamos el carrito de compras (almacenamiento local) y, mientras la pestaña esté abierta, el código QR de su pago y la clave de acceso a su pedido. No usamos cookies de seguimiento, publicidad ni herramientas de analítica.",
       ],
     },
     {

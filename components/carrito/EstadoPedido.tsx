@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { QrParaCliente } from "@/lib/checkout/servicio";
 import { fechaCorta, formatoBob, formatoUsd } from "@/lib/currency";
-import { CABECERA_TOKEN_PEDIDO, tokenDeUbicacion, tokenGuardado, vencimientoDeToken } from "@/lib/pedido-token";
+import { CABECERA_TOKEN_PEDIDO, rutaPedido, tokenDeUbicacion, tokenGuardado, vencimientoDeToken } from "@/lib/pedido-token";
 import { claveQr } from "./FormularioPago";
 import { useAntiBot } from "./useAntiBot";
 
@@ -49,6 +49,28 @@ function GenerarQr({ ocupado, generar }: { ocupado: boolean; generar: (cabeceras
   );
 }
 
+/** Copia el enlace completo: la dirección visible no lleva el token mientras el anti-bot está en la página. */
+function CopiarEnlace({ obtener }: { obtener: () => string }) {
+  const [estado, setEstado] = useState<"" | "Enlace copiado" | "No se pudo copiar">("");
+  return (
+    <>
+      <button
+        type="button"
+        className="mt-2 block text-[12px] text-cafe underline"
+        onClick={() =>
+          (navigator.clipboard?.writeText(obtener()) ?? Promise.reject()).then(
+            () => setEstado("Enlace copiado"),
+            () => setEstado("No se pudo copiar"),
+          )
+        }
+      >
+        Copiar enlace
+      </button>
+      <span role="status" className="text-[12px]">{estado}</span>
+    </>
+  );
+}
+
 export function EstadoPedido() {
   const { ref: refCodificada } = useParams<{ ref: string }>();
   const ref = decodeURIComponent(refCodificada);
@@ -67,8 +89,11 @@ export function EstadoPedido() {
   useEffect(() => {
     const { token: t, legado } = tokenDeUbicacion(window.location.hash, window.location.search);
     token.current = t || tokenGuardado();
-    // Un enlace anterior con ?t=: se pasa al fragmento para que no vuelva a viajar al servidor.
-    if (legado) window.history.replaceState(null, "", `${window.location.pathname}#t=${encodeURIComponent(t)}`);
+    // Un enlace anterior con ?t= se pasa al fragmento para que no vuelva a viajar al servidor. También se
+    // repone el token si se recargó mientras el anti-bot lo tenía oculto: el enlace debe poder guardarse.
+    if (legado || (!t && token.current)) {
+      window.history.replaceState(null, "", `${window.location.pathname}#t=${encodeURIComponent(token.current)}`);
+    }
   }, []);
 
   const cabeceras = useCallback((): HeadersInit => (token.current ? { [CABECERA_TOKEN_PEDIDO]: token.current } : {}), []);
@@ -200,6 +225,7 @@ export function EstadoPedido() {
           Guarde este enlace para consultar el estado de su pedido
           {venceEnlace ? ` hasta el ${venceEnlace.toLocaleDateString("es-BO", { day: "numeric", month: "long", year: "numeric" })}` : ""}.
         </p>
+        <CopiarEnlace obtener={() => `${window.location.origin}${rutaPedido(ref, token.current)}`} />
       </aside>
     </div>
   );

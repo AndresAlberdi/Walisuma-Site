@@ -71,7 +71,8 @@ const esquema = z
     /** Cloudflare Turnstile (anti-bot en el pago): las dos claves o ninguna. */
     TURNSTILE_SITE_KEY: z.string().regex(/^[\w-]{10,100}$/).optional(),
     TURNSTILE_SECRET_KEY: z.string().regex(/^[\w-]{20,200}$/).optional(),
-    /** Salida de emergencia: vender en producción sin anti-bot, p. ej. si Cloudflare está caído. */
+    /** Salida de emergencia: vender en producción sin anti-bot, p. ej. si Cloudflare está caído.
+     * Hay que retirar también las dos claves: si siguen cargadas, el anti-bot se sigue exigiendo. */
     TURNSTILE_DISABLED_IN_PRODUCTION: booleano,
     SHIPPING_METHODS: z
       .string()
