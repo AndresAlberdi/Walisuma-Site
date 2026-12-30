@@ -8,6 +8,7 @@
 | 1.3 | 2026-12-30 | Acceso público con `--no-invoker-iam-check` en lugar de una excepción de política (§4.4); Environment `production` ya creado y sus variables (§5); el secreto del webhook lo define el proveedor de pago (§7); Firebase se añade antes del WIF (§9); origen real de la imagen y respuesta de SeguridadGeneral (§2 y §10); bootstrap v1.4 (§12) |
 | 1.4 | 2026-12-30 | D6: Cloudflare Turnstile como anti-bot y `TRUSTED_PROXY_HOPS` implementado (§6.3) |
 | 1.5 | 2026-12-30 | D6: Turnstile implementado, apagado hasta cargar sus claves y obligatorio en producción (§6.3, §7) |
+| 1.6 | 2026-12-30 | Firebase Hosting delante de staging: `infra/firebase/`, `hosting_entrada` y requisitos (§6.2, §9, §10); `mismoOrigen` ya no usa `X-Forwarded-Host` (§6.3); el estándar publicó los puntos del §10 |
 
 Plan para que walisuma.bo funcione en **infraestructura de Walisuma**, es decir, en su organización de Google Cloud y con su facturación, y no en la cuenta de NovuChat. Complementa a `DESPLIEGUE-GCP.md`, que sigue siendo la guía de comandos. Aquí se fija **dónde** vive cada cosa, **quién** tiene acceso y **en qué orden** se ejecuta.
 
@@ -126,7 +127,7 @@ En el proyecto de producción, con `gh` autenticado como titular del repositorio
 
 - **Firebase tiene que estar añadido al proyecto antes** (§9, paso 3 bis): el script consulta y, si falta, crea el sitio de Hosting. Desde el 15/10/2026 los proyectos nuevos no lo traen (02-identidad-federada-oidc.md).
 
-- **Sin `--sin-firebase`**: la SA `deploy-production@` necesita `roles/firebasehosting.admin` para publicar `firebase.json` (D5). El script también concede `roles/firebaserules.admin` y `roles/serviceusage.apiKeysViewer` (`setup-oidc-gcp.sh` 2.6). El sitio no usa Firestore ni Storage, así que `firebaserules.admin` sobra: se retira después del setup, como reducción de permisos anotada en el acta, y se pide a SeguridadGeneral una opción para no concederlo (§10).
+- **Con `--firebase hosting`** (`setup-oidc-gcp.sh` 2.7): concede a `deploy-production@` `roles/firebasehosting.admin`, para publicar la entrada (D5), y `roles/serviceusage.apiKeysViewer`. No concede `firebaserules.admin`, que el sitio no necesita.
 - La condición del provider compara los identificadores inmutables del owner y del repositorio, y exige un tag `v*` estable y `environment == 'production'` (02-identidad-federada-oidc.md §1.2). El binding es para los dos `sub` exactos del Environment, nunca el `principalSet` por repositorio.
 - El proyecto de producción es exclusivo: un pool, un provider y un repositorio.
 - Los valores van así (`setup-oidc-gcp.sh` 2.6): `GCP_WIF_PROVIDER` y `GCP_SA_DEPLOY_PROD` como secretos del **Environment `production`**; `GCP_WIF_PROVIDER_PROD` (secreto) y `GCP_PROJECT_ID_PROD` (variable) en el **repositorio**, para la prueba de identidad negativa (su workflow se adopta en la fase 1). El `GCP_WIF_PROVIDER` del repositorio es el de staging y no se toca.
@@ -157,39 +158,24 @@ Según la documentación oficial («Mapping custom domains», consultada el 2026
 
 ### 6.2 Firebase Hosting delante de Cloud Run (D5)
 
-`firebase.json` en la raíz del repositorio (se añade en el PR de la fase 1, §9):
+La entrada está en `infra/firebase/firebase.json` y la publica el pipeline (`hosting_entrada` en `.devsecops.yml`) después de que Cloud Run queda sano. Nunca se publica a mano.
 
-```json
-{
-  "hosting": {
-    "public": "infra/firebase/public",
-    "cleanUrls": false,
-    "trailingSlash": true,
-    "rewrites": [{ "source": "**", "run": { "serviceId": "walisuma-site", "region": "us-east1" } }],
-    "headers": [{
-      "source": "**",
-      "headers": [
-        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload" },
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Content-Security-Policy", "value": "<la misma de next.config.ts>" }
-      ]
-    }]
-  }
-}
-```
-
-`infra/firebase/public` queda vacío, salvo un `404.html`: los archivos estáticos de Hosting tienen prioridad sobre el rewrite y no deben esconder rutas del sitio. Las cabeceras en `firebase.json` cumplen NUB-G07 para lo que sirva Hosting por sí mismo. Lo que viene de Cloud Run ya trae las de `next.config.ts`. En la fase 1 se comprueba que los valores coincidan y no se dupliquen. Evidencia: `curl -sI https://walisuma.bo/` y una calificación A externa.
+- **Un solo rewrite**, `**` → servicio `walisuma-site` en `us-east1`. El pipeline rechaza otro servicio u otra región.
+- **`infra/firebase/public` solo tiene `404.html`**: los archivos estáticos de Hosting tienen prioridad sobre el rewrite y esconderían rutas del sitio.
+- **Sin `trailingSlash`, `cleanUrls` ni `redirects`**: la barra final y las redirecciones de WordPress las resuelve Next.js; dos responsables podrían crear bucles.
+- **Cabeceras de seguridad solo para `/404.html`**, el único archivo propio de Hosting (NUB-G07). Firebase sirve además rutas reservadas (`/__/*`), sin estas cabeceras; se revisan con `curl` tras publicar. Lo demás trae las de `next.config.ts`; así no se duplican. Se comprueba con `curl -sI` por ambas direcciones.
+- `hosting_entrada` es del componente: **rige también en producción**. Antes del primer tag, el proyecto de producción necesita Firebase, el sitio y `firebasehosting.admin`; si no, Cloud Run queda actualizado y el pipeline termina en rojo.
 
 Hechos verificados en la documentación de Firebase Hosting (consultada el 2026-12-29) y su efecto en el sitio:
 
 | Hecho | Efecto |
 |---|---|
-| El rewrite nativo **exige ingress `All`** en Cloud Run. Con `internal-and-cloud-load-balancing` responde 403 | Contradice CR-02 del estándar, que pide ese ingress detrás de Firebase Hosting: hay que avisar a SeguridadGeneral (§10). La URL `*.run.app` queda accesible directamente |
+| El rewrite nativo **exige ingress `All`** en Cloud Run. Con `internal-and-cloud-load-balancing` responde 403 | CR-02 del estándar ya lo admite con Firebase Hosting (`03-hardening-por-nube.md` 2.11). La URL `*.run.app` queda accesible directamente |
 | Tiempo máximo de 60 s por solicitud (504 si se excede) | Coincide con el `--timeout 60` del bootstrap |
 | Se eliminan todas las cookies salvo `__session` | El sitio no usa cookies (revisado en `app/`, `lib/` y `components/`), así que no hay efecto |
-| El CDN cachea los GET/HEAD según `Cache-Control` y añade `Cookie` y `Authorization` a `Vary` | Las páginas ISR de Next.js con `s-maxage` quedan en el CDN, y `revalidateTag` no lo purga: precio y stock **visibles** pueden llegar con el retraso de `s-maxage`. El cobro no se ve afectado, porque el precio lo decide el servidor al crear el pedido. Medir las cabeceras en staging y acotar `s-maxage` si hace falta |
+| El CDN cachea los GET/HEAD según `Cache-Control` y añade `Cookie` y `Authorization` a `Vary` | Si una página de Next.js sale con `s-maxage`, queda en el CDN, y `revalidateTag` no lo purga: precio y stock **visibles** pueden llegar con el retraso de `s-maxage`. El cobro no se ve afectado, porque el precio lo decide el servidor al crear el pedido. Medir las cabeceras en staging y acotar `s-maxage` si hace falta |
 | Certificado SSL emitido por Firebase y registros A, AAAA y TXT que muestra el asistente. El TXT debe quedarse | Walisuma carga esos registros en Cloudflare, el DNS de `walisuma.bo` (§11) |
-| `trailingSlash: true` | Conserva las URL de WordPress, como exige `CLAUDE.md` |
+| La caché del CDN es por hostname, ruta y consulta | El HTML sale con `private, no-store` y no se guarda en el CDN (medido en `*.run.app` de staging el 2026-12-30). Los segmentos de precarga de Next.js sí se guardan, con `s-maxage` de un año (medido en local; sin datos personales): hay que comprobar por Firebase que un despliegue nuevo los purgue, y acotarlos si no |
 
 **Cloudflare (DNS de `walisuma.bo`).**
 - Los registros que pida Firebase van en modo **«DNS only» (nube gris)**: con el proxy de Cloudflare (nube naranja), Firebase no puede emitir ni renovar el certificado **(verificar** en la documentación vigente de Firebase Hosting**)**, y se agregaría un proxy más a `X-Forwarded-For` (§6.3).
@@ -204,7 +190,7 @@ Hechos verificados en la documentación de Firebase Hosting (consultada el 2026-
 
 - **Sin saltos de confianza:** todos los visitantes comparten el cupo de la IP del CDN, y seis POST de cualquiera bloquean el checkout de todos.
 - **Con un salto de confianza:** quien llama directamente a `*.run.app` (el ingress `All` lo permite) con un `X-Forwarded-For` inventado obtiene un cupo nuevo en cada solicitud: órdenes basura ilimitadas en Odoo y QR en el proveedor.
-- La comprobación de mismo origen (`lib/http.ts`) **no frena scripts**: acepta solicitudes sin `Origin`. El token HMAC protege la consulta de una orden, no su creación.
+- La comprobación de mismo origen (`lib/http.ts`) **no frena scripts**: acepta solicitudes sin `Origin`. El token HMAC protege la consulta de una orden, no su creación. Tampoco confía en `X-Forwarded-Host`: **para comprar por la dirección de Firebase, `SITE_URL` debe ser esa dirección**. Si no, el carrito no calcula el total, y el pago, el QR y el formulario de contacto responden 403 «Origen no permitido». Por lo mismo, `www` debe **redirigir** a `walisuma.bo` y no servir el sitio.
 
 Decisión D6: controles que **no dependen de la IP**, en el PR de la fase 1, con pruebas:
 
@@ -260,17 +246,17 @@ Tarifas oficiales consultadas el 2026-12-29 (las cifras en USD son de las págin
 | Fase | Paso | Quién | Botón |
 |---|---|---|---|
 | 0 | Checklist del cliente (§11) entregado | Walisuma | — |
-| 1 | PR (o PR por frente): D6 completo y `TRUSTED_PROXY_HOPS` con sus pruebas (§6.3), `firebase.json` con cabeceras, y `.devsecops.yml` con el ID real del proyecto, `copiar_imagen` y `hosting_entrada` (§10), con la versión del estándar que los publique y revisión de seguridad. También `probar-identidad-negativa.yml` del estándar, que hoy no está en el repositorio y debe pasar antes del primer tag | Sesión del sitio, coordinada por la Principal | Fusión |
+| 1 | PR (o PR por frente): D6 completo y `TRUSTED_PROXY_HOPS` con sus pruebas (§6.3), y `.devsecops.yml` con el ID real del proyecto y `copiar_imagen` (§10), con revisión de seguridad. `hosting_entrada` y `infra/firebase/` ya están en el repositorio. También `probar-identidad-negativa.yml` del estándar, que hoy no está en el repositorio y debe pasar antes del primer tag | Sesión del sitio, coordinada por la Principal | Fusión |
 | 1 bis | `run.managed.requireInvokerIam`: activarla en la organización y dejarla sin aplicar en el proyecto de producción (§4.4). Ya no hace falta una excepción de `iam.allowedPolicyMemberDomains` | Administrador de Walisuma | Sí (política) |
 | 2 | `bootstrap-gcp.sh --ambiente production --simular` (§12) y revisión del plan | Administrador de Walisuma (con Andres) | — |
 | 3 | `bootstrap-gcp.sh` aplicado | Administrador de Walisuma | Sí |
 | 3 bis | Añadir Firebase al proyecto (§5) | Administrador de Walisuma | Sí |
-| 4 | `setup-oidc-gcp.sh --ambiente prod --modo A` y carga en el Environment. Después, retirar `firebaserules.admin` de `deploy-production@` | Andres o su sesión local | Sí (IAM) |
+| 4 | `setup-oidc-gcp.sh --ambiente prod --modo A --firebase hosting` y carga en el Environment | Andres o su sesión local | Sí (IAM) |
 | 4 bis | PAM (§4.1), retiro del owner del creador, alertas del §4.2 y verificación de GCP-02 con la herencia incluida | Administrador de Walisuma | Sí (IAM) |
 | 5 | Environment `production`: ya existe con revisor; cargar `CLOUD_RUN_SA_PROD` y `CLOUD_RUN_SECRETS` (§5) | Andres o su sesión local | Sí |
 | 6 | Pase (`/pase-a-produccion`): acta, tag `vX.Y.Z` y aprobación del Environment | Andres | Sí (producción) |
-| 7 | Firebase Hosting: primera publicación de la entrada (por el pipeline, §10, punto 7) y comprobar que la reescritura llega al servicio con `--no-invoker-iam-check`, y que el ajuste sigue tras otro despliegue, en `walisuma-bo-prod.web.app` | Pipeline | Sí |
-| 8 | Dominio (solo con D6 en producción y verificado): TTL a 300 s un día antes; agregar `walisuma.bo` y `www` en Firebase Hosting; cargar los TXT y A del asistente; esperar el certificado | Walisuma (DNS) y Andres | Sí |
+| 7 | Firebase Hosting: la entrada se publica **en el mismo pase del paso 6**. Aquí se comprueba que la reescritura llega al servicio con `--no-invoker-iam-check`, y que el ajuste sigue tras otro despliegue, en `walisuma-bo-prod.web.app` | Sesión local | — |
+| 8 | Dominio (solo con D6 en producción y verificado): TTL a 300 s un día antes; agregar en Firebase Hosting `walisuma.bo` y `www`, este último **como redirección** a `walisuma.bo` (§6.3); cargar los TXT y A del asistente; esperar el certificado | Walisuma (DNS) y Andres | Sí |
 | 9 | Search Console: enviar `https://walisuma.bo/sitemap.xml` | Walisuma | — |
 | 10 | Fase 2 (D2): staging en `walisuma-bo-staging`, WIF de staging, variables, y apagado y borrado de `walisuma-site-staging` y del proyecto `walisuma-site` de NovuChat | Andres | Sí, en cada paso |
 
@@ -293,7 +279,17 @@ Requisitos del relevo que siguen vigentes: el proveedor de QR o de tarjeta real 
 - Punto 6: `ambientes.production.copiar_imagen: true`, que exige `production.repositorio` y el secreto `GCP_WIF_PROVIDER_STAGING`. Copia la imagen y su firma por digest, sin permisos entre organizaciones.
 - Punto 7: `hosting_entrada: { ruta: ./ }` en el componente `cloudrun`. No se declara un componente `firebase` ficticio ni se publica la entrada a mano.
 
-Las claves nuevas se adoptan en la fase 1, cuando el estándar las publique.
+**Publicado el 2026-12-30** en el estándar (`427fde1`) y adoptado aquí: `ci-multicloud.yml` 2.33 y `setup-oidc-gcp.sh` 2.7. `hosting_entrada` ya está declarada, con `ruta: ./infra/firebase/`. `copiar_imagen` espera el proyecto de producción.
+
+### Activación en staging
+
+El proyecto `walisuma-site-staging` ya tiene Firebase, las API, el sitio y facturación (consultado el 2026-12-30). Orden, con un botón de Andres para cada paso:
+
+1. Conceder `roles/firebasehosting.admin` a `deploy-staging@walisuma-site-staging.iam.gserviceaccount.com`. **Antes de fusionar** el PR que activa `hosting_entrada`; si no, `desplegar-staging` termina en rojo y no corre el DAST, aunque Cloud Run queda en la versión nueva y `*.run.app` sigue funcionando.
+2. Fusionar ese PR: publica `https://walisuma-site-staging.web.app`. Hasta el paso 3 se puede navegar, pero no calcular el carrito, comprar ni enviar el formulario de contacto (§6.3).
+3. Cambiar `SITE_URL` y `TRUSTED_PROXY_HOPS` solo durante la medición (§6.3, punto 5), y volver a los valores anteriores. Es una excepción temporal a la regla de no subir los saltos (§6.3, punto 4), admisible porque staging usa catálogo semilla y pago simulado.
+
+Para dejar de usarlo: PR que quite `hosting_entrada`, `infra/firebase/` y las pruebas de la entrada en `tests/firebase-entrada.test.ts` (conservando el cambio de `mismoOrigen` y sus pruebas), `firebase hosting:disable --project walisuma-site-staging`, borrar el canal `previa` si existe (`firebase hosting:channel:delete previa --project walisuma-site-staging`) y retirar el rol.
 
 ## 11. Checklist para Walisuma (en este orden)
 
@@ -307,7 +303,7 @@ Las claves nuevas se adoptan en la fase 1, cuando el estándar las publique.
 8. **Odoo:** usuario de integración con clave API, id de la lista de precios en USD e id del producto de servicio «Envío» (`INTEGRACION-ODOO.md`), para que el administrador la cargue sin eco en el paso 3.
 9. **Ventana para el cambio de DNS:** fecha y hora de bajo tráfico, con el TTL bajado un día antes.
 
-## 12. Bootstrap de producción (`infra/gcp/bootstrap-gcp.sh` v1.4)
+## 12. Bootstrap de producción (`infra/gcp/bootstrap-gcp.sh` v1.5)
 
 ```bash
 infra/gcp/bootstrap-gcp.sh --project walisuma-bo-prod --ambiente production \
@@ -331,7 +327,7 @@ Novedades de la v1.3, probadas con el gcloud simulado (`tests/bootstrap-gcp.test
 - Concede los roles del §4.2 al grupo operador: `secretVersionAdder` solo sobre la clave de Odoo, nunca sobre los secretos HMAC. Solo acepta grupos (normaliza a minúsculas) y nunca concede owner, editor ni `secretAccessor`.
 - Consulta y crea el presupuesto con `--billing-project`, que la API de presupuestos exige con credenciales de usuario.
 - Sin `--si` y sin terminal, termina con un mensaje en lugar de quedarse esperando la confirmación.
-- El siguiente paso que imprime ya incluye `--ambiente prod --modo A`, que `setup-oidc-gcp.sh` exige, y solo en staging lleva `--sin-firebase`.
+- El siguiente paso que imprime ya incluye `--ambiente prod --modo A`, que `setup-oidc-gcp.sh` exige, y `--firebase hosting` en los dos ambientes.
 
 ## 13. Reversión
 

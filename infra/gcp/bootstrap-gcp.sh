@@ -2,7 +2,7 @@
 # ==============================================================================
 # bootstrap-gcp.sh — Infraestructura de walisuma.bo en un proyecto de GCP
 # ==============================================================================
-# Versión: 1.4 | Fecha: 2026-12-30
+# Versión: 1.5 | Fecha: 2026-12-30
 #
 # Complementa a setup-oidc-gcp.sh del estándar DevSecOps (que crea la federación
 # WIF y la SA de despliegue). Este script crea, de forma idempotente, lo que la
@@ -433,7 +433,7 @@ $(for p in "${SECRETOS_SERVICIO[@]}"; do printf '     %s\n' "$p"; done)
 
 == Siguiente paso: federación WIF y SA de despliegue (script del estándar):
    setup-oidc-gcp.sh --project ${PROYECTO} --owner AndresAlberdi --repo Walisuma-Site \\
-     --ambiente $([[ "$AMBIENTE" == "staging" ]] && echo staging || echo "prod --modo A") $([[ "$AMBIENTE" == "staging" ]] && echo "--sin-firebase ")\\
+     --ambiente $([[ "$AMBIENTE" == "staging" ]] && echo staging || echo "prod --modo A") --firebase hosting \\
      --sa-runtime ${SA_EMAIL} --secretos ${SECRETOS_LISTA%,}
 
    URL del servicio: ${URL}
