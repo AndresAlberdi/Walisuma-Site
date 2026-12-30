@@ -4,6 +4,7 @@
 |---|---|---|
 | 1.0 | 2026-12-15 | Versión inicial: proyectos, bootstrap, federación WIF, pipeline del estándar y dominio |
 | 1.1 | 2026-12-29 | Producción pasa a la organización y la facturación de Walisuma, con Firebase Hosting delante (`HOSTING-WALISUMA.md`) |
+| 1.2 | 2026-12-30 | Producción: producto de envío obligatorio, acceso público sin `allUsers` y `CLOUD_RUN_SECRETS` propia del Environment |
 
 Guía paso a paso para la cuenta del propietario. Los comandos se ejecutan en **Cloud Shell** (ya trae `gcloud`, `gh`, `git`, `openssl`), autenticado como el administrador del proyecto. Los pasos marcados con ⚠️ requieren una decisión.
 
@@ -92,7 +93,7 @@ Al final ofrece cargar los secretos de GitHub (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLO
 | Variable | `GCP_REGION` | `us-east1` |
 | Variable | `ARTIFACT_REGISTRY_REPO` | `apps` |
 | Variable | `CLOUD_RUN_SA_STAGING` / `CLOUD_RUN_SA_PROD` | `walisuma-site-run@<proyecto>.iam.gserviceaccount.com` |
-| Variable | `CLOUD_RUN_SECRETS` | Una línea por secreto, p. ej. `ORDER_TOKEN_SECRET=walisuma-order-token-secret:latest` (en producción, más `ODOO_API_KEY=walisuma-odoo-api-key:latest`) |
+| Variable | `CLOUD_RUN_SECRETS` | Una línea por secreto, p. ej. `ORDER_TOKEN_SECRET=walisuma-order-token-secret:latest` . La del repositorio es la de staging; producción lleva la suya en el **Environment `production`**, con `ODOO_API_KEY=walisuma-odoo-api-key:latest` y sin `PAYMENT_WEBHOOK_SECRET` hasta integrar el proveedor de pago |
 | Variable | `HEALTH_PATH` | `/health/` (con barra final: el sitio conserva las URL de WordPress) |
 | Variable | `NODE_VERSION` | `22` |
 
@@ -121,7 +122,7 @@ gcloud artifacts repositories describe apps --location us-east1 --project walisu
 
 ## 8. Producción ⚠️
 
-Requisitos: Odoo productivo con el catálogo cargado (`INTEGRACION-ODOO.md`), proveedor de QR integrado (`PAGOS-QR.md`) y Environment `production` en GitHub con revisores.
+Requisitos: Odoo productivo con el catálogo cargado (`INTEGRACION-ODOO.md`), proveedor de QR integrado (`PAGOS-QR.md`) y Environment `production` en GitHub con revisores (ya existe; faltan sus secretos y variables, `HOSTING-WALISUMA.md` §5).
 
 El proyecto, la organización, la facturación y el acceso del operador se definen en `HOSTING-WALISUMA.md` (§§ 1, 4 y 12):
 
@@ -129,10 +130,10 @@ El proyecto, la organización, la facturación y el acceso del operador se defin
 infra/gcp/bootstrap-gcp.sh --project walisuma-bo-prod --ambiente production \
   --organizacion <ID-ORG> --cuenta-facturacion <XXXXXX-XXXXXX-XXXXXX> --presupuesto 50 \
   --grupo-operadores operadores-walisuma@walisuma.bo \
-  --con-odoo --site-url https://walisuma.bo --min-instancias 1 --simular
+  --con-odoo --odoo-shipping-product-id <ID-ENVÍO> --site-url https://walisuma.bo --min-instancias 1 --simular
 ```
 
-`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). Después: `setup-oidc-gcp.sh --ambiente prod --modo A …` (sin `--sin-firebase`) y el pase con la skill `pase-a-produccion` (el tag `vX.Y.Z` lo crea Claude solo con el «sí» explícito de Andres, según `CLAUDE.md`).
+`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--odoo-shipping-product-id` es obligatorio (`INTEGRACION-ODOO.md`). El servicio se publica con `--no-invoker-iam-check`, sin `allUsers`. `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). Después: añadir Firebase al proyecto, `setup-oidc-gcp.sh --ambiente prod --modo A …` (sin `--sin-firebase`) y el pase con la skill `pase-a-produccion` (el tag `vX.Y.Z` lo crea Claude solo con el «sí» explícito de Andres, según `CLAUDE.md`).
 
 ## 9. Dominio walisuma.bo ⚠️
 

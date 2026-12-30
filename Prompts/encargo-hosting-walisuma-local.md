@@ -16,8 +16,9 @@ se rediscuten).
   proxies de confianza probados con dos clientes y con un `X-Forwarded-For`
   falsificado, `firebase.json` con cabeceras, y `.devsecops.yml` con el ID real
   del proyecto.
-- Excepción de `iam.allowedPolicyMemberDomains` en el proyecto de producción
-  (§4.4), hecha por el administrador de Walisuma.
+- `run.managed.requireInvokerIam` sin activar en el proyecto de producción
+  (§4.4), comprobado por el administrador de Walisuma.
+- Versión del estándar con `copiar_imagen` y `hosting_entrada` adoptada (§10).
 - Proveedor de pago real y Odoo real listos (relevo, §2).
 
 ## Pasos (cada uno con un botón de Andres; muestre antes el comando)
@@ -25,8 +26,9 @@ se rediscuten).
    por el administrador de Walisuma o con su cuenta. Muestre el plan.
 2. El mismo comando sin `--simular`. La clave de Odoo la teclea quien la tenga,
    sin eco. Nunca `--si` sin que Andres lo pida.
-3. `setup-oidc-gcp.sh --ambiente prod --modo A` (§5), **sin** `--sin-firebase`.
-   Cargue los valores en el Environment `production`, no en el repositorio.
+3. Firebase añadido al proyecto (§9, paso 3 bis) y después `setup-oidc-gcp.sh --ambiente prod --modo A` (§5), **sin** `--sin-firebase`.
+   Cargue cada valor donde indica el §5 del plan, con `CLOUD_RUN_SA_PROD` y
+   `CLOUD_RUN_SECRETS` en el Environment `production`.
    Después, retire `roles/firebaserules.admin` de `deploy-production@`.
 4. PAM, retiro del owner del creador y alertas (§4.1 y §4.2). Compruebe con los
    comandos de `docs/DESPLIEGUE-GCP.md` §7 (CR-01, CR-05, CR-08 y AR-02) y los
@@ -35,8 +37,8 @@ se rediscuten).
    editor permanente y ninguna clave de SA.
 5. Desde staging, con una cuenta de prueba del grupo operador, verifique que
    `update-traffic` funciona sin `actAs` (§4.3) e informe el resultado real.
-   Verifique también lo pendiente del §4.4 (`allowedPolicyMembers`, principales
-   WIF y `resourceLocations`).
+   Verifique también lo pendiente del §4.4 (principales WIF y
+   `resourceLocations`).
 6. Pase a producción solo con `/pase-a-produccion` y el «sí» de Andres.
 7. Dominio (§9, pasos 7 y 8): TTL a 300 s el día anterior y, en la ventana
    acordada, los registros que muestre Firebase Hosting.
