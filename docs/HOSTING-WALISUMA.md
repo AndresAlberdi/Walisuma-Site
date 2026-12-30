@@ -82,7 +82,7 @@ Lo concede `bootstrap-gcp.sh --grupo-operadores` y **solo acepta grupos**, nunca
 | `roles/monitoring.viewer` | Proyecto | Métricas y alertas |
 | `roles/secretmanager.secretVersionAdder` | Solo `walisuma-odoo-api-key` y, cuando existan, las credenciales del proveedor de pago | Rotar credenciales de terceros sin leer el valor vigente |
 
-- **Los secretos HMAC no son escribibles por el operador** (`walisuma-order-token-secret`, `walisuma-revalidate-secret`), y tampoco el del webhook de pago (`walisuma-payment-webhook-secret`), aunque su valor venga del proveedor (§7). Quien agrega una versión conoce el valor, y con él podría fabricar tokens de cualquier pedido (que exponen el nombre del cliente) o firmar un webhook de «pagado». Los rota Walisuma, con PAM o volviendo a correr el bootstrap.
+- **Los secretos HMAC no son escribibles por el operador** (`walisuma-order-token-secret`, `walisuma-revalidate-secret`), y tampoco el del webhook de pago (`walisuma-payment-webhook-secret`), aunque su valor venga del proveedor (§7). Quien agrega una versión conoce el valor, y con él podría fabricar tokens de cualquier pedido (que exponen el nombre del cliente) o firmar un webhook de «pagado». Los rota Walisuma, con PAM: agrega una versión (`DESPLIEGUE-GCP.md` §10) y despliega de nuevo. El bootstrap **no** rota secretos vigentes.
 - El grupo lo crea Walisuma en su Google Workspace y le agrega como miembros las cuentas de NovuChat. Hay que permitir **miembros externos** en el grupo **(verificar)** en la consola de administración.
 - **Solo Walisuma es *owner* y *manager* del grupo.** NovuChat no puede agregar miembros.
 - NovuChat se compromete por escrito a exigir la verificación en dos pasos en su dominio, porque Walisuma no puede imponerla a cuentas externas.
@@ -94,8 +94,8 @@ Lo concede `bootstrap-gcp.sh --grupo-operadores` y **solo acepta grupos**, nunca
 
 - **Sin `actAs` sobre la SA de runtime.** Según la referencia de roles de Cloud Run (consultada el 2026-12-29), desplegar una revisión exige `iam.serviceAccounts.actAs` sobre la identidad del servicio, y el operador no lo tiene. Por eso solo el pipeline crea revisiones. Que `update-traffic` (volver a una revisión anterior) no exija `actAs` está **(por verificar)** en staging con una cuenta de prueba antes del pase.
 - **`run.admin` incluye `run.services.setIamPolicy`.** El operador podría cambiar quién invoca el servicio. El sitio ya es público (`acceso: publico`), así que el riesgo es de disponibilidad (volver a activar la comprobación de IAM con `--invoker-iam-check`, y el sitio respondería 403) y no de exposición. Lo registran los Admin Activity logs, que son gratuitos y siempre están activos.
-- La SA de runtime no tiene roles de proyecto. Aunque alguien obtuviera `actAs`, no escalaría a nada más que leer los cuatro secretos.
-- `run.admin` también permite `services.delete`. Lo detecta la alerta del §4.2 y lo revierte el pipeline con un nuevo despliegue del último tag. Las variables y los secretos del servicio se restauran volviendo a correr el bootstrap.
+- La SA de runtime no tiene roles de proyecto. Aunque alguien obtuviera `actAs`, no escalaría a nada más que leer sus secretos (§7).
+- `run.admin` también permite `services.delete`. Lo detecta la alerta del §4.2 y lo revierte el pipeline con un nuevo despliegue del último tag. Las variables y los secretos del servicio se restauran volviendo a correr el bootstrap, salvo la configuración del proveedor de pago, que se repone a mano (§7).
 
 ### 4.4 Políticas de organización
 
@@ -106,7 +106,7 @@ Según «Secure by default organizations» (docs.cloud.google.com, consultado el
 | `iam.managed.disableServiceAccountKeyCreation` / `iam.disableServiceAccountKeyUpload` | Mantener (la segunda, añadirla) | GCP-03: el estándar usa WIF, sin claves |
 | `iam.automaticIamGrantsForDefaultServiceAccounts` | Mantener | GCP-04 |
 | `iam.allowedPolicyMemberDomains` | **Mantener, sin excepción.** El bootstrap publica el servicio con `--no-invoker-iam-check`, no con `allUsers` | Esta política impide dar roles a `allUsers`. Google recomienda desactivar la comprobación de IAM del invocador en ese caso («Allowing public (unauthenticated) access», docs.cloud.google.com/run, consultado el 2026-12-30). El sitio queda igual de público y la organización conserva su política. **Verificar** que no bloquee los principales WIF (`principal://…`) |
-| `run.managed.requireInvokerIam` | Comprobar que **no** esté activa en el proyecto (por omisión no lo está) | Si lo está, impide `--no-invoker-iam-check` y el bootstrap falla al crear el servicio |
+| `run.managed.requireInvokerIam` | **Propuesta:** activarla en la organización y dejarla sin aplicar **solo** en el proyecto de producción, antes del bootstrap. Ese proyecto no aloja servicios privados. Por omisión no está activa | `iam.allowedPolicyMemberDomains` no controla `--no-invoker-iam-check`: sin esta política, quien tenga `run.admin` en otro proyecto de Walisuma podría publicar un servicio privado. Si se aplicara también en producción, el bootstrap fallaría al publicar el sitio |
 | `essentialcontacts.managed.allowedContactDomains` | Mantener; los contactos esenciales son de `walisuma.bo` | — |
 | `compute.skipDefaultNetworkCreation` | Añadir | El servicio no usa VPC |
 | `gcp.resourceLocations` → `in:us-locations` | Aplicar **después** del bootstrap, y **verificar** antes su efecto en los secretos con replicación automática y en Firebase Hosting | Podría impedir crear los secretos (`--replication-policy=automatic`) |
@@ -127,7 +127,7 @@ En el proyecto de producción, con `gh` autenticado como titular del repositorio
 - **Sin `--sin-firebase`**: la SA `deploy-production@` necesita `roles/firebasehosting.admin` para publicar `firebase.json` (D5). El script también concede `roles/firebaserules.admin` y `roles/serviceusage.apiKeysViewer` (`setup-oidc-gcp.sh` 2.6). El sitio no usa Firestore ni Storage, así que `firebaserules.admin` sobra: se retira después del setup, como reducción de permisos anotada en el acta, y se pide a SeguridadGeneral una opción para no concederlo (§10).
 - La condición del provider compara los identificadores inmutables del owner y del repositorio, y exige un tag `v*` estable y `environment == 'production'` (02-identidad-federada-oidc.md §1.2). El binding es para los dos `sub` exactos del Environment, nunca el `principalSet` por repositorio.
 - El proyecto de producción es exclusivo: un pool, un provider y un repositorio.
-- Los valores van así (`setup-oidc-gcp.sh` 2.6): `GCP_WIF_PROVIDER` y `GCP_SA_DEPLOY_PROD` como secretos del **Environment `production`**; `GCP_WIF_PROVIDER_PROD` (secreto) y `GCP_PROJECT_ID_PROD` (variable) en el **repositorio**, para la prueba de identidad negativa. El `GCP_WIF_PROVIDER` del repositorio es el de staging y no se toca.
+- Los valores van así (`setup-oidc-gcp.sh` 2.6): `GCP_WIF_PROVIDER` y `GCP_SA_DEPLOY_PROD` como secretos del **Environment `production`**; `GCP_WIF_PROVIDER_PROD` (secreto) y `GCP_PROJECT_ID_PROD` (variable) en el **repositorio**, para la prueba de identidad negativa (su workflow se adopta en la fase 1). El `GCP_WIF_PROVIDER` del repositorio es el de staging y no se toca.
 
 ### Environment `production` en GitHub (prerrequisito de cualquier tag)
 
@@ -220,12 +220,13 @@ Rechazar por `Host` no sirve como control: Firebase probablemente reenvía con e
 
 | Secreto | Origen | Quién lo escribe |
 |---|---|---|
-| `walisuma-order-token-secret`, `walisuma-revalidate-secret` | Aleatorios de 48 bytes que genera el bootstrap. Nadie los ve | El bootstrap, y solo Walisuma para rotarlos (§4.2) |
+| `walisuma-order-token-secret`, `walisuma-revalidate-secret` | Aleatorios de 48 bytes que genera el bootstrap. Nadie los ve | El bootstrap, y solo Walisuma para rotarlos, a mano (§4.2) |
 | `walisuma-odoo-api-key` | La clave API del Odoo de Walisuma, leída sin eco | El administrador de Walisuma al correr el bootstrap, o NovuChat después con `secretVersionAdder` |
 | `walisuma-payment-webhook-secret` | **El proveedor de pago**, no el bootstrap: con ManejoQRSimple debe ser igual a su `CONSUMIDOR_AVISO_SECRETO_<ID>` (PR 31). Un valor aleatorio haría fallar la firma de todos los avisos | Walisuma, al integrar el proveedor (§4.2) |
 | Secreto del desafío anti-bot (D6) | El proveedor del desafío | Walisuma o NovuChat, cuando la fase 1 defina su nombre |
 | Credenciales del proveedor de pago (frentes 1 y 2) | Libélula o BISA | Igual que la anterior, cuando esos frentes definan los nombres |
 
+- **Alta del secreto del webhook**, al integrar el proveedor de pago: Walisuma lo crea leyendo el valor sin eco; se da `secretAccessor` solo sobre ese secreto a `walisuma-site-run@` y a `deploy-production@` (`--secretos` de `setup-oidc-gcp.sh`), y se agrega su línea a `CLOUD_RUN_SECRETS` del Environment `production`. Hasta entonces la aplicación falla cerrada: sin un proveedor real rechaza la configuración de producción y no atiende avisos.
 - Los secretos **no se copian** desde el proyecto de staging de NovuChat. Producción genera los suyos.
 - Recomendado (GCP-06): habilitar los Data Access logs `DATA_READ` de Secret Manager en producción (03-hardening-por-nube.md §1.1).
 - El inventario de secretos y accesos (checklist 05, SEC-01) registra quién puede escribir cada secreto.
@@ -238,7 +239,7 @@ Tarifas oficiales consultadas el 2026-12-29 (las cifras en USD son de las págin
 |---|---|---|---|
 | Cloud Run, instancia mínima inactiva | CPU inactiva USD 0,0000025/vCPU-s; memoria inactiva USD 0,0000025/GiB-s (cloud.google.com/run/pricing, Tier 1, facturación por solicitud) | 1 vCPU + 0,5 GiB × 2.628.000 s | ≈ 9,86 |
 | Cloud Run, uso activo | USD 0,000024/vCPU-s; USD 0,0000025/GiB-s; USD 0,40 por millón de solicitudes. Nivel gratuito: 180.000 vCPU-s, 360.000 GiB-s y 2 M de solicitudes | Tráfico de una tienda pequeña, dentro del nivel gratuito | 0 – 2 |
-| Secret Manager | USD 0,06 por versión activa al mes; gratis 6 versiones y 10.000 accesos (cloud.google.com/secret-manager/pricing) | 4 a 6 secretos | 0 – 0,36 |
+| Secret Manager | USD 0,06 por versión activa al mes; gratis 6 versiones y 10.000 accesos (cloud.google.com/secret-manager/pricing) | 3 a 6 secretos | 0 – 0,36 |
 | Artifact Registry | ≈ USD 0,10/GiB-mes; gratis 0,5 GiB (cloud.google.com/artifact-registry/pricing) | 30 versiones de unos 0,2 GiB **(verificar el tamaño real)** | ≈ 0,5 – 0,6 |
 | Firebase Hosting | Almacenamiento gratis hasta 10 GB, luego USD 0,026/GB; transferencia gratis hasta 10 GB/mes, luego USD 0,15/GB (firebase.google.com/docs/hosting/usage-quotas-pricing) | 10–20 GB de transferencia, con fotos WebP | 0 – 1,5 |
 | Salida de Cloud Run hacia Firebase | **(verificar)** en la tarifa de red de Cloud Run | — | por verificar |
@@ -257,8 +258,8 @@ Tarifas oficiales consultadas el 2026-12-29 (las cifras en USD son de las págin
 | Fase | Paso | Quién | Botón |
 |---|---|---|---|
 | 0 | Checklist del cliente (§11) entregado | Walisuma | — |
-| 1 | PR (o PR por frente): D6 completo y `TRUSTED_PROXY_HOPS` con sus pruebas (§6.3), `firebase.json` con cabeceras y componente o paso de Firebase en el pipeline (con revisión de seguridad), y `.devsecops.yml` con el ID real del proyecto | Sesión del sitio, coordinada por la Principal | Fusión |
-| 1 bis | Comprobar que `run.managed.requireInvokerIam` no esté activa en el proyecto (§4.4). Ya no hace falta una excepción de `iam.allowedPolicyMemberDomains` | Administrador de Walisuma | — |
+| 1 | PR (o PR por frente): D6 completo y `TRUSTED_PROXY_HOPS` con sus pruebas (§6.3), `firebase.json` con cabeceras, y `.devsecops.yml` con el ID real del proyecto, `copiar_imagen` y `hosting_entrada` (§10), con la versión del estándar que los publique y revisión de seguridad. También `probar-identidad-negativa.yml` del estándar, que hoy no está en el repositorio y debe pasar antes del primer tag | Sesión del sitio, coordinada por la Principal | Fusión |
+| 1 bis | `run.managed.requireInvokerIam`: activarla en la organización y dejarla sin aplicar en el proyecto de producción (§4.4). Ya no hace falta una excepción de `iam.allowedPolicyMemberDomains` | Administrador de Walisuma | Sí (política) |
 | 2 | `bootstrap-gcp.sh --ambiente production --simular` (§12) y revisión del plan | Administrador de Walisuma (con Andres) | — |
 | 3 | `bootstrap-gcp.sh` aplicado | Administrador de Walisuma | Sí |
 | 3 bis | Añadir Firebase al proyecto (§5) | Administrador de Walisuma | Sí |
@@ -266,7 +267,7 @@ Tarifas oficiales consultadas el 2026-12-29 (las cifras en USD son de las págin
 | 4 bis | PAM (§4.1), retiro del owner del creador, alertas del §4.2 y verificación de GCP-02 con la herencia incluida | Administrador de Walisuma | Sí (IAM) |
 | 5 | Environment `production`: ya existe con revisor; cargar `CLOUD_RUN_SA_PROD` y `CLOUD_RUN_SECRETS` (§5) | Andres o su sesión local | Sí |
 | 6 | Pase (`/pase-a-produccion`): acta, tag `vX.Y.Z` y aprobación del Environment | Andres | Sí (producción) |
-| 7 | Firebase Hosting: primera publicación de la entrada (por el pipeline, §10, punto 7) y comprobar que la reescritura llega al servicio con `--no-invoker-iam-check`, y que el ajuste sigue tras otro despliegue, en `walisuma-bo-prod.web.app` | Pipeline o administrador | Sí |
+| 7 | Firebase Hosting: primera publicación de la entrada (por el pipeline, §10, punto 7) y comprobar que la reescritura llega al servicio con `--no-invoker-iam-check`, y que el ajuste sigue tras otro despliegue, en `walisuma-bo-prod.web.app` | Pipeline | Sí |
 | 8 | Dominio (solo con D6 en producción y verificado): TTL a 300 s un día antes; agregar `walisuma.bo` y `www` en Firebase Hosting; cargar los TXT y A del asistente; esperar el certificado | Walisuma (DNS) y Andres | Sí |
 | 9 | Search Console: enviar `https://walisuma.bo/sitemap.xml` | Walisuma | — |
 | 10 | Fase 2 (D2): staging en `walisuma-bo-staging`, WIF de staging, variables, y apagado y borrado de `walisuma-site-staging` y del proyecto `walisuma-site` de NovuChat | Andres | Sí, en cada paso |

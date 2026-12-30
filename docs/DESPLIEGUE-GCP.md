@@ -86,6 +86,8 @@ Al final ofrece cargar los secretos de GitHub (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLO
 
 *Repositorio → Settings → Secrets and variables → Actions.*
 
+> ⚠️ La tabla vale para staging. Los valores de **producción** (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLOY_PROD`, `CLOUD_RUN_SA_PROD` y `CLOUD_RUN_SECRETS`) van en el **Environment `production`**, según `HOSTING-WALISUMA.md` §5. No sobrescriba el `GCP_WIF_PROVIDER` del repositorio: es el de staging.
+
 | Tipo | Nombre | Valor |
 |---|---|---|
 | Secreto | `GCP_WIF_PROVIDER` | Lo imprime `setup-oidc-gcp.sh` |
@@ -93,7 +95,7 @@ Al final ofrece cargar los secretos de GitHub (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLO
 | Variable | `GCP_REGION` | `us-east1` |
 | Variable | `ARTIFACT_REGISTRY_REPO` | `apps` |
 | Variable | `CLOUD_RUN_SA_STAGING` / `CLOUD_RUN_SA_PROD` | `walisuma-site-run@<proyecto>.iam.gserviceaccount.com` |
-| Variable | `CLOUD_RUN_SECRETS` | Una línea por secreto, p. ej. `ORDER_TOKEN_SECRET=walisuma-order-token-secret:latest` . La del repositorio es la de staging; producción lleva la suya en el **Environment `production`**, con `ODOO_API_KEY=walisuma-odoo-api-key:latest` y sin `PAYMENT_WEBHOOK_SECRET` hasta integrar el proveedor de pago |
+| Variable | `CLOUD_RUN_SECRETS` | Una línea por secreto, p. ej. `ORDER_TOKEN_SECRET=walisuma-order-token-secret:latest`. La del repositorio es la de staging; producción lleva la suya en el **Environment `production`**, con `ODOO_API_KEY=walisuma-odoo-api-key:latest` y sin `PAYMENT_WEBHOOK_SECRET` hasta integrar el proveedor de pago |
 | Variable | `HEALTH_PATH` | `/health/` (con barra final: el sitio conserva las URL de WordPress) |
 | Variable | `NODE_VERSION` | `22` |
 

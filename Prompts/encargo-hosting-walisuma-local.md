@@ -16,7 +16,7 @@ se rediscuten).
   proxies de confianza probados con dos clientes y con un `X-Forwarded-For`
   falsificado, `firebase.json` con cabeceras, y `.devsecops.yml` con el ID real
   del proyecto.
-- `run.managed.requireInvokerIam` sin activar en el proyecto de producción
+- `run.managed.requireInvokerIam` sin aplicar en el proyecto de producción
   (§4.4), comprobado por el administrador de Walisuma.
 - Versión del estándar con `copiar_imagen` y `hosting_entrada` adoptada (§10).
 - Proveedor de pago real y Odoo real listos (relevo, §2).
