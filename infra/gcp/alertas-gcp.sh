@@ -277,11 +277,12 @@ P = {
     "**Qué hacer**\n\n"
     "1. Abra el pedido en Odoo. Busque en el proveedor de pago la transacción de este correo y las que el sitio anotó en el pedido («QR emitido» o «Cobro con tarjeta emitido»). "
     "No use las que estén en «Notas del cliente»: las escribe el comprador.\n"
-    "2. Compruebe que cada una sea de este pedido y por el monto que se le cobró. Si algo no coincide, no confirme el pedido.\n"
-    "3. **Pagada o en revisión: hay dinero.** Si el pedido no tiene otro pago, confírmelo y anule los cobros que sigan abiertos. Si ya tiene otro pago, o no lo va a entregar, devuelva el que sobra. "
+    "2. Compruebe que cada una sea de este pedido y que el monto recibido sea el que se le cobró. Si algo no coincide, no confirme el pedido.\n"
+    "3. **Pagada: hay dinero.** Si el pedido no tiene otro pago, confírmelo y anule los cobros que sigan abiertos; si alguno no se puede anular, avise al cliente que no lo pague. Si ya tiene otro pago, o no lo va a entregar, devuelva el que sobra. "
     "Antes de devolver, vea en el pedido si ya se devolvió, y anote la devolución.\n"
-    "4. **Vencida o pendiente: todavía no se sabe.** Un pago tardío puede no figurar. Búsquelo en el extracto del banco antes de cerrar el caso.\n"
-    "5. **Anulada o rechazada, o sin pago en el extracto:** no hay dinero que aplicar. Si el cliente aún quiere comprar, no le cobre por otro medio mientras un cobro anterior siga abierto.\n\n"
+    "4. **En revisión: puede haber dinero.** Resuélvala primero en el proveedor de pago; no confirme ni devuelva antes.\n"
+    "5. **Vencida o pendiente: todavía no se sabe.** Un pago tardío puede no figurar. Antes de cerrar el caso, búsquelo en el extracto del banco o, si fue con tarjeta, en el panel de la pasarela.\n"
+    "6. **Anulada o rechazada, o sin pago tampoco ahí:** no hay dinero que aplicar. Si el cliente aún quiere comprar, no le cobre por otro medio mientras un cobro anterior siga abierto.\n\n"
     "**Puede haber más pedidos:** se avisa como máximo una vez por hora y el correo muestra uno solo. Pida al equipo técnico la lista completa: "
     "están en el Explorador de registros de Google Cloud, como `cobro_por_verificar`.",
     registro("cobro_por_verificar"), "3600s"),
