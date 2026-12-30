@@ -123,10 +123,10 @@ describe("bootstrap-gcp.sh: existencia de recursos", () => {
     expect(r.con("run deploy")).toHaveLength(0);
   });
 
-  it("en staging el siguiente paso de WIF lleva --sin-firebase y no --modo", () => {
+  it("en staging el siguiente paso de WIF lleva --firebase hosting y no --modo", () => {
     const r = correr();
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("--ambiente staging --sin-firebase");
+    expect(r.stdout).toContain("--ambiente staging --firebase hosting");
     expect(r.stdout).not.toContain("--modo");
   });
 
@@ -445,7 +445,7 @@ describe("bootstrap-gcp.sh: producción en la cuenta del titular", () => {
     expect(r.stdout).toContain("[simulación] gcloud billing budgets create");
     expect(r.stdout).toContain("[simulación] gcloud projects add-iam-policy-binding");
     expect(r.stdout).toContain("--ambiente prod --modo A");
-    expect(r.stdout).not.toContain("--sin-firebase");
+    expect(r.stdout).toContain("--ambiente prod --modo A --firebase hosting");
     expect(r.stdout).toContain("No se pudieron consultar los presupuestos");
     expect(r.llamadas.join("\n")).not.toMatch(/ (create|add|update|deploy|enable|set-)|add-iam-policy-binding/);
     expect(r.con("stdin ")).toHaveLength(0);

@@ -5,6 +5,7 @@
 | 1.0 | 2026-12-15 | Versión inicial: proyectos, bootstrap, federación WIF, pipeline del estándar y dominio |
 | 1.1 | 2026-12-29 | Producción pasa a la organización y la facturación de Walisuma, con Firebase Hosting delante (`HOSTING-WALISUMA.md`) |
 | 1.2 | 2026-12-30 | Producción: producto de envío obligatorio, acceso público sin `allUsers` y `CLOUD_RUN_SECRETS` propia del Environment |
+| 1.3 | 2026-12-30 | Firebase Hosting delante de staging: rol necesario (§5) |
 
 Guía paso a paso para la cuenta del propietario. Los comandos se ejecutan en **Cloud Shell** (ya trae `gcloud`, `gh`, `git`, `openssl`), autenticado como el administrador del proyecto. Los pasos marcados con ⚠️ requieren una decisión.
 
@@ -75,12 +76,14 @@ Con el comando que imprimió el paso anterior (script del estándar):
 
 ```bash
 ~/seguridadgeneral/03-scripts/setup-oidc-gcp.sh --project walisuma-site-staging \
-  --owner AndresAlberdi --repo Walisuma-Site --ambiente staging --sin-firebase \
+  --owner AndresAlberdi --repo Walisuma-Site --ambiente staging --firebase hosting \
   --sa-runtime walisuma-site-run@walisuma-site-staging.iam.gserviceaccount.com \
   --secretos walisuma-order-token-secret,walisuma-payment-webhook-secret,walisuma-revalidate-secret
 ```
 
 Al final ofrece cargar los secretos de GitHub (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLOY_STAGING`).
+
+> ℹ️ **Firebase Hosting delante de staging:** `.devsecops.yml` declara `hosting_entrada`, así que `deploy-staging@` necesita además `roles/firebasehosting.admin`: lo concede `--firebase hosting` (`setup-oidc-gcp.sh` 2.7 o posterior), con Firebase ya añadido al proyecto. Orden y reversión en `HOSTING-WALISUMA.md` §10, «Activación en staging».
 
 ## 6. Variables y secretos de GitHub
 

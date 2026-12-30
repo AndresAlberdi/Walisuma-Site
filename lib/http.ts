@@ -39,14 +39,15 @@ export async function leerTexto(req: Request, maxBytes = 65_536): Promise<string
 /**
  * Defensa CSRF complementaria: las API de navegador solo aceptan solicitudes del mismo
  * origen (las cabeceras JSON ya fuerzan preflight CORS en solicitudes entre sitios).
+ * No usa X-Forwarded-Host, que cualquiera puede enviar: detrás de un proxy que cambia Host
+ * (Firebase Hosting), el dominio público debe ser el de SITE_URL.
  */
 export function mismoOrigen(req: Request): boolean {
   const origen = req.headers.get("origin");
   if (!origen) return req.headers.get("sec-fetch-site") !== "cross-site";
   try {
     const o = new URL(origen);
-    const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-    return o.host === host || o.origin === new URL(getConfig().SITE_URL).origin;
+    return o.host === req.headers.get("host") || o.origin === new URL(getConfig().SITE_URL).origin;
   } catch {
     return false;
   }
