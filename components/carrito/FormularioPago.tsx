@@ -6,6 +6,7 @@ import { useState } from "react";
 import { formatoBob, formatoUsd, usdABob } from "@/lib/currency";
 import { useCarrito } from "./useCarrito";
 import { useCotizacion } from "./useCotizacion";
+import { rutaPedido } from "@/lib/pedido-token";
 
 export const claveQr = (ref: string) => `walisuma.qr.${ref}`;
 
@@ -58,7 +59,7 @@ export function FormularioPago() {
       }
       sessionStorage.setItem(claveQr(j.ref), JSON.stringify(j.qr));
       vaciar();
-      router.push(`/pago/pedido/${encodeURIComponent(j.ref)}/?t=${encodeURIComponent(j.token)}`);
+      router.push(rutaPedido(j.ref, j.token));
     } catch (err) {
       setFallo((err as Error).message);
       setEnviando(false);
