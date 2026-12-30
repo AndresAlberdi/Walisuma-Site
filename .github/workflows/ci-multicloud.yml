@@ -1,6 +1,6 @@
 # =============================================================================
 # ci-multicloud.yml — Pipeline dirigido por el manifiesto .devsecops.yml
-# Versión: 2.33 | Fecha: 2026-12-30
+# Versión: 2.35 | Fecha: 2026-12-30
 # -----------------------------------------------------------------------------
 # Para monorepos o proyectos con varios componentes en distintas nubes
 # (p. ej. web en Firebase + api en Cloud Run + infra en OCI). Lee el manifiesto
@@ -81,6 +81,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # Debe coincidir con config/herramientas-node/firebase-tools/package.json.
   FIREBASE_TOOLS_VERSION: '15.28.1'
 
 jobs:
@@ -388,6 +389,46 @@ jobs:
           node-version: ${{ vars.NODE_VERSION || '22' }}
           cache: ${{ steps.pm.outputs.pm }}
           cache-dependency-path: ${{ matrix.componente.ruta }}/${{ steps.pm.outputs.lock }}
+      - name: Detectar test:rules (node)
+        id: reglas
+        if: matrix.componente.stack == 'node'
+        run: |
+          if [[ -f package.json ]] && jq -e '.scripts["test:rules"]' package.json >/dev/null; then
+            echo "hay=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hay=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Instalar firebase-tools (lockfile del estándar, sin scripts)
+        if: matrix.componente.stack == 'node' && steps.reglas.outputs.hay == 'true'
+        run: |
+          set -euo pipefail
+          # Fijado por integridad (lockfile del estándar) y sin scripts de instalación, ANTES
+          # de cualquier credencial de nube. Ver 02-pipelines/README.md §8.2.
+          fuente="$GITHUB_WORKSPACE/.github/herramientas-node"
+          for f in firebase-tools.json firebase-tools.lock.json; do
+            if [[ ! -f "$fuente/$f" ]]; then
+              echo "::error::Falta .github/herramientas-node/$f (firebase-tools fijado con lockfile). Ejecute bootstrap-repo.sh para copiarlo desde 02-pipelines/config/herramientas-node/firebase-tools/."
+              exit 1
+            fi
+          done
+          fijada="$(jq -r '.dependencies["firebase-tools"] // ""' "$fuente/firebase-tools.json")"
+          if [[ "$fijada" != "$FIREBASE_TOOLS_VERSION" ]]; then
+            echo "::error::.github/herramientas-node/firebase-tools.json fija firebase-tools «${fijada}» y este workflow espera ${FIREBASE_TOOLS_VERSION}: copie juntos el workflow y .github/herramientas-node/ del estándar."
+            exit 1
+          fi
+          base="$RUNNER_TEMP/herramientas-node"
+          rm -rf "$base/firebase-tools"
+          mkdir -p "$base/firebase-tools" "$base/bin"
+          cp "$fuente/firebase-tools.json" "$base/firebase-tools/package.json"
+          cp "$fuente/firebase-tools.lock.json" "$base/firebase-tools/package-lock.json"
+          npm ci --prefix "$base/firebase-tools" --ignore-scripts --no-audit --no-fund --cache "$base/cache" --loglevel=error
+          ln -sf "$base/firebase-tools/node_modules/.bin/firebase" "$base/bin/firebase"
+          instalada="$("$base/bin/firebase" --version)"
+          if [[ "$instalada" != "$FIREBASE_TOOLS_VERSION" ]]; then
+            echo "::error::firebase --version dice «${instalada}» y se esperaba ${FIREBASE_TOOLS_VERSION}."
+            exit 1
+          fi
+          echo "$base/bin" >> "$GITHUB_PATH"
       - name: Lint + pruebas (node)
         if: matrix.componente.stack == 'node'
         env:
@@ -403,7 +444,7 @@ jobs:
             (( $(echo "$pct < $COVERAGE_MIN" | bc -l) )) && { echo "::error::Cobertura insuficiente"; exit 1; }
           fi
           if jq -e '.scripts["test:rules"]' package.json >/dev/null; then
-            npx --yes "firebase-tools@${FIREBASE_TOOLS_VERSION}" emulators:exec --only firestore \
+            firebase emulators:exec --only firestore \
               --project demo-pruebas "npm run test:rules"
           fi
 
@@ -800,6 +841,45 @@ jobs:
           name: build-${{ matrix.componente.nombre }}
           path: salida
 
+      - name: Node.js (firebase-tools)
+        if: matrix.componente.proveedor == 'firebase' || (matrix.componente.proveedor == 'cloudrun' && matrix.componente.hosting_entrada == true)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ vars.NODE_VERSION || '22' }}
+          package-manager-cache: false
+
+      - name: Instalar firebase-tools (lockfile del estándar, sin scripts)
+        if: matrix.componente.proveedor == 'firebase' || (matrix.componente.proveedor == 'cloudrun' && matrix.componente.hosting_entrada == true)
+        run: |
+          set -euo pipefail
+          # Fijado por integridad (lockfile del estándar) y sin scripts de instalación, ANTES
+          # de cualquier credencial de nube. Ver 02-pipelines/README.md §8.2.
+          fuente="$GITHUB_WORKSPACE/.github/herramientas-node"
+          for f in firebase-tools.json firebase-tools.lock.json; do
+            if [[ ! -f "$fuente/$f" ]]; then
+              echo "::error::Falta .github/herramientas-node/$f (firebase-tools fijado con lockfile). Ejecute bootstrap-repo.sh para copiarlo desde 02-pipelines/config/herramientas-node/firebase-tools/."
+              exit 1
+            fi
+          done
+          fijada="$(jq -r '.dependencies["firebase-tools"] // ""' "$fuente/firebase-tools.json")"
+          if [[ "$fijada" != "$FIREBASE_TOOLS_VERSION" ]]; then
+            echo "::error::.github/herramientas-node/firebase-tools.json fija firebase-tools «${fijada}» y este workflow espera ${FIREBASE_TOOLS_VERSION}: copie juntos el workflow y .github/herramientas-node/ del estándar."
+            exit 1
+          fi
+          base="$RUNNER_TEMP/herramientas-node"
+          rm -rf "$base/firebase-tools"
+          mkdir -p "$base/firebase-tools" "$base/bin"
+          cp "$fuente/firebase-tools.json" "$base/firebase-tools/package.json"
+          cp "$fuente/firebase-tools.lock.json" "$base/firebase-tools/package-lock.json"
+          npm ci --prefix "$base/firebase-tools" --ignore-scripts --no-audit --no-fund --cache "$base/cache" --loglevel=error
+          ln -sf "$base/firebase-tools/node_modules/.bin/firebase" "$base/bin/firebase"
+          instalada="$("$base/bin/firebase" --version)"
+          if [[ "$instalada" != "$FIREBASE_TOOLS_VERSION" ]]; then
+            echo "::error::firebase --version dice «${instalada}» y se esperaba ${FIREBASE_TOOLS_VERSION}."
+            exit 1
+          fi
+          echo "$base/bin" >> "$GITHUB_PATH"
+
       # ---- GCP (firebase | cloudrun) -----------------------------------------
       - name: Autenticar en GCP (WIF)
         if: matrix.componente.proveedor == 'firebase' || matrix.componente.proveedor == 'cloudrun'
@@ -822,7 +902,6 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf dist && cp -r "$GITHUB_WORKSPACE/salida/dist" dist
-          npm i -g "firebase-tools@${FIREBASE_TOOLS_VERSION}"
           # D7: antes de CADA deploy a live se clona el contenido en vivo al
           # canal "previa"; el rollback es clonar de vuelta previa → live.
           firebase hosting:channel:create previa --project "$PROYECTO" --expires 30d --non-interactive >/dev/null 2>&1 || true
@@ -942,8 +1021,10 @@ jobs:
           SITE: ${{ matrix.componente.staging.site || matrix.componente.staging.proyecto }}
         run: |
           set -euo pipefail
+          hosting_deploy=0
           if [[ "$AMBIENTE" == "production" ]]; then
-            trap 'rc=$?; [[ "$rc" -eq 0 ]] || echo "::error::Cloud Run quedó en la revisión nueva; Hosting sigue en la versión anterior. Rollback de Hosting: firebase hosting:clone $SITE:previa $SITE:live"; exit "$rc"' EXIT
+            # Antes de `firebase deploy` Hosting no cambió; desde que empieza puede haber publicado.
+            trap 'rc=$?; if [[ "$rc" -ne 0 ]]; then if [[ "$hosting_deploy" -eq 0 ]]; then echo "::error::Cloud Run quedó en la revisión nueva; Hosting sigue en la versión anterior (el fallo fue antes de firebase deploy)."; else echo "::error::Cloud Run quedó en la revisión nueva y firebase deploy ya corrió: Hosting pudo quedar publicado. Revise la versión en vivo; rollback de Hosting: firebase hosting:clone $SITE:previa $SITE:live"; fi; fi; exit "$rc"' EXIT
           fi
           # Falla cerrado: firebase.json solo puede apuntar al servicio recién desplegado.
           python3 -I - <<'PY'
@@ -1028,7 +1109,6 @@ jobs:
                   or git("status", "--porcelain")):
               fallar("todo archivo dentro de hosting.public debe estar versionado y sin cambios")
           PY
-          npm i -g "firebase-tools@${FIREBASE_TOOLS_VERSION}"
           # pinTags viene activado en firebase-tools y crea etiquetas de tráfico en Cloud Run.
           firebase experiments:disable pintags
           # D7: copia de la versión en vivo al canal "previa" antes del deploy
@@ -1036,6 +1116,7 @@ jobs:
           firebase hosting:clone "$SITE:live" "$SITE:previa" --project "$PROYECTO" || echo "::warning::Sin copia previa"
           # `--only hosting` literal: vars.FIREBASE_DEPLOY_ONLY no se aplica a este paso.
           rc=0
+          hosting_deploy=1
           firebase deploy --only hosting --project "$PROYECTO" --non-interactive \
             --message "$AMBIENTE ${GITHUB_SHA::7}" 2>&1 \
             | tee "$RUNNER_TEMP/hosting.log" || rc=$?
@@ -1260,6 +1341,45 @@ jobs:
           name: build-${{ matrix.componente.nombre }}
           path: salida
 
+      - name: Node.js (firebase-tools)
+        if: matrix.componente.proveedor == 'firebase' || (matrix.componente.proveedor == 'cloudrun' && matrix.componente.hosting_entrada == true)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ vars.NODE_VERSION || '22' }}
+          package-manager-cache: false
+
+      - name: Instalar firebase-tools (lockfile del estándar, sin scripts)
+        if: matrix.componente.proveedor == 'firebase' || (matrix.componente.proveedor == 'cloudrun' && matrix.componente.hosting_entrada == true)
+        run: |
+          set -euo pipefail
+          # Fijado por integridad (lockfile del estándar) y sin scripts de instalación, ANTES
+          # de cualquier credencial de nube. Ver 02-pipelines/README.md §8.2.
+          fuente="$GITHUB_WORKSPACE/.github/herramientas-node"
+          for f in firebase-tools.json firebase-tools.lock.json; do
+            if [[ ! -f "$fuente/$f" ]]; then
+              echo "::error::Falta .github/herramientas-node/$f (firebase-tools fijado con lockfile). Ejecute bootstrap-repo.sh para copiarlo desde 02-pipelines/config/herramientas-node/firebase-tools/."
+              exit 1
+            fi
+          done
+          fijada="$(jq -r '.dependencies["firebase-tools"] // ""' "$fuente/firebase-tools.json")"
+          if [[ "$fijada" != "$FIREBASE_TOOLS_VERSION" ]]; then
+            echo "::error::.github/herramientas-node/firebase-tools.json fija firebase-tools «${fijada}» y este workflow espera ${FIREBASE_TOOLS_VERSION}: copie juntos el workflow y .github/herramientas-node/ del estándar."
+            exit 1
+          fi
+          base="$RUNNER_TEMP/herramientas-node"
+          rm -rf "$base/firebase-tools"
+          mkdir -p "$base/firebase-tools" "$base/bin"
+          cp "$fuente/firebase-tools.json" "$base/firebase-tools/package.json"
+          cp "$fuente/firebase-tools.lock.json" "$base/firebase-tools/package-lock.json"
+          npm ci --prefix "$base/firebase-tools" --ignore-scripts --no-audit --no-fund --cache "$base/cache" --loglevel=error
+          ln -sf "$base/firebase-tools/node_modules/.bin/firebase" "$base/bin/firebase"
+          instalada="$("$base/bin/firebase" --version)"
+          if [[ "$instalada" != "$FIREBASE_TOOLS_VERSION" ]]; then
+            echo "::error::firebase --version dice «${instalada}» y se esperaba ${FIREBASE_TOOLS_VERSION}."
+            exit 1
+          fi
+          echo "$base/bin" >> "$GITHUB_PATH"
+
       # ---- GCP ------------------------------------------------------------------
       - name: Autenticar en GCP (WIF, SA de producción)
         if: matrix.componente.proveedor == 'firebase' || matrix.componente.proveedor == 'cloudrun'
@@ -1282,7 +1402,6 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf dist && cp -r "$GITHUB_WORKSPACE/salida/dist" dist
-          npm i -g "firebase-tools@${FIREBASE_TOOLS_VERSION}"
           # D7: copia de la versión en vivo al canal "previa" antes del deploy
           firebase hosting:channel:create previa --project "$PROYECTO" --expires 30d --non-interactive >/dev/null 2>&1 || true
           firebase hosting:clone "$SITE:live" "$SITE:previa" --project "$PROYECTO" || echo "::warning::Sin copia previa"
@@ -1553,8 +1672,10 @@ jobs:
           SITE: ${{ matrix.componente.production.site || matrix.componente.production.proyecto }}
         run: |
           set -euo pipefail
+          hosting_deploy=0
           if [[ "$AMBIENTE" == "production" ]]; then
-            trap 'rc=$?; [[ "$rc" -eq 0 ]] || echo "::error::Cloud Run quedó en la revisión nueva; Hosting sigue en la versión anterior. Rollback de Hosting: firebase hosting:clone $SITE:previa $SITE:live"; exit "$rc"' EXIT
+            # Antes de `firebase deploy` Hosting no cambió; desde que empieza puede haber publicado.
+            trap 'rc=$?; if [[ "$rc" -ne 0 ]]; then if [[ "$hosting_deploy" -eq 0 ]]; then echo "::error::Cloud Run quedó en la revisión nueva; Hosting sigue en la versión anterior (el fallo fue antes de firebase deploy)."; else echo "::error::Cloud Run quedó en la revisión nueva y firebase deploy ya corrió: Hosting pudo quedar publicado. Revise la versión en vivo; rollback de Hosting: firebase hosting:clone $SITE:previa $SITE:live"; fi; fi; exit "$rc"' EXIT
           fi
           # Falla cerrado: firebase.json solo puede apuntar al servicio recién desplegado.
           python3 -I - <<'PY'
@@ -1639,7 +1760,6 @@ jobs:
                   or git("status", "--porcelain")):
               fallar("todo archivo dentro de hosting.public debe estar versionado y sin cambios")
           PY
-          npm i -g "firebase-tools@${FIREBASE_TOOLS_VERSION}"
           # pinTags viene activado en firebase-tools y crea etiquetas de tráfico en Cloud Run.
           firebase experiments:disable pintags
           # D7: copia de la versión en vivo al canal "previa" antes del deploy
@@ -1647,6 +1767,7 @@ jobs:
           firebase hosting:clone "$SITE:live" "$SITE:previa" --project "$PROYECTO" || echo "::warning::Sin copia previa"
           # `--only hosting` literal: vars.FIREBASE_DEPLOY_ONLY no se aplica a este paso.
           rc=0
+          hosting_deploy=1
           firebase deploy --only hosting --project "$PROYECTO" --non-interactive \
             --message "$AMBIENTE ${GITHUB_SHA::7}" 2>&1 \
             | tee "$RUNNER_TEMP/hosting.log" || rc=$?
@@ -1847,7 +1968,7 @@ jobs:
           fi
           # «skipped» se acepta solo por la causa solo-docs y solo en pull_request; cualquier otro salto bloquea.
           if [[ "$R_CALIDAD" == "skipped" && "${SOLO_DOCS:-}" == "true" && "${EVENTO:-}" == "pull_request" ]]; then
-            echo "::notice::calidad se saltó porque el PR solo cambia documentación (*.md, docs/**); Gitleaks sí corrió."
+            echo "::notice::calidad se saltó porque el PR solo cambia documentación (*.md e imágenes bajo docs/); Gitleaks sí corrió."
             echo "compuerta-pr: aprobada (solo documentación)"; exit 0
           fi
           echo "::error::compuerta-pr bloqueada: calidad terminó en $R_CALIDAD"
