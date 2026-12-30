@@ -13,6 +13,9 @@ componentes:
     # que modifican estado se protegen en la aplicación: mismo origen, token HMAC del
     # pedido, firma del webhook y límite por IP (docs/ARQUITECTURA.md §5).
     acceso: publico
+    # Firebase Hosting delante de Cloud Run (docs/HOSTING-WALISUMA.md §6.2). Rige en los dos
+    # ambientes: exige Firebase, el sitio y firebasehosting.admin en cada proyecto.
+    hosting_entrada: { ruta: ./infra/firebase/ }
     ambientes:
       staging:
         proyecto: walisuma-site-staging
