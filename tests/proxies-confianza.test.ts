@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { construirConfig, reiniciarConfig } from "@/lib/config";
 import { limitar } from "@/lib/http";
-import { ipCliente } from "@/lib/security/rate-limit";
+import { ipCliente, MAX_VENTANAS, permitir } from "@/lib/security/rate-limit";
 
 const CLIENTE = "200.87.1.1";
 const CDN = "151.101.1.1";
@@ -60,6 +60,17 @@ describe("proxies de confianza en el límite por IP", () => {
     expect(admitidas("1", [`1.1.1.1, ${CLIENTE}`, `2.2.2.2, ${CLIENTE}`])).toBe(2);
   });
 
+  it("límite conocido: con más saltos que proxies reales, se falsifica también a través del proxy", () => {
+    expect(ipCliente(xff(`9.9.9.9, ${CLIENTE}, ${CDN}`), 2)).toBe("9.9.9.9");
+  });
+
+  it("un valor que no es una IP no crea un cupo propio", () => {
+    for (const v of ["texto-libre", "x".repeat(14_000), "1.2.3.4:5678", "999.1.1.1"]) {
+      expect(ipCliente(xff(`${v}, ${CDN}`), 1), v.slice(0, 20)).toBe("desconocida");
+    }
+    expect(admitidas("1", [`aaa, ${CDN}`, `bbb, ${CDN}`])).toBe(1);
+  });
+
   it("TRUSTED_PROXY_HOPS vale 0 por defecto y se acota a enteros de 0 a 3", () => {
     expect(construirConfig({}).TRUSTED_PROXY_HOPS).toBe(0);
     expect(construirConfig({ TRUSTED_PROXY_HOPS: "" }).TRUSTED_PROXY_HOPS).toBe(0);
@@ -67,5 +78,33 @@ describe("proxies de confianza en el límite por IP", () => {
     for (const v of ["-1", "4", "1.5", "uno"]) {
       expect(() => construirConfig({ TRUSTED_PROXY_HOPS: v }), v).toThrow(/TRUSTED_PROXY_HOPS/);
     }
+  });
+});
+
+describe("memoria del límite de solicitudes", () => {
+  const mapa = () => (globalThis as unknown as { __walisumaLimites: Map<string, unknown> }).__walisumaLimites;
+  afterEach(() => mapa().clear());
+
+  it("nunca guarda más ventanas que el tope y expulsa primero las más antiguas", () => {
+    const ahora = 1_000_000;
+    permitir("renovada", 1, 1, ahora - 10);
+    for (let i = 0; i < MAX_VENTANAS - 1; i++) permitir(`k${i}`, 1, 600_000, ahora);
+    permitir("renovada", 1, 600_000, ahora); // vencida: vuelve a entrar como la más nueva
+    for (let i = 0; i < 500; i++) permitir(`nueva${i}`, 1, 600_000, ahora);
+    expect(mapa().size).toBe(MAX_VENTANAS);
+    expect(mapa().has("k0")).toBe(false);
+    expect(mapa().has("renovada")).toBe(true);
+    expect(mapa().has("nueva499")).toBe(true);
+  });
+
+  it("el barrido respeta la duración de cada ventana: una de 60 s no reinicia un cupo de 10 min", () => {
+    const inicio = 2_000_000;
+    for (let i = 0; i < MAX_VENTANAS - 1; i++) permitir(`estado:${i}`, 90, 60_000, inicio);
+    expect(permitir("checkout:a", 1, 600_000, inicio)).toBe(true);
+    // A los 61 s una solicitud de otra ruta supera el tope y dispara el barrido.
+    permitir("estado:otra", 90, 60_000, inicio + 61_000);
+    expect(mapa().size).toBe(2);
+    expect(permitir("checkout:a", 1, 600_000, inicio + 61_000)).toBe(false);
+    expect(permitir("checkout:a", 1, 600_000, inicio + 600_000)).toBe(true);
   });
 });

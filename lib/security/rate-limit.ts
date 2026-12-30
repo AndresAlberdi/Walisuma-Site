@@ -4,27 +4,48 @@
  * perimetral recomendado es Cloud Armor (ver docs/DESPLIEGUE-GCP.md).
  */
 
-import { isIPv6 } from "node:net";
+import { isIP, isIPv6 } from "node:net";
 
 interface Ventana {
-  inicio: number;
+  vence: number;
   cuenta: number;
 }
 
+/** Tope de entradas en memoria: acota el consumo aunque lleguen claves inventadas sin fin. */
+export const MAX_VENTANAS = 10_000;
+const PAUSA_BARRIDO_MS = 5_000;
+
 const g = globalThis as unknown as { __walisumaLimites?: Map<string, Ventana> };
 const ventanas = (g.__walisumaLimites ??= new Map());
+let ultimoBarrido = 0;
 
 export function permitir(clave: string, maximo: number, ventanaMs: number, ahora = Date.now()): boolean {
   const v = ventanas.get(clave);
-  if (!v || ahora - v.inicio >= ventanaMs) {
-    ventanas.set(clave, { inicio: ahora, cuenta: 1 });
-    if (ventanas.size > 10_000) {
-      for (const [k, x] of ventanas) if (ahora - x.inicio >= ventanaMs) ventanas.delete(k);
-    }
+  if (!v || ahora >= v.vence) {
+    // Se borra antes de insertar para que quede al final: el mapa va de la más antigua a la más nueva.
+    ventanas.delete(clave);
+    ventanas.set(clave, { vence: ahora + ventanaMs, cuenta: 1 });
+    if (ventanas.size > MAX_VENTANAS) liberar(ahora);
     return true;
   }
   v.cuenta += 1;
   return v.cuenta <= maximo;
+}
+
+/**
+ * Borra las ventanas vencidas (cada una según su propia duración) y, si aún se supera el tope,
+ * las más antiguas. El recorrido completo se hace como máximo una vez cada PAUSA_BARRIDO_MS.
+ * Expulsar puede reiniciar un cupo ajeno: es el costo de no agotar la memoria de la instancia.
+ */
+function liberar(ahora: number) {
+  if (Math.abs(ahora - ultimoBarrido) >= PAUSA_BARRIDO_MS) {
+    ultimoBarrido = ahora;
+    for (const [k, x] of ventanas) if (ahora >= x.vence) ventanas.delete(k);
+  }
+  for (const k of ventanas.keys()) {
+    if (ventanas.size <= MAX_VENTANAS) break;
+    ventanas.delete(k);
+  }
 }
 
 /**
@@ -34,8 +55,9 @@ export function permitir(clave: string, maximo: number, ventanaMs: number, ahora
  * `saltos` (TRUSTED_PROXY_HOPS) es el número de proxies propios delante de Cloud Run, como
  * Firebase Hosting: se descartan esos valores finales. Si la cadena es más corta (llamada
  * directa sin la cabecera), se usa el primero. Con saltos > 0, quien llame directamente a
- * *.run.app puede inventar el valor elegido: el límite es entonces solo una capa adicional
- * (docs/HOSTING-WALISUMA.md §6.3).
+ * *.run.app puede inventar el valor elegido, para evadir el límite o para gastar el cupo de otra
+ * persona: el límite es entonces solo una capa adicional (docs/HOSTING-WALISUMA.md §6.3). Un
+ * número mayor que el de proxies reales permite falsificarlo también a través del proxy.
  * En IPv6 se usa la red /64: un mismo visitante dispone de todas las direcciones de la suya.
  * Una IPv4 mapeada (`::ffff:0:0/96`, en cualquiera de sus escrituras) cuenta como la propia IPv4.
  * Se descarta el identificador de zona (`%...`): `isIPv6` lo admite, pero el balanceador nunca lo escribe.
@@ -44,7 +66,8 @@ export function ipCliente(headers: Headers, saltos = 0): string {
   const cadena = headers.get("x-forwarded-for")?.split(",") ?? [];
   const ip = cadena[Math.max(0, cadena.length - 1 - saltos)]?.trim();
   const sinZona = ip?.split("%")[0];
-  if (!sinZona) return "desconocida";
+  // Lo que no es una IP comparte un solo cupo: nunca se usa texto libre del visitante como clave.
+  if (!sinZona || !isIP(sinZona)) return "desconocida";
   return isIPv6(sinZona) ? redIPv6(sinZona) : sinZona;
 }
 
