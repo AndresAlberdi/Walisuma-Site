@@ -4,6 +4,7 @@
 |---|---|---|
 | 0.1 | 2026-12-29 | Borrador de diseño: generalización del contrato de pago, reglas de negocio y decisiones abiertas. La sección 2 (Libélula) espera el manual oficial |
 | 0.2 | 2026-12-29 | Decisiones de Andrés: Walisuma afiliada, cobro en BOB al tipo del BCB, comisión a cargo de Walisuma |
+| 0.3 | 2026-12-30 | Datos mínimos del comprador hacia la pasarela (§4.7) y token del pedido fuera de la URL (§4.8), a pedido del Frente 5 |
 
 > **Estado:** diseño propuesto, sin implementar en el flujo de compra. Ningún dato
 > de Libélula de este documento está verificado hasta que la sección 2 cite el
@@ -92,8 +93,8 @@ export interface SolicitudCobro {
   amountBob: number;          // calculado por el servidor
   description: string;
   expiresInMinutes: number;
-  returnUrl: string;          // solo muestra «verificando»; no confirma
-  customer: { name: string; email: string }; // lo mínimo que pida la pasarela
+  returnUrl: string;          // solo muestra «verificando»; no confirma ni lleva el token (§4.8)
+  customer?: { name: string; email: string }; // solo si la pasarela lo exige (§4.7)
 }
 
 export interface CobroEmitido {
@@ -189,6 +190,29 @@ vigente: el dinero quedaría cobrado sin rastro en Odoo. Se propone:
   lo anota en Odoo; el sitio no expone ningún endpoint de reembolso.
 - Fase 2 (si la API lo permite): `refund` invocado desde Odoo o desde un
   comando administrativo autenticado, nunca desde el navegador del cliente.
+
+### 4.7 Datos del comprador que recibe la pasarela
+
+Mínimo necesario. Se envían el monto, la referencia del pedido y, solo si el
+manual los exige, el nombre y el correo del comprador (la guía de 2020 pedía el
+correo). Nunca el teléfono, el documento ni la dirección, salvo que el manual
+los haga obligatorios. La política de privacidad (Frente 5) debe decir qué
+datos recibe Libélula; se confirma con el manual.
+
+### 4.8 Token de acceso al pedido en la URL
+
+Hoy la página y la API del pedido llevan el token en la consulta (`?t=`). La
+página ya usa `referrer: "no-referrer"`, así que el token no se filtra a
+Libélula al redirigir. Pero los registros de solicitudes del alojamiento guardan
+la URL completa, y con ella el token. Propuesta, a coordinar porque toca
+archivos del flujo de compra:
+
+- **API:** el token viaja en una cabecera (`x-order-token`) y no en la URL.
+- **Página:** el token pasa al fragmento (`#t=`), que el navegador no envía al
+  servidor.
+- **`returnUrl` hacia Libélula:** nunca lleva el token. Al volver, el navegador
+  lo recupera de `sessionStorage`.
+- Durante la transición se acepta `?t=` para los enlaces ya enviados.
 
 ## 5. Esqueleto en esta rama
 
