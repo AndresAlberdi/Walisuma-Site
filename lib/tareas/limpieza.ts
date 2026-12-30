@@ -143,7 +143,8 @@ async function avisarPagoSinAplicar(d: Dependencias, p: PedidoSinPagar) {
   const otros = p.cobrosQr.filter((c) => `${c.proveedor}:${c.tx}` !== p.paymentReference);
   for (const c of vigente ? [vigente, ...otros] : otros) {
     const estado = await proveedorDe(d, c.proveedor)?.getStatus(c.tx).catch(() => null);
-    if (estado?.orderRef === p.ref && conDinero(estado)) registrarAlerta("pago_revisar", { ref: p.ref, ...c, motivo: "sin_registrar" });
+    // Los anteriores salen del texto de una nota: pueden ser de otro pedido.
+    if (estado && conDinero(estado) && (c === vigente || estado.orderRef === p.ref)) registrarAlerta("pago_revisar", { ref: p.ref, ...c, motivo: "sin_registrar" });
   }
 }
 

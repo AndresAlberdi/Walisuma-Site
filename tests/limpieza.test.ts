@@ -354,6 +354,19 @@ describe("otros QR del mismo pedido", () => {
     expect(o.state).toBe("draft");
   });
 
+  it("si Odoo falla, avisa el pago del QR vigente aunque el pedido se haya renombrado, y no el de otro pedido", async () => {
+    const t = preparar();
+    const { o, tx } = await t.conQr();
+    const ajeno = await t.conQr({ write_date: "2026-12-30 10:00:00" });
+    t.bd["mail.message"].push({ id: 1, model: "sale.order", res_id: o.id, body: `<p>QR emitido (manejoqr) x transacción ${ajeno.tx}</p>` });
+    o.name = "RENOMBRADO";
+    t.mqs.pagar(tx);
+    t.mqs.pagar(ajeno.tx);
+    t.fallas.add("sale.order.action_confirm");
+    expect(await t.limpiar()).toMatchObject({ con_error: 1 });
+    expect(alertas()).toEqual([expect.objectContaining({ alerta: "pago_revisar", motivo: "sin_registrar", ref: "RENOMBRADO", tx })]);
+  });
+
   it("no sigue cerrando QR sin margen de tiempo", async () => {
     const { t, o, anterior } = await conDosQr();
     expect(await t.limpiar(() => (t.mqs.pedidos.length ? 9_000 : 45_000))).toMatchObject({ sin_tiempo: 1 });
