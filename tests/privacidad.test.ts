@@ -20,6 +20,7 @@ describe("política de privacidad", () => {
   it("cubre lo que Meta y la ley piden: datos, finalidad, WhatsApp, terceros, derechos y eliminación", () => {
     const titulos = PRIVACIDAD.secciones.map((s) => s.titulo);
     expect(texto()).toMatch(/CI o NIT/);
+    expect(texto()).toMatch(/cuando la pasarela lo exige, su nombre y correo electrónico/);
     expect(texto()).toMatch(/política de privacidad de Meta/);
     expect(texto()).not.toMatch(/«Eliminación de datos» como asunto/);
     for (const t of ["Qué datos recopilamos", "Para qué usamos sus datos", "Atención por WhatsApp", "Con quién compartimos sus datos", "Sus derechos", "Cómo solicitar la eliminación de sus datos"]) {
