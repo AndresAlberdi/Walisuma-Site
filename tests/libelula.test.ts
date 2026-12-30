@@ -107,9 +107,19 @@ describe("crearCobro", () => {
     await expect(manana.crearCobro({ ...solicitud, amountBob: 1200, intentoVigente })).rejects.toMatchObject({ codigo: "YA_PAGADA" });
   });
 
-  it("ignora un intento vigente de otra orden", async () => {
-    const { transactionId } = await cliente().crearCobro({ ...solicitud, orderRef: "S00099" });
-    expect((await cliente().crearCobro({ ...solicitud, intentoVigente: transactionId })).transactionId).toBe(INTENTO);
+  it.each(["s.S00099.118320.20261230", `libelula:${INTENTO}`, "p.S00012.118320.20261230"])(
+    "rechaza un intento vigente que no es de esta orden o no se entiende: %s",
+    async (intentoVigente) => {
+      await expect(cliente().crearCobro({ ...solicitud, intentoVigente })).rejects.toMatchObject({ codigo: "INTENTO_INVALIDO" });
+      expect(falso.llamadas).toHaveLength(0);
+    },
+  );
+
+  it("no reutiliza ni duplica una deuda de otro día que Libélula no marca vencida", async () => {
+    const { transactionId: intentoVigente } = await cliente().crearCobro(solicitud);
+    const manana = cliente({ reloj: () => AHORA + 86_400_000 });
+    await expect(manana.crearCobro({ ...solicitud, intentoVigente })).rejects.toMatchObject({ codigo: "VENCIMIENTO_DUDOSO" });
+    expect(falso.deudas.size).toBe(1);
   });
 
   it("exige https en la dirección del sitio", async () => {
@@ -173,6 +183,18 @@ describe("getStatus", () => {
       falso.deudas.get(INTENTO)!.fecha_pago = fecha;
       expect(await cliente().getStatus(INTENTO)).toMatchObject({ status: "paid", paidAt: undefined });
     }
+  });
+
+  it("lee sin perder un centavo un monto que la coma flotante redondea hacia abajo", async () => {
+    const { transactionId } = await cliente().crearCobro({ ...solicitud, amountBob: 19.99 });
+    falso.pagar(transactionId);
+    expect(await cliente().getStatus(transactionId)).toMatchObject({ status: "paid", amountBob: 19.99 });
+  });
+
+  it("acepta una respuesta con marca BOM", async () => {
+    const datos = falso.deudas.get(INTENTO);
+    falso.proxima = () => new Response(`\uFEFF${JSON.stringify({ error: 0, datos })}`);
+    expect((await cliente().getStatus(INTENTO)).status).toBe("pending");
   });
 
   it("no da por pagado un cobro por otro monto", async () => {

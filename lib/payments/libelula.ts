@@ -49,7 +49,7 @@ export interface SolicitudTarjeta {
   expiresInMinutes: number;
   /** Origen público del sitio (https). De aquí salen la URL de aviso y la de retorno. */
   siteUrl: string;
-  /** Transacción de Libélula registrada hoy en la orden, si la hay: se reutiliza si sigue vigente. */
+  /** Transacción vigente de la orden si es de Libélula, sin el prefijo `libelula:`. Se reutiliza si no venció. */
   intentoVigente?: string;
 }
 
@@ -186,7 +186,8 @@ async function leerJson(r: Response): Promise<unknown> {
     }
     partes.push(p.value);
   }
-  return JSON.parse(Buffer.concat(partes).toString("utf8"));
+  // TextDecoder descarta la marca BOM, igual que `Response.json()`.
+  return JSON.parse(new TextDecoder().decode(Buffer.concat(partes)));
 }
 
 // --- Cliente -----------------------------------------------------------------------------
@@ -219,15 +220,22 @@ export class LibelulaClient {
     if (sitio.protocol !== "https:") throw new Error("La URL del sitio debe usar https para cobrar con Libélula");
     const esperado = centavosDeBob(s.amountBob);
 
-    const vigente = s.intentoVigente ? leerIntento(this.o.ambiente, s.intentoVigente) : null;
-    if (vigente && vigente.orderRef === s.orderRef) {
-      const deuda = await this.consultar(s.intentoVigente!);
+    const ahora = this.reloj();
+    if (s.intentoVigente) {
+      const vigente = leerIntento(this.o.ambiente, s.intentoVigente);
+      // Ignorarlo abriría una segunda deuda sin que nadie lo note.
+      if (vigente?.orderRef !== s.orderRef) throw this.falla("El intento vigente no es de esta orden", "INTENTO_INVALIDO", { ref: s.orderRef });
+      const deuda = await this.consultar(s.intentoVigente);
       if (deuda.pagado) throw new ErrorLibelula("La orden ya fue pagada", 409, "YA_PAGADA");
       // Cerca de la medianoche el vencimiento nuevo cae otro día: sin esto habría dos deudas pagables.
-      if (!deuda.deuda_expirada && vigente.centavos === esperado) return this.cobro(s.intentoVigente!, vigente, deuda);
+      if (!deuda.deuda_expirada && vigente.centavos === esperado) {
+        // Ya pasó su día y Libélula no la da por vencida: quizá aún se pueda pagar, así que no se abre otra.
+        if (vigente.vence < fechaBolivia(new Date(ahora))) throw this.falla("Libélula no marca vencida una deuda de otro día", "VENCIMIENTO_DUDOSO", { intento: s.intentoVigente });
+        return this.cobro(s.intentoVigente, vigente, deuda);
+      }
     }
 
-    const vence = fechaBolivia(new Date(this.reloj() + s.expiresInMinutes * 60_000));
+    const vence = fechaBolivia(new Date(ahora + s.expiresInMinutes * 60_000));
     const intento = idIntento(this.o.ambiente, s.orderRef, s.amountBob, vence);
     const { cab } = await this.llamar("registrar", {
       email_cliente: s.email,
