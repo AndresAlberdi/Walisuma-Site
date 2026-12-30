@@ -28,7 +28,8 @@ const lineas: string[] = [];
 const registros = () => lineas.map((l) => JSON.parse(l) as Record<string, unknown>);
 const alertas = () => registros().filter((r) => "alerta" in r);
 const red = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
-const pings = () => red.mock.calls.filter(([u]) => String(u).startsWith("https://vigilante.test")).map(([u]) => String(u));
+const esVigilante = (url: string) => new URL(url).origin === new URL(VIGILANTE).origin;
+const pings = () => red.mock.calls.filter(([u]) => esVigilante(u)).map(([u]) => String(u));
 let clavesGoogle: () => Promise<Response>;
 let vigilante: () => Promise<Response>;
 
@@ -44,7 +45,7 @@ beforeEach(() => {
   vigilante = async () => new Response("OK");
   red.mockImplementation(async (url) => {
     if (String(url) === CLAVES_GOOGLE) return clavesGoogle();
-    if (String(url).startsWith("https://vigilante.test")) return vigilante();
+    if (esVigilante(url)) return vigilante();
     throw new Error("Salida a la red no prevista");
   });
   vi.stubGlobal("fetch", red);
