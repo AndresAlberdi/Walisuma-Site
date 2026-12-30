@@ -1,7 +1,10 @@
 import "server-only";
-import { consultarEstado, separarReferenciaPago, type Dependencias, type EstadoOrden } from "../checkout/servicio";
+import { randomInt } from "node:crypto";
+import { registrarAlerta } from "../alertas";
+import { consultarEstado, procesarEvento, separarReferenciaPago, type Dependencias, type EstadoOrden } from "../checkout/servicio";
 import type { LimpiezaPedidos, PedidoSinPagar } from "../commerce/types";
 import { registrar } from "../http";
+import type { EventoPago, ProveedorPago } from "../payments/types";
 import { conLimite } from "./limite";
 
 /**
@@ -34,10 +37,21 @@ export function corteLimpieza(ahora: Date, minutosQr: number): Date {
   return new Date(inicioDelDia - Math.ceil(minutosQr / 60) * HORA_MS - 1000);
 }
 
-type Resultado = "anulados" | "confirmados" | "tarjeta" | "por_revisar" | "sin_rastro" | "sin_proveedor" | "cobro_vigente" | "cambiaron" | "sin_tiempo" | "con_error";
+type Resultado =
+  | "anulados" | "confirmados" | "tarjeta" | "por_revisar" | "sin_rastro" | "sin_proveedor"
+  | "cobro_vigente" | "cambiaron" | "rechazados" | "sin_tiempo" | "sin_comprobar" | "con_error";
+
+type Cobro = PedidoSinPagar["cobrosQr"][number];
 
 /** El cobro terminó sin pago: ya no puede entrar dinero por él. */
-const terminado = (e: EstadoOrden) => e.pago?.status === "expired" || e.pago?.status === "failed";
+const terminado = (e: EventoPago | null) => e?.status === "expired" || e?.status === "failed";
+const conDinero = (e: EventoPago) => e.status === "paid" || Boolean(e.inReview);
+
+const proveedorDe = (d: Dependencias, id: string): ProveedorPago | null => (d.payments.id === id ? d.payments : (d.proveedorPago?.(id) ?? null));
+
+/** Vuelve a consultar el cobro y aplica o anota su pago, con su alerta. Lanza si no pudo. */
+const aplicarPago = (d: Dependencias, ref: string, proveedor: ProveedorPago, pago: EventoPago) =>
+  procesarEvento(d, { ...pago, orderRef: ref, status: "paid" }, proveedor);
 
 /** Por qué no se sigue con un pedido recién consultado; `null` si sigue sin pagar. */
 function impedimento(e: EstadoOrden, p: PedidoSinPagar): Resultado | null {
@@ -48,45 +62,93 @@ function impedimento(e: EstadoOrden, p: PedidoSinPagar): Resultado | null {
   return p.paymentReference && !e.pago ? "sin_proveedor" : null;
 }
 
-async function limpiarPedido(d: Dependencias, limpieza: LimpiezaPedidos, p: PedidoSinPagar, restante: () => number, sinComprobar: Set<string>): Promise<Resultado> {
+/** Cierra un QR que ya no es el vigente. `null` si terminó sin pago. */
+async function cerrarAnterior(d: Dependencias, ref: string, proveedor: ProveedorPago, tx: string): Promise<Resultado | null> {
+  let estado = await proveedor.getStatus(tx);
+  if (!conDinero(estado) && !terminado(estado)) {
+    await proveedor.cancel?.(tx);
+    estado = await proveedor.getStatus(tx);
+  }
+  if (conDinero(estado)) {
+    await aplicarPago(d, ref, proveedor, estado);
+    return "por_revisar";
+  }
+  return terminado(estado) ? null : "cobro_vigente";
+}
+
+/** Después de anular: ¿quedó anulado, con el mismo cobro y sin un pago perdido? Lanza si no pudo saberlo. */
+async function comprobarAnulado(d: Dependencias, p: PedidoSinPagar, proveedor: ProveedorPago | null, vigente: Cobro | null, porVerificar: Map<string, Cobro | null>): Promise<boolean> {
+  if (proveedor && vigente) {
+    const estado = await proveedor.getStatus(vigente.tx);
+    if (conDinero(estado)) await aplicarPago(d, p.ref, proveedor, estado);
+    else if (!terminado(estado)) return false;
+  }
+  const orden = await d.commerce.getOrder(p.ref);
+  if (orden && orden.paymentReference !== p.paymentReference) {
+    porVerificar.set(p.ref, separarReferenciaPago(orden.paymentReference));
+    return false;
+  }
+  return orden?.status === "cancelled";
+}
+
+async function limpiarPedido(d: Dependencias, limpieza: LimpiezaPedidos, p: PedidoSinPagar, restante: () => number, porVerificar: Map<string, Cobro | null>): Promise<Resultado> {
   if (p.rastro === "revisar") return "por_revisar";
   // Hasta que exista la conciliación con la pasarela de tarjeta no se sabe si su enlace se pagó.
   if (p.rastro === "tarjeta") return "tarjeta";
   if (p.rastro === "desconocido") return "sin_rastro";
-  if (p.paymentReference) {
-    const cobro = separarReferenciaPago(p.paymentReference);
-    const proveedor = cobro && (d.payments.id === cobro.proveedor ? d.payments : d.proveedorPago?.(cobro.proveedor));
-    if (!cobro || !proveedor) return "sin_proveedor";
+
+  const vigente = separarReferenciaPago(p.paymentReference);
+  const proveedor = vigente && proveedorDe(d, vigente.proveedor);
+  if (vigente && proveedor) {
     if (proveedor.medio === "card") return "tarjeta";
     const no = impedimento(await consultarEstado(d, p.ref), p);
     if (no) return no;
-    if (!proveedor.cancel) return "cobro_vigente";
-    // Falla si está pagado o en revisión.
-    await proveedor.cancel(cobro.tx);
+  } else if (p.paymentReference) return "sin_proveedor";
+
+  for (const c of p.cobrosQr) {
+    if (c.tx === vigente?.tx && c.proveedor === vigente.proveedor) continue;
+    const emisor = proveedorDe(d, c.proveedor);
+    if (!emisor) return "sin_proveedor";
+    const no = await cerrarAnterior(d, p.ref, emisor, c.tx);
+    if (no) return no;
   }
+  // Falla si está pagado o en revisión.
+  if (vigente) await proveedor?.cancel?.(vigente.tx);
+
   const estado = await consultarEstado(d, p.ref);
   const no = impedimento(estado, p);
   if (no) return no;
-  if (p.paymentReference && !terminado(estado)) return "cobro_vigente";
+  if (vigente && !terminado(estado.pago)) return "cobro_vigente";
   if (restante() < MARGEN_ANULAR_MS) return "sin_tiempo";
 
-  sinComprobar.add(p.ref);
-  let falla: unknown;
-  let anulado = false;
-  try {
-    anulado = await limpieza.anularSinPagar(p);
-  } catch (e) {
-    // Odoo pudo anularlo aunque la respuesta no llegara: se comprueba igual.
-    falla = e;
+  // Desde aquí, todo lo que no termine de comprobarse se avisa: mañana el pedido ya no está en la lista.
+  porVerificar.set(p.ref, vigente);
+  // Si no se sabe qué hizo Odoo, se comprueba igual.
+  const r = await limpieza.anular(p).catch(() => "incierto" as const);
+  if (r === "cambio" || r === "rechazado") {
+    porVerificar.delete(p.ref);
+    return r === "cambio" ? "cambiaron" : "rechazados";
   }
-  // Si entró un pago mientras se anulaba, esto lo anota en el pedido y emite `pago_revisar`.
-  const despues = await consultarEstado(d, p.ref);
-  if (despues.orden.status === "cancelled" && p.paymentReference && despues.orden.paymentReference !== p.paymentReference) {
-    registrar("ERROR", "Se anuló un pedido que acababa de recibir otro cobro", { ref: p.ref });
+  if (!(await comprobarAnulado(d, p, proveedor, vigente, porVerificar).catch(() => false))) return "sin_comprobar";
+  porVerificar.delete(p.ref);
+  return "anulados";
+}
+
+/** Un pago que Odoo no dejó aplicar no puede quedar solo como un error más de la limpieza. */
+async function avisarPagoSinAplicar(d: Dependencias, p: PedidoSinPagar) {
+  const vigente = separarReferenciaPago(p.paymentReference);
+  const estado = vigente && (await proveedorDe(d, vigente.proveedor)?.getStatus(vigente.tx).catch(() => null));
+  if (estado && conDinero(estado)) registrarAlerta("pago_revisar", { ref: p.ref, ...vigente, motivo: "sin_registrar" });
+}
+
+/** Orden distinto cada día: así los pedidos que siempre gastan tiempo no tapan a los demás. */
+function mezclar<T>(lista: T[]): T[] {
+  const r = [...lista];
+  for (let i = r.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [r[i], r[j]] = [r[j], r[i]];
   }
-  sinComprobar.delete(p.ref);
-  if (falla && despues.orden.status !== "cancelled") throw falla;
-  return anulado || falla ? "anulados" : "cambiaron";
+  return r;
 }
 
 /** `restante` da los milisegundos que quedan para toda la limpieza. */
@@ -97,36 +159,35 @@ export async function limpiarPedidos(d: Dependencias, restante: () => number): P
     return;
   }
   const cuenta: Partial<Record<Resultado, number>> = {};
-  const sinComprobar = new Set<string>();
-  const hasta = corteLimpieza(new Date(), d.minutosQr);
-  let completa = false;
+  const porVerificar = new Map<string, Cobro | null>();
+  let pendientes: number | undefined;
+
+  const revisar = async (p: PedidoSinPagar) => {
+    let r: Resultado;
+    try {
+      r = await limpiarPedido(d, limpieza, p, restante, porVerificar);
+    } catch (e) {
+      r = "con_error";
+      // Solo el tipo: el mensaje de Odoo puede traer datos del cliente.
+      registrar("WARNING", "La limpieza no pudo revisar un pedido", { ref: p.ref, error: (e as Error).name });
+      await avisarPagoSinAplicar(d, p);
+    }
+    cuenta[r] = (cuenta[r] ?? 0) + 1;
+    pendientes!--;
+  };
 
   const recorrer = async () => {
-    let despuesDe = 0;
-    while (restante() >= MARGEN_PEDIDO_MS) {
-      const lote = await limpieza.pedidosSinPagar({ hasta, despuesDe, limite: LOTE });
-      const cola = [...lote];
+    if (restante() < MARGEN_PEDIDO_MS) return;
+    const ids = mezclar(await limpieza.pedidosSinPagar(corteLimpieza(new Date(), d.minutosQr)));
+    pendientes = ids.length;
+    while (ids.length && restante() >= MARGEN_PEDIDO_MS) {
+      // La lectura puede devolverlos en otro orden.
+      const lote = mezclar(await limpieza.leer(ids.splice(0, LOTE)));
       await Promise.all(
         Array.from({ length: SIMULTANEOS }, async () => {
-          for (let p; restante() >= MARGEN_PEDIDO_MS && (p = cola.shift()); ) {
-            let r: Resultado;
-            try {
-              r = await limpiarPedido(d, limpieza, p, restante, sinComprobar);
-            } catch (e) {
-              r = "con_error";
-              // Solo el tipo: el mensaje de Odoo puede traer datos del cliente.
-              registrar("WARNING", "La limpieza no pudo revisar un pedido", { ref: p.ref, error: (e as Error).name });
-            }
-            cuenta[r] = (cuenta[r] ?? 0) + 1;
-          }
+          for (let p; restante() >= MARGEN_PEDIDO_MS && (p = lote.shift()); ) await revisar(p);
         }),
       );
-      if (cola.length) return;
-      if (lote.length < LOTE) {
-        completa = true;
-        return;
-      }
-      despuesDe = lote[lote.length - 1].id;
     }
   };
 
@@ -135,6 +196,7 @@ export async function limpiarPedidos(d: Dependencias, restante: () => number): P
   } catch (e) {
     registrar("ERROR", "La limpieza de pedidos se interrumpió", { error: (e as Error).name });
   }
-  for (const ref of sinComprobar) registrar("ERROR", "Pedido anulado sin comprobar si entró un pago", { ref });
-  registrar("INFO", "Limpieza de pedidos terminada", { ...cuenta, completa });
+  for (const [ref, cobro] of porVerificar) registrarAlerta("cobro_por_verificar", { ref, ...cobro, motivo: "anulacion_sin_comprobar" });
+  // Sin `pendientes`, ni siquiera se pudo leer la lista.
+  registrar(pendientes === 0 ? "INFO" : "WARNING", "Limpieza de pedidos terminada", { ...cuenta, pendientes });
 }

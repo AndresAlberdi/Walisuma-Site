@@ -190,18 +190,27 @@ export interface PedidoSinPagar {
   ref: string;
   paymentReference: string | null;
   rastro: RastroCobro;
+  /** Todos los QR que se le emitieron, incluido el vigente. */
+  cobrosQr: { proveedor: string; tx: string }[];
 }
+
+/**
+ * `cambio`: al releerlo ya no cumplía las condiciones. `rechazado`: el origen respondió y no lo anuló.
+ * Si no se sabe qué pasó, `anular` lanza.
+ */
+export type ResultadoAnular = "anulado" | "cambio" | "rechazado";
 
 /** Lo que necesita la limpieza diaria (`lib/tareas/limpieza.ts`). El modo semilla no la tiene. */
 export interface LimpiezaPedidos {
-  /** Pedidos web sin confirmar ni cambios desde `hasta`, por `id` creciente a partir de `despuesDe`. */
-  pedidosSinPagar(p: { hasta: Date; despuesDe: number; limite: number }): Promise<PedidoSinPagar[]>;
+  /** Identificadores de los pedidos web sin confirmar ni cambios desde `hasta`. */
+  pedidosSinPagar(hasta: Date): Promise<number[]>;
+  leer(ids: number[]): Promise<PedidoSinPagar[]>;
   /**
-   * Anula el pedido si, al releerlo, sigue sin confirmar y con esa misma referencia de pago; si no,
-   * devuelve `false`. Nunca lo borra. Odoo no impide anular uno que se confirma justo después de esa
-   * lectura: quien llama debe volver a comprobar el pago.
+   * Anula el pedido si, al releerlo, sigue sin confirmar, con la misma referencia de pago y con un rastro
+   * que lo permita. Nunca lo borra. Odoo no impide anular uno que cambia justo después de esa lectura:
+   * quien llama debe volver a comprobar el pago.
    */
-  anularSinPagar(p: Pick<PedidoSinPagar, "id" | "paymentReference">): Promise<boolean>;
+  anular(p: Pick<PedidoSinPagar, "id" | "paymentReference">): Promise<ResultadoAnular>;
 }
 
 /** Contrato que cumple cada origen de datos comerciales. */

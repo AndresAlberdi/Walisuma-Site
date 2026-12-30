@@ -12,13 +12,13 @@ const SENALES = {
   /** Un aviso de pago auténtico terminó en error. Solo importa si se repite: el proveedor reintenta. */
   aviso_pago_fallido: "Un aviso de pago auténtico no se pudo procesar",
   /** La orden tiene un cobro que el sitio no puede consultar. No prueba que haya dinero. */
-  cobro_por_verificar: "La orden tiene un cobro de un proveedor no configurado",
+  cobro_por_verificar: "La orden tiene un cobro que el sitio no pudo comprobar",
 } as const;
 
 interface Motivos {
   pago_revisar: MotivoRevision | "orden_inexistente" | "sin_registrar" | "prueba_semanal";
   aviso_pago_fallido: "error_al_procesar" | "aviso_no_reconocido";
-  cobro_por_verificar: "proveedor_no_configurado";
+  cobro_por_verificar: "proveedor_no_configurado" | "anulacion_sin_comprobar";
 }
 
 const ID_VALIDO = /^[A-Za-z0-9._:-]{1,200}$/;

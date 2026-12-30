@@ -115,7 +115,7 @@ describe("plazo", () => {
     t.pedido({ state: "sale" });
     t.pedido({ state: "cancel" });
     t.pedido({ origin: "S00001" });
-    expect(await t.limpiar()).toEqual({ severity: "INFO", message: "Limpieza de pedidos terminada", completa: true });
+    expect(await t.limpiar()).toEqual({ severity: "INFO", message: "Limpieza de pedidos terminada", pendientes: 0 });
     expect(t.metodos()).toEqual(["search_read"]);
   });
 });
@@ -124,7 +124,7 @@ describe.each(["json2", "jsonrpc"] as const)("qué anula (%s)", (protocolo) => {
   it("un QR sin pagar: anula el QR, después el pedido, y deja una nota", async () => {
     const t = preparar(protocolo);
     const { o, tx } = await t.conQr();
-    expect(await t.limpiar()).toMatchObject({ anulados: 1, completa: true });
+    expect(await t.limpiar()).toMatchObject({ anulados: 1, pendientes: 0 });
     expect(o.state).toBe("cancel");
     expect(t.mqs.cobros.get(tx)!.estado).toBe("ANULADO");
     expect(t.notas(o.id).at(-1)).toMatch(/^Pedido anulado por la limpieza diaria/);
@@ -239,9 +239,11 @@ describe("qué no toca", () => {
     ["con la nota de otro QR", "manejoqr:T1", "<p>QR emitido (manejoqr) por Bs 1.00 — tipo de cambio 6.96 — transacción T12</p>"],
     ["sin cobro y sin notas", false, null],
     ["sin referencia, pero con un QR emitido", false, "<p>QR emitido (manejoqr) por Bs 1.00 — tipo de cambio 6.96 — transacción T1</p>"],
+    ["con una nota de QR que no se entiende", "manejoqr:T1", "<p>QR emitido por otra versión</p>"],
   ])("un pedido %s: no se puede saber qué cobros tuvo", async (_, reference, nota) => {
     const t = preparar();
     const o = t.pedido({ reference }, nota);
+    if (nota) t.bd["mail.message"].push({ id: 1, model: "sale.order", res_id: o.id, body: NOTA_COMPRA });
     expect(await t.limpiar()).toMatchObject({ sin_rastro: 1 });
     expect(o.state).toBe("draft");
   });
@@ -273,16 +275,130 @@ describe("qué no toca", () => {
   it("una orden bloqueada en Odoo", async () => {
     const t = preparar();
     const o = t.pedido({ locked: true });
+    expect(await t.limpiar()).toMatchObject({ rechazados: 1 });
+    expect(o.state).toBe("draft");
+    expect(t.notas(o.id)).toEqual([NOTA_COMPRA]);
+    expect(alertas()).toEqual([]);
+  });
+
+  it("una versión de Odoo que responde bien pero no anula", async () => {
+    const t = preparar();
+    const o = t.pedido({ state: "sent" });
+    t.despues.push((m) => void (m === "action_cancel" && (o.state = "sent")));
+    expect(await t.limpiar()).toMatchObject({ rechazados: 1 });
+    expect(t.notas(o.id)).toEqual([NOTA_COMPRA]);
+  });
+});
+
+describe("otros QR del mismo pedido", () => {
+  const conDosQr = async () => {
+    const t = preparar();
+    const { o, tx: anterior } = await t.conQr();
+    const { transactionId: vigente } = await emitirQr(t.d, (await t.commerce.getOrder(o.name))!);
+    // Dos emisiones simultáneas pueden dejar vivo el que no quedó vigente.
+    t.mqs.cobros.get(anterior)!.estado = "QR_ACTIVO";
+    return { t, o, anterior, vigente };
+  };
+
+  it("los anula todos antes que el pedido", async () => {
+    const { t, o, anterior, vigente } = await conDosQr();
+    expect(await t.limpiar()).toMatchObject({ anulados: 1 });
+    expect([anterior, vigente].map((tx) => t.mqs.cobros.get(tx)!.estado)).toEqual(["ANULADO", "ANULADO"]);
+    expect(o.state).toBe("cancel");
+  });
+
+  it("si se pagó el que no es vigente, lo anota, avisa y no anula", async () => {
+    const { t, o, anterior } = await conDosQr();
+    t.mqs.pagar(anterior);
+    expect(await t.limpiar()).toMatchObject({ por_revisar: 1 });
+    expect(alertas()).toEqual([expect.objectContaining({ alerta: "pago_revisar", motivo: "no_vigente", tx: anterior })]);
+    expect(o.state).toBe("draft");
+  });
+
+  it("si uno no se deja cerrar o es de otro proveedor, no anula el pedido", async () => {
+    const { t, o, anterior } = await conDosQr();
+    t.mqs.anulacionFalla.set(anterior, { status: 409, codigo: "PAGO_TARDIO_EN_REVISION" });
     expect(await t.limpiar()).toMatchObject({ con_error: 1 });
+    t.bd["mail.message"].push({ id: 1, model: "sale.order", res_id: o.id, body: "<p>QR emitido (otro) por Bs 1.00 — transacción X1</p>" });
+    t.mqs.anulacionFalla.clear();
+    lineas.length = 0;
+    expect(await t.limpiar()).toMatchObject({ sin_proveedor: 1 });
     expect(o.state).toBe("draft");
   });
 });
 
+it("un QR pagado que Odoo no deja confirmar avisa `pago_revisar`, y el pedido no se anula", async () => {
+  const t = preparar();
+  const { o, tx } = await t.conQr();
+  t.mqs.pagar(tx);
+  t.fallas.add("sale.order.action_confirm");
+  expect(await t.limpiar()).toMatchObject({ con_error: 1 });
+  expect(alertas()).toEqual([expect.objectContaining({ alerta: "pago_revisar", motivo: "sin_registrar", ref: o.name, tx })]);
+  expect(o.state).toBe("draft");
+});
+
 describe("si algo cambia mientras anula", () => {
+  /** El `read` de la orden que precede a la anulación: el segundo, porque el primero es el del lote. */
+  const relectura = (t: ReturnType<typeof preparar>, m: string) => m === "read" && t.metodos().includes("read");
+  const sinComprobar = (ref: string, cobro = {}) => expect.objectContaining({ severity: "ERROR", alerta: "cobro_por_verificar", motivo: "anulacion_sin_comprobar", ref, ...cobro });
+
+  it.each([
+    ["un pago por revisar", "<p>REVISAR: ya no es el cobro vigente [revisar:manejoqr:T0]</p>"],
+    ["un cobro con tarjeta", "<p>Cobro con tarjeta emitido (libelula) por Bs 1.00 — transacción T1</p>"],
+  ])("llega la nota de %s después de leer el lote: no lo anula", async (_, body) => {
+    const t = preparar();
+    const { o } = await t.conQr();
+    let puesta = false;
+    t.despues.push((m) => {
+      if (m !== "search_read" || puesta || !t.metodos().includes("read") || !t.mqs.pedidos.length) return;
+      puesta = true;
+      t.bd["mail.message"].push({ id: 1, model: "sale.order", res_id: o.id, body });
+    });
+    // Con el QR ya consultado, la nota se escribe antes de la relectura final.
+    expect(await t.limpiar()).toMatchObject({ cambiaron: 1 });
+    expect(o.state).toBe("draft");
+  });
+
+  it("el proveedor falla en la comprobación posterior: avisa que no se pudo comprobar", async () => {
+    const t = preparar();
+    const { o, tx } = await t.conQr();
+    t.despues.push((m) => void (m === "action_cancel" && (t.mqs.falla = "red")));
+    const r = await t.limpiar();
+    expect(r).toMatchObject({ sin_comprobar: 1 });
+    expect(r).not.toHaveProperty("anulados");
+    expect(alertas()).toEqual([sinComprobar(o.name, { proveedor: "manejoqr", tx })]);
+  });
+
+  it("el cobro pasa a revisión justo al anular: avisa que no se pudo comprobar", async () => {
+    const t = preparar();
+    const { o, tx } = await t.conQr();
+    t.despues.push((m) => void (m === "action_cancel" && (t.mqs.cobros.get(tx)!.estado = "EN_REVISION")));
+    expect(await t.limpiar()).toMatchObject({ sin_comprobar: 1 });
+    expect(alertas()).toEqual([sinComprobar(o.name, { tx })]);
+  });
+
+  it("el comprador recibe su primer QR justo al anular: avisa con ese cobro", async () => {
+    const t = preparar();
+    const o = t.pedido();
+    t.despues.push((m) => void (m === "action_cancel" && (o.reference = "manejoqr:nuevo")));
+    expect(await t.limpiar()).toMatchObject({ sin_comprobar: 1 });
+    expect(alertas()).toEqual([sinComprobar(o.name, { proveedor: "manejoqr", tx: "nuevo" })]);
+  });
+
+  it("Odoo no responde y todavía no figura anulado: puede anularse después, así que avisa", async () => {
+    const t = preparar();
+    const o = t.pedido();
+    t.antes.push((m) => {
+      if (m === "action_cancel") throw new TypeError("fetch failed");
+    });
+    expect(await t.limpiar()).toMatchObject({ sin_comprobar: 1 });
+    expect(alertas()).toEqual([sinComprobar(o.name)]);
+  });
+
   it("el equipo confirmó el pedido antes de la relectura: no lo anula", async () => {
     const t = preparar();
     const { o } = await t.conQr();
-    t.antes.push((m) => void (m === "read" && (o.state = "sale")));
+    t.antes.push((m) => void (relectura(t, m) && (o.state = "sale")));
     expect(await t.limpiar()).toMatchObject({ cambiaron: 1 });
     expect(o.state).toBe("sale");
     expect(t.metodos()).not.toContain("action_cancel");
@@ -291,9 +407,8 @@ describe("si algo cambia mientras anula", () => {
   it("el comprador pidió otro QR antes de la relectura: no lo anula", async () => {
     const t = preparar();
     const { o } = await t.conQr();
-    t.antes.push((m) => void (m === "read" && (o.reference = "manejoqr:nuevo")));
-    // El cobro nuevo no existe en el simulador: comprobarlo falla, y el pedido queda igual.
-    expect(await t.limpiar()).not.toHaveProperty("anulados");
+    t.antes.push((m) => void (relectura(t, m) && (o.reference = "manejoqr:nuevo")));
+    expect(await t.limpiar()).toMatchObject({ cambiaron: 1 });
     expect(o.state).toBe("draft");
   });
 
@@ -336,7 +451,7 @@ describe("tiempo", () => {
   it("sin tiempo no lee ni anula nada, y queda para mañana", async () => {
     const t = preparar();
     t.pedido();
-    expect(await t.limpiar(() => 14_000)).toMatchObject({ completa: false });
+    expect(await t.limpiar(() => 14_000)).toMatchObject({ severity: "WARNING" });
     expect(t.metodos()).toEqual([]);
   });
 
@@ -351,20 +466,43 @@ describe("tiempo", () => {
 
   it("corta a tiempo y dice qué pedido quedó sin comprobar", async () => {
     const t = preparar();
-    const { o } = await t.conQr();
+    const { o, tx } = await t.conQr();
     t.despues.push((m) => (m === "action_cancel" ? new Promise(() => {}) : undefined));
     let lecturas = 0;
-    // El primer valor abre la limpieza; `conLimite` recibe un plazo corto.
+    // La segunda lectura del reloj es el plazo total.
     await t.limpiar(() => (lecturas++ === 1 ? 300 : 45_000));
-    expect(registros()).toContainEqual({ severity: "ERROR", message: "Pedido anulado sin comprobar si entró un pago", ref: o.name });
-    expect(resumen()).toMatchObject({ completa: false });
+    expect(alertas()).toEqual([expect.objectContaining({ alerta: "cobro_por_verificar", motivo: "anulacion_sin_comprobar", ref: o.name, proveedor: "manejoqr", tx })]);
+    expect(resumen()).toMatchObject({ severity: "WARNING", pendientes: 1 });
   });
 
-  it("pasa al lote siguiente: los que no puede anular no tapan a los demás", async () => {
+  it("no empieza pedidos sin margen y dice cuántos quedaron", async () => {
+    const t = preparar();
+    for (let i = 0; i < 9; i++) t.pedido();
+    let queda = 45_000;
+    t.despues.push((m) => void (m === "action_cancel" && (queda = 12_000)));
+    // Los tres que ya estaban en curso terminan; los demás siguen al día siguiente.
+    expect(await t.limpiar(() => queda)).toMatchObject({ severity: "WARNING", anulados: 3, pendientes: 6 });
+  });
+
+  it("el orden cambia de un día a otro: los que siempre gastan tiempo no tapan a los demás", async () => {
+    const t = preparar();
+    for (let i = 0; i < 30; i++) t.pedido({ locked: true });
+    const o = t.pedido();
+    for (let dia = 0; dia < 200 && o.state === "draft"; dia++) {
+      let queda = 45_000;
+      let vistos = 0;
+      t.antes.length = 0;
+      t.antes.push((m) => void (m === "action_cancel" && ++vistos >= 6 && (queda = 12_000)));
+      await t.limpiar(() => queda);
+    }
+    expect(o.state).toBe("cancel");
+  });
+
+  it("lee por lotes de 100 y los recorre todos", async () => {
     const t = preparar();
     for (let i = 0; i < 100; i++) t.pedido({}, null);
     const o = t.pedido();
-    expect(await t.limpiar()).toMatchObject({ sin_rastro: 100, anulados: 1, completa: true });
+    expect(await t.limpiar()).toMatchObject({ sin_rastro: 100, anulados: 1, pendientes: 0 });
     expect(o.state).toBe("cancel");
   });
 });
@@ -397,9 +535,17 @@ describe("dentro de la tarea diaria", () => {
     const t = preparar();
     t.pedido();
     t.fallas.add("mail.message.search_read");
-    expect(await t.limpiar()).toMatchObject({ completa: false });
+    expect(await t.limpiar()).toMatchObject({ severity: "WARNING", pendientes: 1 });
     expect(registros()).toContainEqual(expect.objectContaining({ severity: "ERROR", message: "La limpieza de pedidos se interrumpió" }));
     expect(t.metodos()).not.toContain("action_cancel");
+  });
+
+  it.each([{}, false, null])("una respuesta anómala de Odoo (%j) no se toma por una lista vacía", async (respuesta) => {
+    const t = preparar();
+    const c = construirConfig({ COMMERCE_PROVIDER: "odoo", ODOO_URL: "https://erp.walisuma.test", ODOO_DB: "walisuma", ODOO_API_KEY: CLAVE });
+    const odoo = new OdooClient({ url: c.ODOO_URL!, db: "walisuma", apiKey: CLAVE, protocol: "json2", fetchImpl: async () => Response.json(respuesta) });
+    await limpiarPedidos({ ...t.d, commerce: new OdooCommerceProvider(c, odoo) }, () => 45_000);
+    expect(registros()).toContainEqual(expect.objectContaining({ severity: "ERROR", message: "La limpieza de pedidos se interrumpió" }));
   });
 
   it("en modo semilla no hace nada y lo dice", async () => {

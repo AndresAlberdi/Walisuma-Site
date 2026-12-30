@@ -1,6 +1,6 @@
 /**
  * Odoo falso en memoria para pruebas: atiende /json/2/<modelo>/<método> y /jsonrpc
- * con un subconjunto de dominios (=, !=, in, <=, >=, >, like, =ilike, child_of), orden por un campo y métodos
+ * con un subconjunto de dominios (=, !=, in, <=, >=, like, =ilike, child_of), orden por un campo y métodos
  * (search_read, read, create, write, action_confirm, action_cancel, message_post).
  */
 
@@ -58,8 +58,6 @@ function cumple(bd: Bd, modelo: string, r: Registro, dominio: unknown[]): boolea
         return v !== false && v != null && (v as string | number) <= (valor as string | number);
       case ">=":
         return v !== false && v != null && (v as string | number) >= (valor as string | number);
-      case ">":
-        return v !== false && v != null && (v as string | number) > (valor as string | number);
       case "like":
         return new RegExp(patronLike(String(valor))).test(String(v || ""));
       case "=ilike":
