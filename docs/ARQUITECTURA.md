@@ -60,7 +60,7 @@ sequenceDiagram
   S->>O: reference = proveedor:transacción + nota en el pedido
   S-->>C: Referencia, token del pedido y QR
   loop cada 4 s
-    C->>S: GET /api/pedidos/<ref>/?t=<token>
+    C->>S: GET /api/pedidos/<ref>/ (cabecera x-pedido-token)
     S->>Q: getStatus (si sigue pendiente)
   end
   Q-->>S: Webhook firmado: pagado
@@ -74,7 +74,7 @@ Reglas de negocio relevantes:
 - **Conversión a BOB en centavos enteros** (`lib/currency.ts`) en el momento de emitir el QR; la tasa aplicada se informa al cliente y se anota en el pedido.
 - **Un QR vigente por pedido.** Regenerar anula el anterior (si el proveedor lo permite) y solo la transacción vigente puede confirmar el pago; un pedido pagado no admite otro QR.
 - **Confirmación idempotente.** Un webhook repetido no confirma dos veces ni duplica notas.
-- **Pedido privado.** La URL del pedido exige un token HMAC (`?t=`); sin él responde 404, igual que un pedido inexistente.
+- **Pedido privado.** El pedido exige un token HMAC; sin él responde 404, igual que un pedido inexistente. La página lo recibe en el fragmento (`/pago/pedido/<ref>/#t=<token>`), que el navegador no envía al servidor, y la API en la cabecera `x-pedido-token`: el token no queda en los registros de solicitudes del alojamiento ni en el Referer. Por compatibilidad, la API acepta todavía `?t=`, y la página pasa al fragmento un enlace anterior con `?t=`.
 
 ## 4. Caché y rendimiento
 
