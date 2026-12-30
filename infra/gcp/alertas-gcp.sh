@@ -5,13 +5,16 @@
 # Versión: 1.0 | Fecha: 2026-12-30
 #
 # Por omisión SOLO SIMULA. Trabaja por piezas, porque cada una se autoriza aparte:
-#   alertas    Canales de correo, métrica `walisuma_aviso_pago_fallido` y tres políticas
+#   alertas    Canales de correo, métrica `walisuma_aviso_pago_fallido` y cuatro políticas
 #              de Cloud Monitoring sobre los registros ERROR del sitio con el campo `alerta`:
 #                pago_revisar         dinero sin aplicar: avisa con el primero
+#                  · su motivo sin_registrar se repite en cada consulta mientras Odoo no
+#                    guarde notas: va en otra política, cada 90 minutos como máximo, para
+#                    que no agote los 20 avisos diarios de la primera
 #                cobro_por_verificar  avisa como máximo una vez por hora
 #                aviso_pago_fallido   avisa con 4 o más en 30 minutos
-#   vigilante  Vigilante externo (Healthchecks.io): canal webhook en la política
-#              `pago_revisar`, que recibe la prueba semanal, y el secreto
+#   vigilante  Vigilante externo (Healthchecks.io): una política propia que solo ve la
+#              prueba semanal y la envía por webhook, sin datos de pagos, y el secreto
 #              `walisuma-vigilante-url` que usa la tarea diaria.
 #   tarea      Cuenta de servicio sin roles de proyecto, variables del servicio y
 #              tarea de Cloud Scheduler, todos los días a las 06:30 de La Paz.
@@ -84,19 +87,24 @@ if [[ "$SI" -eq 0 && "$SIMULAR" -eq 0 && ! -t 0 ]]; then
   die 2 "Sin terminal no se puede pedir la confirmación: use --si para aplicar"
 fi
 
-for c in gcloud python3 curl; do command -v "$c" >/dev/null || die 3 "No se encontró $c"; done
+for c in gcloud python3 curl git; do command -v "$c" >/dev/null || die 3 "No se encontró $c"; done
 export CLOUDSDK_CORE_DISABLE_PROMPTS=1
+# gcloud copia lo que imprime a sus registros locales, incluidos los correos de los canales.
+export CLOUDSDK_CORE_DISABLE_FILE_LOGGING=1
 exec 3>&1 # El plan de la simulación se ve siempre, aunque se descarte la salida de gcloud.
 
 TMP="$(mktemp -d)"; chmod 700 "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
-# Los archivos con correos o direcciones no pueden estar en el repositorio, ni siquiera ignorados.
-RAIZ="$(cd "$(dirname "$0")/../.." && pwd -P)"
+# Quita correos y direcciones de aviso de los mensajes de error.
+limpiar() { sed -E 's/[^[:space:]"]+@[^[:space:]"]+/(correo)/g; s#https://hc-ping\.com[^[:space:]"]*#(dirección de aviso)#g'; }
+
+# Los archivos con correos o direcciones no pueden estar en ningún repositorio, ni siquiera ignorados.
 leer_archivo() { # $1 archivo  $2 destino
   local real
   real="$(realpath -e -- "$1" 2>/dev/null)" || die 2 "No se pudo leer el archivo indicado"
-  [[ "$real" != "$RAIZ"/* ]] || die 2 "El archivo está dentro del repositorio, que es público: guárdelo fuera"
+  ! git -C "$(dirname "$real")" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+    || die 2 "El archivo está dentro de un repositorio, y este es público: guárdelo fuera"
   tr -d '\r' <"$real" | sed 's/[[:space:]]*$//; /^$/d' >"$2"
 }
 if [[ -n "$CORREOS" ]]; then
@@ -128,19 +136,26 @@ existe() {
   for intento in 1 2 3; do
     if error="$("$@" 2>&1 >/dev/null)"; then return 0; fi
     if grep -q 'NOT_FOUND' <<<"$error"; then return 1; fi
-    if [[ "$SIMULAR" -eq 1 ]] && grep -qE 'SERVICE_DISABLED|has not been used in project|is not enabled' <<<"$error"; then return 1; fi
+    # Con la API de Scheduler apagada no hay tarea. Las demás consultas solo lo admiten al simular.
+    if [[ "$SIMULAR" -eq 1 || "$*" == "gcloud scheduler jobs describe "* ]] && grep -qE 'SERVICE_DISABLED|has not been used in project|is not enabled' <<<"$error"; then return 1; fi
     [[ "$intento" -eq 3 ]] || sleep "${ESPERA_REINTENTO:-10}"
   done
-  echo "$error" >&2
-  die 3 "No se pudo comprobar si el recurso existe. No se modificó; repita el script"
+  limpiar <<<"$error" >&2
+  die 3 "No se pudo comprobar si el recurso existe. Se detuvo aquí; repita el script: continúa donde quedó"
 }
 ejecutar() {
   if [[ "$SIMULAR" -eq 1 ]]; then printf '   [simulación] %s\n' "$*" >&3; return 0; fi
-  "$@"
+  correr "$@"
+}
+correr() { # Ejecuta y, si gcloud escribe algo por stderr, lo muestra sin datos.
+  local rc=0
+  "$@" 2>"$TMP/stderr" || rc=$?
+  limpiar <"$TMP/stderr" >&2
+  return "$rc"
 }
 crear() { # Crea un recurso y devuelve su nombre.
   if [[ "$SIMULAR" -eq 1 ]]; then printf '   [simulación] %s\n' "$*" >&3; echo "projects/${PROYECTO}/simulado"; return 0; fi
-  "$@" --format='value(name)'
+  correr "$@" --format='value(name)'
 }
 
 # Recursos de Monitoring que creó este script, por su etiqueta `pieza`. Nunca toca los demás.
@@ -148,7 +163,9 @@ listar() { # $1 policies|channels
   local salida="$TMP/$1.json"
   if [[ "$1" == policies ]]; then gcloud monitoring policies list --project "$PROYECTO" --format=json >"$salida" 2>"$TMP/error"
   else gcloud beta monitoring channels list --project "$PROYECTO" --format=json >"$salida" 2>"$TMP/error"; fi \
-    || { sed 's/[^[:space:]]*@[^[:space:]]*/(correo)/g' "$TMP/error" >&2; die 3 "No se pudo listar $1. No se modificó; repita el script"; }
+    || { limpiar <"$TMP/error" >&2; die 3 "No se pudo listar $1. No se modificó; repita el script"; }
+  python3 -I -S -c 'import json,sys; assert isinstance(json.load(open(sys.argv[1])), list)' "$salida" 2>/dev/null \
+    || die 3 "Google no devolvió una lista válida de $1. No se modificó"
 }
 nombres() { # $1 policies|channels  $2 pieza
   python3 -I -S - "$TMP/$1.json" "$2" <<'PY'
@@ -168,7 +185,7 @@ unico() { # Nombre del recurso con esa etiqueta, o vacío. Dos o más: no se adi
 cat <<RESUMEN
 
 walisuma.bo · alertas v${SCRIPT_VERSION}
-  Cuenta:    ${CUENTA}
+  Cuenta:    ${CUENTA:0:3}…@${CUENTA#*@}
   Proyecto:  ${PROYECTO}   Ambiente: ${AMBIENTE}   Servicio: ${SERVICIO} (${REGION})
   Pieza:     ${PIEZA}$([[ "$DESHACER" -eq 1 ]] && echo " · DESHACER")
   Modo:      $([[ "$SIMULAR" -eq 1 ]] && echo "SIMULACIÓN (no escribe)" || echo "APLICAR")
@@ -191,15 +208,21 @@ marca = "" if ambiente == "production" else "[%s] " % ambiente.upper()
 campos = {c: "EXTRACT(jsonPayload.%s)" % c for c in ("ref", "proveedor", "tx", "motivo")}
 datos = "\n".join("- %s: ${log.extracted_label.%s}" % (n, c) for n, c in
     (("Pedido", "ref"), ("Proveedor", "proveedor"), ("Transacción", "tx"), ("Motivo", "motivo")))
-def registro(señal):
+def registro(señal, extra=""):
     return {"displayName": "Registro " + señal,
-            "conditionMatchedLog": {"filter": filtro + json.dumps(señal), "labelExtractors": campos}}
+            "conditionMatchedLog": {"filter": filtro + json.dumps(señal) + extra, "labelExtractors": campos}}
 P = {
  "pago-revisar": ("Pago por revisar",
     "Hay dinero recibido que no pudo confirmar un pedido.\n\n" + datos + "\n\n**Qué hacer:** abra el pedido en Odoo, lea la nota "
     "«REVISAR» y confirme o devuelva el pago. Si no hay pedido, ubique la transacción en el proveedor de pago.\n\n"
     "Si el motivo es `prueba_semanal`, es el control de los lunes: no hay nada que hacer.",
-    registro("pago_revisar"), "300s"),
+    registro("pago_revisar", ' AND NOT jsonPayload.motivo="sin_registrar"'), "300s"),
+ "pago-sin-registrar": ("Pago por revisar sin nota en Odoo",
+    "Hay dinero recibido que no confirmó un pedido, y Odoo no dejó guardar la nota.\n\n" + datos + "\n\n**Qué hacer:** revise que Odoo "
+    "responda y busque la transacción en el proveedor de pago. Se avisa como máximo cada 90 minutos: puede haber otros pagos en el registro.",
+    registro("pago_revisar", ' AND jsonPayload.motivo="sin_registrar"'), "5400s"),
+ "prueba-semanal": ("Prueba semanal de las alertas", "Control automático. No requiere ninguna acción.",
+    {"displayName": "Prueba semanal", "conditionMatchedLog": {"filter": filtro + '"pago_revisar" AND jsonPayload.motivo="prueba_semanal"'}}, "300s"),
  "cobro-por-verificar": ("Cobro por verificar",
     "Un pedido tiene un cobro de un proveedor que ya no está configurado. **No prueba que haya dinero.**\n\n" + datos +
     "\n\n**Qué hacer:** verifique la transacción con ese proveedor. Se avisa como máximo una vez por hora: puede haber otros pedidos en el registro.",
@@ -242,7 +265,7 @@ guardar_politica() { # $1 pieza  $2.. canales
 
 # ------------------------------------------------------------------ alertas ---
 aplicar_alertas() {
-  local correo nombre canales=() sobran=() webhook
+  local correo nombre canales=() sobran=()
   listar channels; listar policies
   info "Canales de correo"
   python3 -I -S - "$TMP/channels.json" >"$TMP/actuales" <<'PY'
@@ -257,11 +280,12 @@ PY
     cut -d' ' -f2 "$TMP/actuales" >"$TMP/correos"
   fi
   while read -r correo; do
-    nombre="$(awk -v c="${correo,,}" 'tolower($2)==c {print $1; exit}' "$TMP/actuales")"
+    nombre="$(BUSCADO="${correo,,}" awk 'tolower($2)==ENVIRON["BUSCADO"] {print $1; exit}' "$TMP/actuales")"
     if [[ -z "$nombre" ]]; then
       python3 -I -S -c 'import json,sys; print(json.dumps({"type":"email","displayName":"Alertas walisuma.bo","enabled":True,"labels":{"email_address":sys.stdin.read().strip()},"userLabels":{"origen":"walisuma-alertas","pieza":"correo"}}))' \
         <<<"$correo" >"$TMP/canal.json"
-      nombre="$(crear gcloud beta monitoring channels create --channel-content-from-file "$TMP/canal.json" --project "$PROYECTO" --quiet)"
+      nombre="$(crear gcloud beta monitoring channels create --channel-content-from-file "$TMP/canal.json" --project "$PROYECTO" --quiet)" \
+        || die 3 "No se pudo crear un canal de correo. Repita con el mismo archivo: sin él quedarían menos destinatarios"
     fi
     canales+=("$nombre")
   done <"$TMP/correos"
@@ -277,8 +301,8 @@ PY
   ok "$METRICA"
 
   info "Políticas"
-  webhook="$(unico channels vigilante)"
-  guardar_politica pago-revisar "${canales[@]}" ${webhook:+"$webhook"}
+  guardar_politica pago-revisar "${canales[@]}"
+  guardar_politica pago-sin-registrar "${canales[@]}"
   guardar_politica cobro-por-verificar "${canales[@]}"
   guardar_politica aviso-pago-fallido "${canales[@]}"
   # Al final: un canal en uso no se puede borrar.
@@ -288,9 +312,9 @@ PY
 deshacer_alertas() {
   local p n
   listar policies; listar channels
-  [[ -z "$(unico channels vigilante)" ]] || die 2 "Primero deshaga la pieza vigilante"
+  [[ -z "$(nombres channels vigilante)$(nombres policies prueba-semanal)" ]] || die 2 "Primero deshaga la pieza vigilante"
   info "Retirar políticas, métrica y canales de correo"
-  for p in pago-revisar cobro-por-verificar aviso-pago-fallido; do
+  for p in pago-revisar pago-sin-registrar cobro-por-verificar aviso-pago-fallido; do
     for n in $(nombres policies "$p"); do ejecutar gcloud monitoring policies delete "$n" --project "$PROYECTO" --quiet; done
   done
   if existe gcloud logging metrics describe "$METRICA" --project "$PROYECTO"; then
@@ -301,39 +325,44 @@ deshacer_alertas() {
 }
 
 # ---------------------------------------------------------------- vigilante ---
+enlazado() { # De los canales indicados, el que usa la política de la prueba semanal; si ninguno, el primero.
+  python3 -I -S - "$TMP/policies.json" "$@" <<'PY'
+import json, sys
+canales = sys.argv[2:]
+usados = {c for p in json.load(open(sys.argv[1])) if p.get("userLabels", {}).get("origen") == "walisuma-alertas"
+          and p["userLabels"].get("pieza") == "prueba-semanal" for c in p.get("notificationChannels", [])}
+print(next((c for c in canales if c in usados), canales[0] if canales else ""))
+PY
+}
 SA_RUNTIME="walisuma-site-run@${PROYECTO}.iam.gserviceaccount.com"
 aplicar_vigilante() {
-  local politica viejo nuevo versiones
+  local canal n versiones previos=()
   listar channels; listar policies
-  politica="$(unico policies pago-revisar)"
-  [[ -n "$politica" ]] || die 2 "Primero aplique la pieza alertas"
-  viejo="$(unico channels vigilante)"
+  [[ -n "$(nombres policies pago-revisar)" ]] || die 2 "Primero aplique la pieza alertas"
+  # Una renovación cortada deja más de un canal: se conserva el enlazado y se retiran los demás.
+  mapfile -t previos < <(nombres channels vigilante)
+  canal="$(enlazado "${previos[@]}")"
   if existe gcloud secrets describe "$SECRETO" --project "$PROYECTO"; then
     versiones="$(gcloud secrets versions list "$SECRETO" --project "$PROYECTO" --filter='state=ENABLED' --format='value(name)' --limit 1 2>/dev/null)" \
       || die 3 "No se pudieron consultar las versiones de $SECRETO. No se modificó"
   else
     versiones="sin_secreto"
   fi
-  if [[ -z "$VIGILANTE" && ( -z "$viejo" || -z "$versiones" || "$versiones" == sin_secreto ) ]]; then
+  if [[ -z "$VIGILANTE" && ( -z "$canal" || -z "$versiones" || "$versiones" == sin_secreto ) ]]; then
     die 2 "Faltan las direcciones del vigilante: indique --vigilante-desde"
   fi
 
-  info "Canal de la prueba semanal"
-  if [[ -z "$viejo" || "$RENOVAR" -eq 1 ]]; then
+  info "Prueba semanal"
+  if [[ -n "$VIGILANTE" && "$RENOVAR" -eq 0 && -n "$canal" && -n "$versiones" && "$versiones" != sin_secreto ]]; then
+    echo "   Ya había direcciones y se conservan. Para cambiarlas use --renovar"
+  fi
+  if [[ -z "$canal" || "$RENOVAR" -eq 1 ]]; then
     python3 -I -S -c 'import json,sys; print(json.dumps({"type":"webhook_tokenauth","displayName":"Prueba semanal walisuma.bo","enabled":True,"labels":{"url":sys.stdin.read().strip()},"userLabels":{"origen":"walisuma-alertas","pieza":"vigilante"}}))' \
       <"$TMP/semanal" >"$TMP/canal.json"
-    nuevo="$(crear gcloud beta monitoring channels create --channel-content-from-file "$TMP/canal.json" --project "$PROYECTO" --quiet)"
-    ejecutar gcloud monitoring policies update "$politica" --add-notification-channels "$nuevo" --project "$PROYECTO" --quiet >/dev/null
-    if [[ -n "$viejo" ]]; then
-      ejecutar gcloud monitoring policies update "$politica" --remove-notification-channels "$viejo" --project "$PROYECTO" --quiet >/dev/null
-      borrar_canal "$viejo"
-    fi
-  else
-    # Repara una corrida que se cortó entre crear el canal y enlazarlo. Enlazar otra vez no lo duplica.
-    grep -qF "\"$viejo\"" "$TMP/policies.json" \
-      || ejecutar gcloud monitoring policies update "$politica" --add-notification-channels "$viejo" --project "$PROYECTO" --quiet >/dev/null
+    canal="$(crear gcloud beta monitoring channels create --channel-content-from-file "$TMP/canal.json" --project "$PROYECTO" --quiet)"
   fi
-  ok "Canal enlazado a la política pago-revisar"
+  guardar_politica prueba-semanal "$canal"
+  for n in "${previos[@]}"; do [[ "$n" == "$canal" ]] || borrar_canal "$n"; done
 
   info "Secreto del vigilante diario"
   if [[ "$versiones" == sin_secreto ]]; then
@@ -348,51 +377,61 @@ aplicar_vigilante() {
   ok "$SECRETO, legible solo por la cuenta del sitio"
 }
 deshacer_vigilante() {
-  local canal politica
+  local n
   if existe gcloud scheduler jobs describe "$TAREA" --location "$REGION" --project "$PROYECTO"; then die 2 "Primero deshaga la pieza tarea"; fi
   listar channels; listar policies
-  info "Retirar el canal de la prueba semanal"
-  canal="$(unico channels vigilante)"; politica="$(unico policies pago-revisar)"
-  if [[ -n "$canal" ]]; then
-    [[ -z "$politica" ]] || ejecutar gcloud monitoring policies update "$politica" --remove-notification-channels "$canal" --project "$PROYECTO" --quiet >/dev/null
-    borrar_canal "$canal"
-  fi
-  ok "Canal retirado. El secreto $SECRETO se conserva; los controles se pausan en Healthchecks.io"
+  info "Retirar la prueba semanal"
+  for n in $(nombres policies prueba-semanal); do ejecutar gcloud monitoring policies delete "$n" --project "$PROYECTO" --quiet; done
+  for n in $(nombres channels vigilante); do borrar_canal "$n"; done
+  ok "Prueba semanal retirada. El secreto $SECRETO se conserva; los controles se pausan en Healthchecks.io"
 }
 
 # -------------------------------------------------------------------- tarea ---
 CUENTA_TAREA="${SA_TAREA}@${PROYECTO}.iam.gserviceaccount.com"
+MARCA_CUENTA="Creada por alertas-gcp.sh"
+cuenta_propia() { # La cuenta se reconoce por su descripción: otra con el mismo nombre no se usa ni se borra.
+  local d
+  d="$(gcloud iam service-accounts describe "$CUENTA_TAREA" --project "$PROYECTO" --format='value(description)' 2>/dev/null)" \
+    || die 3 "No se pudo leer la cuenta de la tarea. Se detuvo aquí; repita el script"
+  [[ "$d" == "$MARCA_CUENTA" ]] || die 2 "Ya existe una cuenta ${SA_TAREA}@ que no creó este script: revísela a mano"
+}
 aplicar_tarea() {
-  local codigo intento accion=create
+  local codigo="" intento accion=create
   existe gcloud secrets describe "$SECRETO" --project "$PROYECTO" || die 2 "Primero aplique la pieza vigilante"
   info "Cuenta de servicio de la tarea (sin roles)"
   ejecutar gcloud services enable cloudscheduler.googleapis.com --project "$PROYECTO" --quiet
-  if ! existe gcloud iam service-accounts describe "$CUENTA_TAREA" --project "$PROYECTO"; then
-    ejecutar gcloud iam service-accounts create "$SA_TAREA" --display-name "Tarea diaria de walisuma.bo" --project "$PROYECTO" --quiet
+  if existe gcloud iam service-accounts describe "$CUENTA_TAREA" --project "$PROYECTO"; then
+    cuenta_propia
+  else
+    ejecutar gcloud iam service-accounts create "$SA_TAREA" --display-name "Tarea diaria de walisuma.bo" --description "$MARCA_CUENTA" --project "$PROYECTO" --quiet
   fi
   ok "$CUENTA_TAREA"
 
   info "Variables del servicio (crea una revisión nueva)"
   ejecutar gcloud run services update "$SERVICIO" --region "$REGION" --project "$PROYECTO" --quiet \
     --update-env-vars "TAREAS_AUDIENCIA=${URL},TAREAS_CUENTA=${CUENTA_TAREA}" --update-secrets "VIGILANTE_URL=${SECRETO}:latest"
-  # Sin token la ruta debe rechazar. Si no existe (404) o acepta (2xx), no se programa nada.
+  if existe gcloud scheduler jobs describe "$TAREA" --location "$REGION" --project "$PROYECTO"; then accion=update; fi
+  # Sin token la ruta debe rechazar con 401. Un 403 no sirve: Cloud Run lo da antes de llegar a ella.
   if [[ "$SIMULAR" -eq 0 ]]; then
     for intento in 1 2 3; do
       codigo="$(curl -s -o /dev/null -m 30 -w '%{http_code}' -X POST "${URL}${RUTA}" || true)"
-      [[ "$codigo" != 401 && "$codigo" != 403 ]] || break
+      [[ "$codigo" != 401 ]] || break
       [[ "$intento" -eq 3 ]] || sleep "${ESPERA_REINTENTO:-10}"
     done
-    [[ "$codigo" == 401 || "$codigo" == 403 ]] \
-      || die 3 "La ruta ${RUTA} respondió ${codigo} sin token, y debía rechazar con 401 o 403. No se creó la tarea; para quitar lo ya hecho use --deshacer"
+    if [[ "$codigo" != 401 ]]; then
+      [[ "$accion" == create ]] || ejecutar gcloud scheduler jobs pause "$TAREA" --location "$REGION" --project "$PROYECTO" --quiet
+      die 3 "La ruta ${RUTA} respondió ${codigo} sin token, y debía rechazar con 401. No se programó la tarea (si ya existía, quedó en pausa); para quitar lo ya hecho use --deshacer"
+    fi
   fi
   ok "La ruta rechaza llamadas sin token"
 
   info "Cloud Scheduler"
-  if existe gcloud scheduler jobs describe "$TAREA" --location "$REGION" --project "$PROYECTO"; then accion=update; fi
   ejecutar gcloud scheduler jobs "$accion" http "$TAREA" --location "$REGION" --project "$PROYECTO" --quiet \
     --schedule "30 6 * * *" --time-zone "America/La_Paz" --uri "${URL}${RUTA}" --http-method POST \
     --oidc-service-account-email "$CUENTA_TAREA" --oidc-token-audience "$URL" \
     --attempt-deadline 300s --max-retry-attempts 2 --min-backoff 60s
+  # `update` no reanuda una tarea en pausa.
+  [[ "$accion" == create ]] || ejecutar gcloud scheduler jobs resume "$TAREA" --location "$REGION" --project "$PROYECTO" --quiet
   ok "$TAREA: todos los días a las 06:30 de La Paz"
 }
 deshacer_tarea() {
@@ -403,6 +442,7 @@ deshacer_tarea() {
   ejecutar gcloud run services update "$SERVICIO" --region "$REGION" --project "$PROYECTO" --quiet \
     --remove-env-vars TAREAS_AUDIENCIA,TAREAS_CUENTA --remove-secrets VIGILANTE_URL
   if existe gcloud iam service-accounts describe "$CUENTA_TAREA" --project "$PROYECTO"; then
+    cuenta_propia
     ejecutar gcloud iam service-accounts delete "$CUENTA_TAREA" --project "$PROYECTO" --quiet
   fi
   ok "Tarea, variables y cuenta retiradas"

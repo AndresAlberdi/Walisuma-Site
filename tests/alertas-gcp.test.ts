@@ -22,7 +22,11 @@ def salir(m): sys.stderr.write("ERROR: (gcloud) " + m + "\\n"); sys.exit(1)
 def op(n): return a[a.index(n) + 1] if n in a else None
 def ruta(t, n): return os.path.join(E, t + "__" + n.replace("/", "_"))
 def todos(t): return [json.load(open(os.path.join(E, f))) for f in sorted(os.listdir(E)) if f.startswith(t + "__")]
-if os.environ.get("FALLO") and os.environ["FALLO"] in linea: salir("PERMISSION_DENIED: denied")
+if os.environ.get("CLOUDSDK_CORE_DISABLE_FILE_LOGGING") != "1": salir("guardaría datos en sus registros locales")
+if os.environ.get("FALLO") and os.environ["FALLO"] in linea: salir("PERMISSION_DENIED: denied uno@example.com https://hc-ping.com/11111111-1111-4111-8111-111111111111")
+APAGADA = os.path.join(E, "scheduler-apagado")
+if a[:2] == ["scheduler", "jobs"] and os.path.exists(APAGADA): salir("SERVICE_DISABLED: Cloud Scheduler API has not been used in project")
+if a[:3] == ["services", "enable", "cloudscheduler.googleapis.com"] and os.path.exists(APAGADA): os.remove(APAGADA)
 def recurso(t, accion, nombre, datos=None):
     r = ruta(t, nombre)
     if accion == "create":
@@ -31,6 +35,7 @@ def recurso(t, accion, nombre, datos=None):
     elif not os.path.exists(r): salir("NOT_FOUND: no existe")
     elif accion == "update" and datos is not None: json.dump(datos, open(r, "w"))
     elif accion == "delete": os.remove(r)
+    elif accion in ("pause", "resume"): json.dump({**json.load(open(r)), "pausada": accion == "pause"}, open(r, "w"))
 if a[:2] == ["auth", "list"]: print("prueba@example.com")
 elif a[:3] == ["run", "services", "describe"]: print("https://sitio.example.com")
 elif a[:3] == ["beta", "monitoring", "channels"]:
@@ -65,8 +70,16 @@ elif a[:3] == ["secrets", "versions", "list"]:
 elif a[:3] == ["secrets", "versions", "add"]: json.dump(open(op("--data-file")).read(), open(ruta("version", a[3]), "w"))
 elif a[:2] == ["secrets", "add-iam-policy-binding"]: pass
 elif a[0] == "secrets": recurso("secreto", a[1], a[2])
-elif a[:2] == ["iam", "service-accounts"]: recurso("cuenta", a[2], a[3].split("@")[0])
+elif a[:2] == ["iam", "service-accounts"]:
+    c = a[3].split("@")[0]; recurso("cuenta", a[2], c, {"descripcion": op("--description")})
+    if a[2] == "describe": print(json.load(open(ruta("cuenta", c)))["descripcion"])
 elif a[:2] == ["scheduler", "jobs"]: recurso("tarea", a[2], a[4] if a[3] == "http" else a[3], {"linea": linea})
+`;
+
+/** Anota sus argumentos, que cualquier usuario del equipo puede ver, y llama al verdadero. */
+const espia = (orden: string) => `#!/usr/bin/env bash
+echo "${orden} $*" >> "$ESTADO/registro"
+exec /usr/bin/${orden} "$@"
 `;
 
 const CURL_FALSO = `#!/usr/bin/env bash
@@ -99,7 +112,7 @@ beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "alertas-"));
   estado = path.join(dir, "estado");
   mkdirSync(estado);
-  for (const [n, c] of [["gcloud", GCLOUD_FALSO], ["curl", CURL_FALSO]] as const) {
+  for (const [n, c] of [["gcloud", GCLOUD_FALSO], ["curl", CURL_FALSO], ["awk", espia("awk")]] as const) {
     writeFileSync(path.join(dir, n), c);
     chmodSync(path.join(dir, n), 0o755);
   }
@@ -149,7 +162,7 @@ describe("alertas-gcp.sh: alertas", () => {
     const r = bien(correr("alertas", ["--correos-desde", archivo("c", "uno@example.com\n")], { aplicar: false }));
     expect(r.escrituras).toEqual([]);
     expect(r.stdout).toContain("SIMULACIÓN");
-    expect(r.stdout.match(/\[simulación\] gcloud monitoring policies create/g)).toHaveLength(3);
+    expect(r.stdout.match(/\[simulación\] gcloud monitoring policies create/g)).toHaveLength(4);
     expect(r.stdout + r.stderr).not.toContain("uno@example.com");
   });
 
@@ -157,7 +170,7 @@ describe("alertas-gcp.sh: alertas", () => {
     const r = bien(alertas());
     const filtros = ["pago-revisar", "cobro-por-verificar"].map((p) => politica(p).conditions[0].conditionMatchedLog!);
     expect(filtros[0].filter).toBe(
-      'resource.type="cloud_run_revision" AND resource.labels.service_name="walisuma-site" AND severity=ERROR AND jsonPayload.alerta="pago_revisar"',
+      'resource.type="cloud_run_revision" AND resource.labels.service_name="walisuma-site" AND severity=ERROR AND jsonPayload.alerta="pago_revisar" AND NOT jsonPayload.motivo="sin_registrar"',
     );
     expect(filtros[1].filter).toContain('jsonPayload.alerta="cobro_por_verificar"');
     expect(Object.keys(filtros[0].labelExtractors).sort()).toEqual(["motivo", "proveedor", "ref", "tx"]);
@@ -166,6 +179,13 @@ describe("alertas-gcp.sh: alertas", () => {
     expect(guardados<{ filtro: string }>("metrica")[0].filtro).toContain('jsonPayload.alerta="aviso_pago_fallido"');
     for (const p of guardados<Politica>("politica")) expect(p.notificationChannels).toHaveLength(2);
     expect(r.llamadas.join("\n") + r.stdout + r.stderr).not.toMatch(/(uno|dos)@example\.com/);
+  });
+
+  it("el motivo que se repite en cada consulta va aparte, para no agotar los avisos de un pago real", () => {
+    bien(alertas());
+    const p = politica("pago-sin-registrar");
+    expect(p.conditions[0].conditionMatchedLog!.filter).toMatch(/alerta="pago_revisar" AND jsonPayload\.motivo="sin_registrar"$/);
+    expect(p.alertStrategy.notificationRateLimit?.period).toBe("5400s");
   });
 
   it("avisa con 4 fallos en 30 minutos, no con 3", () => {
@@ -193,6 +213,14 @@ describe("alertas-gcp.sh: alertas", () => {
     expect([...politica("pago-revisar").notificationChannels].sort()).toEqual(vivos);
   });
 
+  it("con dos políticas iguales no adivina cuál es la buena", () => {
+    bien(alertas());
+    writeFileSync(path.join(estado, "politica__copia"), JSON.stringify({ ...politica("pago-revisar"), name: "projects/p/alertPolicies/copia" }));
+    const r = correr("alertas");
+    expect(r.status).toBe(3);
+    expect(r.stderr).toContain("Hay más de un recurso");
+  });
+
   it("espera a que la métrica nueva esté disponible", () => {
     writeFileSync(path.join(estado, "metrica-lenta"), "");
     bien(alertas());
@@ -200,11 +228,15 @@ describe("alertas-gcp.sh: alertas", () => {
   });
 
   it("no toca recursos ajenos y al deshacer retira solo los propios", () => {
-    const ajeno = { name: "projects/p/notificationChannels/9", type: "email", labels: { email_address: "ajeno@example.com" } };
-    writeFileSync(path.join(estado, "canal__ajeno"), JSON.stringify(ajeno));
+    const canal = { type: "email", labels: { email_address: "ajeno@example.com" } };
+    const ajenos = [
+      { name: "projects/p/notificationChannels/8", ...canal },
+      { name: "projects/p/notificationChannels/9", ...canal, userLabels: { origen: "otro", pieza: "correo" } },
+    ];
+    ajenos.forEach((c, i) => writeFileSync(path.join(estado, `canal__ajeno${i}`), JSON.stringify(c)));
     bien(alertas());
     bien(correr("alertas", ["--deshacer"]));
-    expect(guardados<Canal>("canal")).toEqual([ajeno]);
+    expect(guardados<Canal>("canal")).toEqual(ajenos);
     expect(guardados("politica")).toHaveLength(0);
     expect(guardados("metrica")).toHaveLength(0);
     bien(correr("alertas", ["--deshacer"]));
@@ -214,7 +246,14 @@ describe("alertas-gcp.sh: alertas", () => {
     bien(alertas());
     const r = bien(correr("alertas", ["--deshacer"], { aplicar: false }));
     expect(r.escrituras).toEqual([]);
-    expect(guardados("politica")).toHaveLength(3);
+    expect(guardados("politica")).toHaveLength(4);
+  });
+
+  it("aunque Google repita un correo en el error, no se muestra", () => {
+    const r = correr("alertas", ["--correos-desde", archivo("c", "uno@example.com\n")], { fallo: "channels create" });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("PERMISSION_DENIED");
+    expect(r.stdout + r.stderr).not.toMatch(/uno@example|hc-ping/);
   });
 
   it.each(["channels list", "policies list", "metrics describe"])("si no puede consultar (%s), se detiene sin crear políticas", (fallo) => {
@@ -229,7 +268,7 @@ describe("alertas-gcp.sh: alertas", () => {
     expect(alertas("uno@example.com\nno es un correo\n").status).toBe(2);
     const r = correr("alertas", ["--correos-desde", path.join(RAIZ, "package.json")]);
     expect(r.status).toBe(2);
-    expect(r.stderr).toContain("dentro del repositorio");
+    expect(r.stderr).toContain("dentro de un repositorio");
     expect(guardados("canal")).toHaveLength(0);
   });
 });
@@ -244,13 +283,19 @@ describe("alertas-gcp.sh: vigilante", () => {
     }
   });
 
-  it("enlaza la prueba semanal solo a pago_revisar y no muestra las direcciones", () => {
+  it("solo la prueba semanal sale al vigilante, sin datos de pagos y sin mostrar las direcciones", () => {
     bien(alertas());
     const r = bien(correr("vigilante", ["--vigilante-desde", vigilante()]));
     const canal = guardados<Canal>("canal").find((c) => c.type === "webhook_tokenauth")!;
     expect(canal.labels.url).toBe(SEMANAL);
-    expect(politica("pago-revisar").notificationChannels).toContain(canal.name);
-    expect(politica("aviso-pago-fallido").notificationChannels).not.toContain(canal.name);
+    const p = politica("prueba-semanal");
+    expect(p.notificationChannels).toEqual([canal.name]);
+    expect(p.conditions[0].conditionMatchedLog!.filter).toMatch(/motivo="prueba_semanal"$/);
+    expect(JSON.stringify(p)).not.toContain("extracted_label");
+    expect(p.conditions[0].conditionMatchedLog!.labelExtractors).toBeUndefined();
+    const demas = guardados<Politica>("politica").filter((x) => x.name !== p.name);
+    expect(demas).toHaveLength(4);
+    for (const x of demas) expect(x.notificationChannels, x.name).not.toContain(canal.name);
     expect(guardados<string>("version")).toEqual([DIARIA]);
     expect(r.llamadas.join("\n") + r.stdout + r.stderr).not.toContain("hc-ping.com");
   });
@@ -261,7 +306,7 @@ describe("alertas-gcp.sh: vigilante", () => {
     const r = bien(correr("vigilante"));
     expect(r.llamadas.filter((l) => /versions add|channels create/.test(l))).toEqual([]);
     bien(correr("alertas"));
-    expect(politica("pago-revisar").notificationChannels).toHaveLength(3);
+    expect(politica("prueba-semanal").notificationChannels).toHaveLength(1);
   });
 
   it("--renovar reemplaza las dos direcciones", () => {
@@ -271,6 +316,62 @@ describe("alertas-gcp.sh: vigilante", () => {
     const canales = guardados<Canal>("canal").filter((c) => c.type === "webhook_tokenauth");
     expect(canales.map((c) => c.labels.url)).toEqual([OTRA]);
     expect(guardados<string>("version")).toEqual([SEMANAL]);
+  });
+
+  describe("si --renovar se corta", () => {
+    const webhooks = () => guardados<Canal>("canal").filter((c) => c.type === "webhook_tokenauth");
+    const nuevo = () => archivo("v2", `semanal=${OTRA}\ndiaria=${SEMANAL}\n`);
+    // Antes de enlazar el canal nuevo, y antes de borrar el anterior.
+    describe.each(["policies update", "channels delete"])("en «%s»", (fallo) => {
+      beforeEach(() => {
+        bien(alertas());
+        bien(correr("vigilante", ["--vigilante-desde", vigilante()]));
+        expect(correr("vigilante", ["--renovar", "--vigilante-desde", nuevo()], { fallo }).status).not.toBe(0);
+        expect(webhooks()).toHaveLength(2);
+      });
+
+      it("repetirlo termina la renovación", () => {
+        bien(correr("vigilante", ["--renovar", "--vigilante-desde", nuevo()]));
+        expect(webhooks().map((c) => c.labels.url)).toEqual([OTRA]);
+        expect(guardados<string>("version")).toEqual([SEMANAL]);
+      });
+
+      it("sin --renovar conserva el canal enlazado, y alertas sigue funcionando", () => {
+        const [enlazado] = politica("prueba-semanal").notificationChannels;
+        bien(correr("alertas"));
+        bien(correr("vigilante"));
+        expect(webhooks().map((c) => c.name)).toEqual([enlazado]);
+      });
+
+      it("deshacer exige el orden y después retira los dos canales", () => {
+        expect(correr("alertas", ["--deshacer"]).status).toBe(2);
+        expect(guardados("politica")).toHaveLength(5);
+        bien(correr("vigilante", ["--deshacer"]));
+        expect(webhooks()).toHaveLength(0);
+      });
+    });
+  });
+
+  it("se puede deshacer aunque Cloud Scheduler nunca se haya habilitado", () => {
+    writeFileSync(path.join(estado, "scheduler-apagado"), "");
+    bien(alertas());
+    bien(correr("vigilante", ["--vigilante-desde", vigilante()]));
+    bien(correr("vigilante", ["--deshacer"]));
+    expect(guardados("politica")).toHaveLength(4);
+  });
+
+  it.each(["versions list", "secrets describe"])("si no puede consultar (%s), se detiene sin escribir", (fallo) => {
+    bien(alertas());
+    bien(correr("vigilante", ["--vigilante-desde", vigilante()]));
+    const r = correr("vigilante", ["--vigilante-desde", vigilante()], { fallo });
+    expect(r.status).toBe(3);
+    expect(r.escrituras).toEqual([]);
+  });
+
+  it("avisa si recibe direcciones nuevas sin --renovar", () => {
+    bien(alertas());
+    bien(correr("vigilante", ["--vigilante-desde", vigilante()]));
+    expect(bien(correr("vigilante", ["--vigilante-desde", vigilante()])).stdout).toContain("use --renovar");
   });
 });
 
@@ -289,11 +390,30 @@ describe("alertas-gcp.sh: tarea", () => {
     expect(r.llamadas.join("\n")).not.toContain("projects add-iam-policy-binding");
   });
 
-  it.each(["404", "200", "308", "000"])("no la programa si la ruta responde %s sin token", (codigo) => {
+  it.each(["404", "200", "308", "403", "000"])("no la programa si la ruta responde %s sin token", (codigo) => {
     listo();
     const r = correr("tarea", [], { codigo });
     expect(r.status).toBe(3);
     expect(r.stderr).toContain(`respondió ${codigo} sin token`);
+    expect(guardados("tarea")).toHaveLength(0);
+  });
+
+  it("si la ruta deja de rechazar, pausa la tarea que ya existía; al arreglarla, la reanuda", () => {
+    const pausada = () => guardados<{ pausada?: boolean }>("tarea")[0].pausada;
+    listo();
+    bien(correr("tarea"));
+    expect(correr("tarea", [], { codigo: "200" }).status).toBe(3);
+    expect(pausada()).toBe(true);
+    bien(correr("tarea"));
+    expect(pausada()).toBe(false);
+  });
+
+  it("no usa ni borra una cuenta con el mismo nombre que no creó", () => {
+    listo();
+    writeFileSync(path.join(estado, "cuenta__tarea-diaria"), JSON.stringify({ descripcion: "otro uso" }));
+    expect(correr("tarea").status).toBe(2);
+    expect(correr("tarea", ["--deshacer"]).status).toBe(2);
+    expect(guardados("cuenta")).toHaveLength(1);
     expect(guardados("tarea")).toHaveLength(0);
   });
 

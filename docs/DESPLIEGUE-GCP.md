@@ -169,11 +169,12 @@ Las URL del sitio nuevo son las mismas que las de WordPress (`/product/<slug>/`,
 
 | Pieza | Qué crea | Antes hace falta |
 |---|---|---|
-| `alertas` | Canales de correo, una métrica y tres políticas sobre los registros `ERROR` con el campo `alerta` | Que el sitio escriba ese campo |
-| `vigilante` | Canal hacia Healthchecks.io para la prueba semanal y el secreto `walisuma-vigilante-url` | La cuenta de Healthchecks.io con dos controles |
-| `tarea` | Cuenta `tarea-diaria@` sin roles, variables del servicio y tarea de Cloud Scheduler a las 06:30 de La Paz | Que la ruta `/api/tareas/diaria/` esté desplegada: si no rechaza una llamada sin token, no se programa |
+| `alertas` | Canales de correo, una métrica y cuatro políticas sobre los registros `ERROR` con el campo `alerta` | Que el sitio escriba ese campo |
+| `vigilante` | Política y canal hacia Healthchecks.io solo para la prueba semanal, sin datos de pagos, y el secreto `walisuma-vigilante-url` | La cuenta de Healthchecks.io con dos controles |
+| `tarea` | Cuenta `tarea-diaria@` sin roles, variables del servicio y tarea de Cloud Scheduler a las 06:30 de La Paz | Que la ruta `/api/tareas/diaria/` esté desplegada: si no rechaza con 401 una llamada sin token, no se programa |
 
 - Los correos y las direcciones de aviso se leen de archivos **fuera del repositorio**, que es público, y no se muestran.
+- Quien tenga `monitoring.viewer`, como el grupo de operadores, puede ver los correos y la dirección semanal. Si alguien deja el grupo, se cambian con `--pieza vigilante --renovar`.
 - `--deshacer` retira cada pieza, en orden inverso. No toca recursos que no creó el script. El secreto se conserva.
 - Google cobrará las políticas de alerta **no antes del 1/9/2027**: USD 0,35 al mes por condición (cloud.google.com/products/observability/pricing, consultado el 2026-12-30).
 
