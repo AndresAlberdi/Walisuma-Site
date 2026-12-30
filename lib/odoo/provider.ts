@@ -65,6 +65,12 @@ export function crearClienteOdoo(c: Config): OdooClient {
   });
 }
 
+/** Tope de fichas leídas por correo. Se leen las más antiguas primero. */
+const MAX_FICHAS_POR_CORREO = 200;
+
+/** Sin mayúsculas, tildes ni espacios repetidos. */
+const nombreComparable = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+
 const sinConfirmar = (estado: string) => estado === "draft" || estado === "sent";
 
 export class OdooCommerceProvider implements CommerceProvider {
@@ -199,11 +205,19 @@ export class OdooCommerceProvider implements CommerceProvider {
     return { usdToBob: (bob?.rate ?? 1) / (usd?.rate ?? 1), fecha: fechas[0] };
   }
 
+  /**
+   * Reutiliza un contacto solo si coinciden el correo y el nombre: así nadie ve el nombre de otro cliente ni
+   * carga pedidos en su ficha. No use `=ilike` con lo que escribe el comprador: «_» y «%» son comodines.
+   * `email_normalized` va en minúsculas para correos ASCII, los únicos que admite el formulario.
+   */
   private async socio(input: CreateOrderInput["customer"]): Promise<number> {
-    const [existente] = await this.odoo.searchRead<{ id: number }>("res.partner", [["email", "=ilike", input.email]], {
-      fields: ["id"],
-      limit: 1,
+    const fichas = await this.odoo.searchRead<{ id: number; name: string | false }>("res.partner", [["email_normalized", "=", input.email.toLowerCase()]], {
+      fields: ["id", "name"],
+      order: "id asc",
+      limit: MAX_FICHAS_POR_CORREO,
     });
+    const nombre = nombreComparable(input.name);
+    const existente = nombre && fichas.find((f) => nombreComparable(f.name || "") === nombre);
     if (existente) return existente.id;
     return this.odoo.create("res.partner", {
       name: input.name,
@@ -246,6 +260,10 @@ export class OdooCommerceProvider implements CommerceProvider {
     });
     const orden = await this.leerOrden([["id", "=", id]], customer.email);
     if (!orden) throw new OdooError("La orden creada no pudo leerse");
+    // En una nota interna: `note` sale impreso en la cotización y en el portal. El documento lleva solo
+    // letras, números y «. / -», para que nadie imite las marcas de pago ni inserte HTML.
+    const documento = customer.documentId?.replace(/[^\p{L}\p{N} ./-]/gu, "").trim();
+    await this.nota(id, `Datos de esta compra — teléfono: ${customer.phone}${documento ? ` — documento: ${documento}` : ""}`, "WARNING", { ref: orden.ref });
     return orden;
   }
 
@@ -268,8 +286,8 @@ export class OdooCommerceProvider implements CommerceProvider {
   async getCustomerEmail(ref: string): Promise<string | null> {
     const [o] = await this.odoo.searchRead<Pick<OrdenOdoo, "partner_id">>("sale.order", [["name", "=", ref], ["origin", "=", ORIGEN]], { fields: ["partner_id"], limit: 1 });
     if (!o || !Array.isArray(o.partner_id)) return null;
-    const [p] = await this.odoo.read<{ email: string | false }>("res.partner", [o.partner_id[0]], ["email"]);
-    return p?.email || null;
+    const [p] = await this.odoo.read<{ email_normalized: string | false }>("res.partner", [o.partner_id[0]], ["email_normalized"]);
+    return p?.email_normalized || null;
   }
 
   private async idOrden(ref: string): Promise<{ id: number; state: string }> {

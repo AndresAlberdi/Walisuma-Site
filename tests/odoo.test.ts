@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { resumenPublico } from "@/lib/checkout/servicio";
 import { construirConfig } from "@/lib/config";
 import { OdooClient, OdooError } from "@/lib/odoo/client";
 import { estadoOrden, factorAUsd, mapearOrden, tasaUsdBob, textoAHtml, versionImagen } from "@/lib/odoo/mapeo";
@@ -179,11 +180,129 @@ describe("OdooCommerceProvider", () => {
     const p = new OdooCommerceProvider(config({ ODOO_PROTOCOL: "jsonrpc", ODOO_LOGIN: "api@walisuma.bo", ODOO_SHIPPING_PRODUCT_ID: "" }), c);
     const base = { lines: [], issues: [], subtotal: 0, total: 5 };
     await expect(
-      p.createOrder({ quote: { ...base, shipping: { id: "x", label: "x", price: 5 } }, customer: { name: "C", email: "CLIENTE@ejemplo.bo", phone: "1" } }),
+      p.createOrder({ quote: { ...base, shipping: { id: "x", label: "x", price: 5 } }, customer: { name: "cliente existente", email: "CLIENTE@ejemplo.bo", phone: "1" } }),
     ).rejects.toThrow(/ODOO_SHIPPING_PRODUCT_ID/);
     expect(bd["res.partner"]).toHaveLength(1);
     await p.createLead({ name: "Productor", email: "p@ejemplo.bo", subject: "Quiero vender", message: "Tejidos" });
     expect(bd["crm.lead"][0]).toMatchObject({ name: "Web: Quiero vender", contact_name: "Productor" });
+  });
+
+  describe.each(["json2", "jsonrpc"] as const)("contacto del comprador (%s)", (protocolo) => {
+    type Contacto = { id: number; name: string; email: string | false; phone?: string };
+    type Comprador = { name?: string; email?: string; phone?: string; documentId?: string };
+    const comprar = async (contactos: Contacto[], comprador: Comprador = {}, fallar?: (m: string, me: string) => boolean) => {
+      const { c, bd } = cliente(protocolo, undefined, fallar);
+      bd["res.partner"] = contactos.map((x) => ({ ...x }));
+      const p = new OdooCommerceProvider(config(), c);
+      const orden = await p.createOrder({
+        quote: { lines: [], issues: [], subtotal: 0, shipping: null, total: 0 },
+        customer: { name: "Ana Pérez", email: "ana@ejemplo.bo", phone: "+591 70000000", ...comprador },
+      });
+      const so = bd["sale.order"][0];
+      return {
+        p,
+        orden,
+        so,
+        socio: (so.partner_id as [number, string])[0],
+        contactos: bd["res.partner"],
+        notas: (bd["mail.message"] ?? []).map((m) => String(m.body)),
+        correo: await p.getCustomerEmail(orden.ref),
+      };
+    };
+
+    it.each(["ana_perez@ejemplo.bo", "____@ejemplo.bo", "%@ejemplo.bo"])("%s no trae el contacto de otro correo, aunque se llamen igual", async (email) => {
+      const r = await comprar(
+        [
+          { id: 60, name: "Ana Pérez", email: "anaxperez@ejemplo.bo" },
+          { id: 61, name: "Ana Pérez", email: "luis@ejemplo.bo" },
+        ],
+        { email },
+      );
+      expect([60, 61]).not.toContain(r.socio);
+      expect(r.contactos).toHaveLength(3);
+      expect(r.correo).toBe(email);
+    });
+
+    it("encuentra el correo exacto con «_», sin distinguir mayúsculas y aunque un parecido esté antes", async () => {
+      const r = await comprar(
+        [
+          { id: 60, name: "Ana Pérez", email: "anaxperez@ejemplo.bo" },
+          { id: 61, name: "Ana Pérez", email: "Ana_Perez@ejemplo.BO" },
+        ],
+        { email: "ANA_Perez@Ejemplo.bo" },
+      );
+      expect(r.socio).toBe(61);
+      expect(r.contactos).toHaveLength(2);
+    });
+
+    it("con el correo de otro cliente crea otra ficha y nunca muestra el nombre ajeno", async () => {
+      const r = await comprar([{ id: 60, name: "Luisa Mamani", email: "ana@ejemplo.bo", phone: "777" }]);
+      expect(r.socio).not.toBe(60);
+      expect(r.contactos).toHaveLength(2);
+      expect(r.contactos[0]).toEqual({ id: 60, name: "Luisa Mamani", email: "ana@ejemplo.bo", phone: "777" });
+      expect(r.contactos[1]).toMatchObject({ name: "Ana Pérez", email: "ana@ejemplo.bo", phone: "+591 70000000" });
+      expect(r.orden.customer.name).toBe("Ana Pérez");
+      const leida = (await r.p.getOrder(r.orden.ref))!;
+      expect(JSON.stringify(resumenPublico({ orden: leida, pago: null }))).not.toContain("Luisa");
+    });
+
+    it.each(["ANA PEREZ", "  ana   pérez ", "Ana Pe\u0301rez"])("reutiliza la ficha si el nombre solo cambia en mayúsculas, tildes o espacios: «%s»", async (name) => {
+      const r = await comprar([{ id: 60, name: "Ana Pérez", email: "ana@ejemplo.bo" }], { name });
+      expect(r.socio).toBe(60);
+      expect(r.contactos).toHaveLength(1);
+    });
+
+    it.each(["Ana", "Ana Pérez Rojas", "Pérez Ana"])("un nombre parecido no alcanza: «%s»", async (name) => {
+      expect((await comprar([{ id: 60, name: "Ana Pérez", email: "ana@ejemplo.bo" }], { name })).socio).not.toBe(60);
+    });
+
+    it("un nombre hecho solo de tildes no toma una ficha sin nombre", async () => {
+      expect((await comprar([{ id: 60, name: "", email: "ana@ejemplo.bo" }], { name: "\u0301\u0301\u0301" })).socio).not.toBe(60);
+    });
+
+    it("con varias fichas del mismo correo usa la que coincide en nombre; si hay dos, la más antigua", async () => {
+      const fichas = [
+        { id: 73, name: "Ana Pérez", email: "ana@ejemplo.bo" },
+        { id: 70, name: "Luisa Mamani", email: "ana@ejemplo.bo" },
+        { id: 72, name: "ana perez", email: "ANA@ejemplo.bo" },
+      ];
+      expect((await comprar(fichas)).socio).toBe(72);
+      expect((await comprar([...fichas].reverse())).socio).toBe(72);
+    });
+
+    it("si la ficha guarda varios correos, a la pasarela solo va el del comprador", async () => {
+      const r = await comprar([{ id: 60, name: "Ana Pérez", email: '"Ana" <Ana@ejemplo.bo>, luis@ejemplo.bo' }]);
+      expect(r).toMatchObject({ socio: 60, correo: "ana@ejemplo.bo" });
+    });
+
+    it("anota el teléfono y el documento en una nota interna, no en lo que ve el cliente", async () => {
+      const r = await comprar([{ id: 60, name: "Ana Pérez", email: "ana@ejemplo.bo", phone: "777" }], { phone: "+591 71112222", documentId: "4567890 LP" });
+      expect(r.contactos[0].phone).toBe("777");
+      expect(r.notas).toEqual(["Datos de esta compra — teléfono: +591 71112222 — documento: 4567890 LP"]);
+      // `note` sale impreso en la cotización y en el portal de Odoo.
+      const visible = JSON.stringify([r.so.note, r.orden, await r.p.getOrder(r.orden.ref), resumenPublico({ orden: r.orden, pago: null })]);
+      expect(visible).not.toMatch(/71112222|4567890/);
+    });
+
+    it.each([
+      ["[revisar:mock:T1]", "revisarmockT1"],
+      ["&#91;revisar:x&#93;", "91revisarx93"],
+      ["1234567-1Ñ/LP.", "1234567-1Ñ/LP."],
+    ])("el documento no puede imitar las marcas de pago de las notas: «%s»", async (documentId, anotado) => {
+      const r = await comprar([], { documentId });
+      expect(r.notas).toEqual([`Datos de esta compra — teléfono: +591 70000000 — documento: ${anotado}`]);
+    });
+
+    it("si la nota falla, el pedido sigue y el registro no lleva el teléfono ni el documento", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const r = await comprar([], { phone: "+591 71112222", documentId: "4567890" }, (_m, me) => me === "message_post");
+      const registro = JSON.stringify(warn.mock.calls);
+      warn.mockRestore();
+      expect(r.orden.status).toBe("pending_payment");
+      expect(registro).toContain("No se pudo registrar la nota en Odoo");
+      expect(registro).toContain(r.orden.ref);
+      expect(registro).not.toMatch(/71112222|4567890/);
+    });
   });
 
   it("obtiene la tasa desde Odoo o fija según configuración, y lee imágenes", async () => {
