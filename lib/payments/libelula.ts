@@ -53,12 +53,17 @@ export class ErrorLibelula extends ErrorNegocio {
 
 const NO_DISPONIBLE = "El pago con tarjeta no está disponible en este momento. Intente nuevamente en unos minutos.";
 const SIN_ESTADO = "No pudimos consultar el estado de su pago con tarjeta. Si ya pagó, no vuelva a pagar: lo verificaremos.";
+const USE_QR = "El plazo para pagar con tarjeta venció y todavía no se puede abrir otro. Pague con QR o contáctenos.";
 /** Un mismo estado sirve a varias pestañas y sondeos durante este tiempo. */
 const REUTILIZAR_MS = 5_000;
+/** Un pago ya visto no se deshace: se recuerda más que cualquier consulta que siga en curso. */
+const RECORDAR_PAGO_MS = 60_000;
 const MAX_RECIENTES = 1_000;
 /** Tras estas fallas seguidas de la pasarela se deja de llamar durante la pausa. */
 const FALLAS_PARA_PAUSAR = 3;
 const PAUSA_MS = 30_000;
+/** Fallas del servicio. Un rechazo de una solicitud (4xx) no dice que esté caído. */
+const SERVICIO_CAIDO = new Set(["SIN_RESPUESTA", "HTTP", "RESPUESTA_ILEGIBLE"]);
 const URL_API = "https://api.libelula.bo";
 const DOMINIOS_PASARELA = ["libelula.bo", "todotix.com"] as const;
 
@@ -180,6 +185,12 @@ async function leerJson(r: Response): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(Buffer.concat(partes)));
 }
 
+interface OpcionesLlamada {
+  plazo?: AbortSignal;
+  /** Llama aunque haya una pausa: un aviso auténtico quizá no se repita. */
+  urgente?: boolean;
+}
+
 // --- Cliente -----------------------------------------------------------------------------
 
 export class LibelulaClient implements CardPaymentProvider {
@@ -187,8 +198,8 @@ export class LibelulaClient implements CardPaymentProvider {
   readonly medio = "card" as const;
   private readonly recientes = new Map<string, { hasta: number; deuda: Deuda }>();
   private readonly enCurso = new Map<string, Promise<Deuda>>();
-  private fallas = 0;
-  private pausaHasta = 0;
+  /** Por operación: que falle el registro de cobros no debe frenar la consulta de los pagos. */
+  private readonly salud = new Map<string, { fallas: number; pausaHasta: number }>();
   private readonly base: string;
   private readonly dominios: readonly string[];
   private readonly timeoutMs: number;
@@ -223,12 +234,12 @@ export class LibelulaClient implements CardPaymentProvider {
       const vigente = leerIntento(this.o.ambiente, s.intentoVigente);
       // Ignorarlo abriría una segunda deuda sin que nadie lo note.
       if (vigente?.orderRef !== s.orderRef) throw this.falla("El intento vigente no es de esta orden", "INTENTO_INVALIDO", { ref: s.orderRef });
-      const deuda = await this.consultar(s.intentoVigente, plazo);
+      const deuda = await this.consultar(s.intentoVigente, { plazo });
       if (deuda.pagado) throw new CobroYaPagado(s.intentoVigente);
       // Cerca de la medianoche el vencimiento nuevo cae otro día: sin esto habría dos deudas pagables.
       if (!deuda.deuda_expirada && vigente.centavos === esperado) {
         // Ya pasó su día y Libélula no la da por vencida: quizá aún se pueda pagar, así que no se abre otra.
-        if (vigente.vence < fechaBolivia(new Date(ahora))) throw this.falla("Libélula no marca vencida una deuda de otro día", "VENCIMIENTO_DUDOSO", { intento: s.intentoVigente });
+        if (vigente.vence < fechaBolivia(new Date(ahora))) throw this.falla("Libélula no marca vencida una deuda de otro día", "VENCIMIENTO_DUDOSO", { intento: s.intentoVigente }, USE_QR);
         return this.cobro(s.intentoVigente, vigente, deuda);
       }
     }
@@ -248,17 +259,17 @@ export class LibelulaClient implements CardPaymentProvider {
       emite_factura: false,
       // Una sola línea con el total: el monto no depende de cómo redondee la pasarela cada ítem.
       lineas_detalle_deuda: [{ concepto: `Pedido ${s.orderRef}`, cantidad: 1, costo_unitario: esperado / 100 }],
-    }, plazo);
+    }, { plazo });
     // Un rechazo puede deberse a que la deuda ya existe: lo decide la consulta.
     if (cab.error) this.registrar("WARNING", "Libélula rechazó el registro de la deuda", { intento, mensaje: this.limpiar(cab.mensaje) });
-    const deuda = await this.consultar(intento, plazo);
+    const deuda = await this.consultar(intento, { plazo });
     if (deuda.pagado) throw new CobroYaPagado(intento);
     return this.cobro(intento, { orderRef: s.orderRef, centavos: esperado, vence }, deuda);
   }
 
   private cobro(intento: string, datos: Intento, deuda: Deuda): CobroTarjeta {
     if (deuda.deuda_expirada || deuda.moneda !== "BOB" || deuda.valor_total !== datos.centavos) {
-      throw this.falla("La deuda registrada no coincide con el cobro", "DEUDA_DISTINTA", { intento });
+      throw this.falla("La deuda registrada no coincide con el cobro", "DEUDA_DISTINTA", { intento }, deuda.deuda_expirada ? USE_QR : undefined);
     }
     return {
       transactionId: intento,
@@ -278,7 +289,11 @@ export class LibelulaClient implements CardPaymentProvider {
   }
 
   consultarAhora(transactionId: string): Promise<EventoPago> {
-    return this.estado(transactionId, () => this.consultar(transactionId));
+    return this.estado(transactionId, () => {
+      // Una consulta iniciada antes de esta quizá no vea el pago: nadie más debe unirse a ella.
+      this.enCurso.delete(transactionId);
+      return this.consultar(transactionId, { urgente: true });
+    });
   }
 
   private async estado(transactionId: string, leer: () => Promise<Deuda>): Promise<EventoPago> {
@@ -304,8 +319,10 @@ export class LibelulaClient implements CardPaymentProvider {
     if (r && this.reloj() < r.hasta) return Promise.resolve(r.deuda);
     let p = this.enCurso.get(intento);
     if (!p) {
-      p = this.consultar(intento).finally(() => this.enCurso.delete(intento));
-      this.enCurso.set(intento, p);
+      const nueva = this.consultar(intento).finally(() => {
+        if (this.enCurso.get(intento) === nueva) this.enCurso.delete(intento);
+      });
+      this.enCurso.set(intento, (p = nueva));
     }
     return p;
   }
@@ -315,7 +332,7 @@ export class LibelulaClient implements CardPaymentProvider {
     // Una consulta lenta, anterior al pago, no debe tapar el pago que ya se vio.
     if (previa?.deuda.pagado && !deuda.pagado && this.reloj() < previa.hasta) return;
     if (this.recientes.size >= MAX_RECIENTES) this.recientes.clear();
-    this.recientes.set(intento, { hasta: this.reloj() + REUTILIZAR_MS, deuda });
+    this.recientes.set(intento, { hasta: this.reloj() + (deuda.pagado ? RECORDAR_PAGO_MS : REUTILIZAR_MS), deuda });
   }
 
   private evento(transactionId: string, i: Intento, d: Deuda): EventoPago {
@@ -331,8 +348,8 @@ export class LibelulaClient implements CardPaymentProvider {
     return d.valor_total === i.centavos ? { ...pago, status: "paid", amountBob } : { ...pago, status: "pending", inReview: true, amountBob };
   }
 
-  private async consultar(intento: string, plazo?: AbortSignal): Promise<Deuda> {
-    const { cab, datos } = await this.llamar("consultar_deudas/por_identificador", { identificador: intento }, plazo);
+  private async consultar(intento: string, o: OpcionesLlamada = {}): Promise<Deuda> {
+    const { cab, datos } = await this.llamar("consultar_deudas/por_identificador", { identificador: intento }, o);
     // Un error de consulta nunca se interpreta como «no pagado»: se informa y se reintenta después.
     if (cab.error) throw this.falla("Libélula no devolvió la deuda", "CONSULTA_RECHAZADA", { intento, mensaje: this.limpiar(cab.mensaje) });
     const r = consulta.safeParse(datos);
@@ -343,14 +360,17 @@ export class LibelulaClient implements CardPaymentProvider {
   }
 
   /** Con la pasarela caída, deja de llamar un rato: cada solicitud esperaría hasta agotar su tiempo. */
-  private async llamar(ruta: string, cuerpo: Record<string, unknown>, plazo?: AbortSignal) {
-    if (this.reloj() < this.pausaHasta) throw new ErrorLibelula(NO_DISPONIBLE, 503, "EN_PAUSA");
+  private async llamar(ruta: string, cuerpo: Record<string, unknown>, { plazo, urgente }: OpcionesLlamada = {}) {
+    const salud = this.salud.get(ruta) ?? { fallas: 0, pausaHasta: 0 };
+    this.salud.set(ruta, salud);
+    if (!urgente && this.reloj() < salud.pausaHasta) throw new ErrorLibelula(NO_DISPONIBLE, 503, "EN_PAUSA");
     try {
       const r = await this.pedir(ruta, cuerpo, plazo);
-      this.fallas = 0;
+      salud.fallas = 0;
       return r;
     } catch (e) {
-      if (++this.fallas >= FALLAS_PARA_PAUSAR) this.pausaHasta = this.reloj() + PAUSA_MS;
+      const caido = e instanceof ErrorLibelula && SERVICIO_CAIDO.has(e.codigo);
+      if (caido && ++salud.fallas >= FALLAS_PARA_PAUSAR) salud.pausaHasta = this.reloj() + PAUSA_MS;
       throw e;
     }
   }
@@ -370,7 +390,7 @@ export class LibelulaClient implements CardPaymentProvider {
     } catch {
       throw this.falla("Libélula no respondió", "SIN_RESPUESTA", { ruta });
     }
-    if (!r.ok) throw this.falla("Libélula respondió con error HTTP", "HTTP", { ruta, status: r.status });
+    if (!r.ok) throw this.falla("Libélula respondió con error HTTP", r.status >= 500 || r.status === 429 ? "HTTP" : "HTTP_RECHAZO", { ruta, status: r.status });
     let datos: unknown;
     try {
       datos = await leerJson(r);
@@ -392,22 +412,23 @@ export class LibelulaClient implements CardPaymentProvider {
     return u.href;
   }
 
-  private falla(motivo: string, codigo: string, datos: Record<string, unknown>): ErrorLibelula {
+  private falla(motivo: string, codigo: string, datos: Record<string, unknown>, mensaje = NO_DISPONIBLE): ErrorLibelula {
     this.registrar("ERROR", motivo, { codigo, ...datos });
-    return new ErrorLibelula(NO_DISPONIBLE, 503, codigo);
+    return new ErrorLibelula(mensaje, 503, codigo);
   }
 
   private registrar(severity: "WARNING" | "ERROR", message: string, datos: Record<string, unknown>) {
     console.warn(JSON.stringify({ severity, message, proveedor: this.id, ...datos }));
   }
 
-  /** El mensaje de la pasarela es texto ajeno: se recorta y se le quitan la llave y los correos. */
+  /** El mensaje de la pasarela es texto ajeno: se recorta y se le quitan la llave, los correos y la firma del aviso. */
   private limpiar(mensaje: string | null | undefined): string | undefined {
     return mensaje
       ?.replaceAll(this.o.appkey, "[llave]")
       // Después de quitar la llave, para no dejar un trozo de ella; antes de buscar correos, que es costoso.
       .slice(0, 2_000)
       .replace(/[^\s@]+@[^\s@]+/g, "[correo]")
+      .replace(/[0-9a-f]{64}/gi, "[firma]")
       .slice(0, 200);
   }
 }

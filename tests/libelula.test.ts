@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { avisoValido, ErrorLibelula, idIntento, leerIntento, LibelulaClient, rutaAviso } from "@/lib/payments/libelula";
 import { LibelulaFalso } from "./libelula-falso";
@@ -262,6 +263,27 @@ describe("aviso", () => {
     expect(avisoValido(INTENTO, firma, `${SECRETO}x`)).toBe(false);
     expect(avisoValido(INTENTO, "", SECRETO)).toBe(false);
     expect(avisoValido(INTENTO, "é".repeat(64), SECRETO)).toBe(false);
+  });
+});
+
+describe("conexión con el sitio", () => {
+  it("con la tarjeta configurada, la compra recibe una sola instancia y reconoce sus cobros", async () => {
+    for (const [k, v] of Object.entries({
+      SITE_URL: "https://local.walisuma.test", CARD_PAYMENT_PROVIDER: "libelula", LIBELULA_APPKEY: APPKEY, LIBELULA_AVISO_SECRETO: SECRETO,
+      LIBELULA_MODO: "pruebas", LIBELULA_APPKEY_SHA256: createHash("sha256").update(APPKEY).digest("hex"),
+    })) vi.stubEnv(k, v);
+    vi.resetModules();
+    try {
+      const { dependencias } = await import("@/lib/checkout");
+      const d = dependencias();
+      expect(d.tarjeta?.siteUrl).toBe("https://local.walisuma.test");
+      expect(d.proveedorPago!("libelula")).toBe(d.tarjeta!.proveedor);
+      expect(dependencias().tarjeta).toBe(d.tarjeta);
+      expect(d.proveedorPago!("mock")).toBe(d.payments);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 });
 

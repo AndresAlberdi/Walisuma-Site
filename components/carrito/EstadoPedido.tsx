@@ -25,7 +25,6 @@ interface Resumen {
 
 const SIN_ENLACE =
   "Si completó el pago, lo confirmaremos y le escribiremos: no vuelva a pagar. Para ver su pedido, abra el enlace que guardó o contáctenos.";
-const MAX_REINTENTOS = 20;
 
 /** La pasarela devuelve al cliente a esta página con `?retorno=tarjeta`; no prueba ningún pago. */
 const vuelveDeTarjeta = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("retorno") === "tarjeta";
@@ -143,7 +142,7 @@ export function EstadoPedido() {
       } catch (e) {
         if (!activo) return;
         setError((e as Error).message);
-        if (insistir && ++fallos <= MAX_REINTENTOS) t = setTimeout(ciclo, 8000);
+        if (insistir) t = setTimeout(ciclo, Math.min(8000 * ++fallos, 60_000));
       }
     };
     ciclo();
@@ -165,7 +164,11 @@ export function EstadoPedido() {
       if (ruta === "tarjeta") {
         // La dirección de retorno no lleva el token, y el QR anterior ya quedó anulado.
         guardarToken(token.current);
-        sessionStorage.removeItem(claveQr(ref));
+        try {
+          sessionStorage.removeItem(claveQr(ref));
+        } catch {
+          // Sin almacenamiento no hay QR guardado que quitar.
+        }
         window.location.assign(j.url);
         return;
       }
@@ -247,6 +250,7 @@ export function EstadoPedido() {
           <div className="mx-auto max-w-md">
             <h2 className="text-[22px] uppercase text-cafe">Pague con QR</h2>
             <p className="mt-2 text-[13px]">Escanee el código desde la aplicación de su banco (QR interoperable). La confirmación es automática.</p>
+            {resumen.card && vuelve && <p role="status" className="mt-2 text-[13px]">Si ya pagó con tarjeta, no vuelva a pagar: le escribiremos.</p>}
             {qr && !vencido ? (
               <>
                 <div className="mx-auto mt-6 w-fit border border-linea bg-white p-4">

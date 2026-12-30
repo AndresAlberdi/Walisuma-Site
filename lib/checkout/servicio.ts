@@ -234,7 +234,15 @@ export async function iniciarTarjeta(d: Dependencias, orden: Order): Promise<{ u
     const r = await procesarEvento(d, { transactionId: e.transactionId, orderRef: orden.ref, status: "paid" }, proveedor);
     throw r?.orden.status === "paid" ? e : new ErrorNegocio(EN_REVISION, 409);
   }
-  if (cobro.transactionId !== intentoVigente) {
+  // Crear el cobro tarda: mientras tanto el pedido pudo pagarse o cambiar de medio en otra ventana. Esto
+  // reduce el riesgo de cobrar dos veces; eliminarlo exige un candado (docs/PAGOS-TARJETA.md §8, C5).
+  const actual = await d.commerce.getOrder(orden.ref);
+  if (actual) exigirPendiente(actual);
+  const nueva = `${proveedor.id}:${cobro.transactionId}`;
+  if (actual?.paymentReference !== orden.paymentReference && actual?.paymentReference !== nueva) {
+    throw new ErrorNegocio("Este pedido cambió en otra ventana. Actualice la página antes de pagar.", 409);
+  }
+  if (actual?.paymentReference !== nueva) {
     await d.commerce.attachPayment(orden.ref, {
       provider: proveedor.id,
       medio: proveedor.medio,

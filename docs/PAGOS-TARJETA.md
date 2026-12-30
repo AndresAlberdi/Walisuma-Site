@@ -303,7 +303,11 @@ Queda un punto propio de la tarjeta:
 
 ### 5.1 Encender y apagar
 
-Encender exige las cinco variables; con una mal puesta, el sitio no arranca:
+Encender exige las cinco variables. Con una mal puesta **las API del sitio responden 500,
+también el QR**, aunque `/health/` siga en 200: la configuración se valida al atender, no al
+desplegar. Antes de dar tráfico a una revisión, exija 200 en `GET /api/anti-bot/`. Para
+apagar, deje `CARD_PAYMENT_PROVIDER` vacía; otro valor es un error.
+
 
 | Variable | Valor |
 |---|---|
@@ -369,20 +373,25 @@ fusionarse apagado; **no se enciende** en producción hasta cerrar esta lista.
 | C1 | Hecha la comprobación de modo y huella. Falta la compra real mínima |
 | C2 | Hecho el registro con alerta de pagos sobrantes, tardíos o por otro monto. **Falta la conciliación diaria** y la decisión sobre guardar todos los intentos |
 | C3 | Hecha con el simulador. Faltan método, reintentos e IP reales |
-| C4 | Hecha: estado reutilizado 5 s, consultas unidas, pausa de 30 s tras tres fallas y plazo total de 25 s. Vale por instancia |
-| C5 | **Abierta.** Sin candado entre instancias: depende de cómo trate Libélula un identificador repetido (pregunta 6). Ya no falla si dos solicitudes confirman la misma orden |
+| C4 | Hecha: estado reutilizado 5 s, consultas unidas, pausa de 30 s tras tres fallas del servicio (por operación; un aviso auténtico la omite) y plazo total de 25 s. Vale por instancia |
+| C5 | **Abierta.** Antes de entregar el enlace se relee el pedido, lo que reduce la ventana de un doble cobro; no la cierra. Pedir QR y tarjeta a la vez puede emitir ambos: el pago sobrante queda registrado con alerta. Sin candado entre instancias: depende de cómo trate Libélula un identificador repetido (pregunta 6). Ya no falla si dos solicitudes confirman la misma orden |
 | C6 | Hecha |
 | C7 | Hecha sobre el código apagado; se repite con la llave, antes de encender |
 | C8 | Hecha. Falta confirmar el dominio real |
 
-Si Libélula no marca vencida una deuda de un día anterior, pedir tarjeta otra vez responde
-503 (`VENCIMIENTO_DUDOSO`): el cliente puede pasar a QR.
+Además, antes de encender: que la búsqueda del cliente en Odoo por correo no admita comodines
+(`_` en `=ilike`), porque ese correo se envía a la pasarela.
+
+Casos en que pedir tarjeta otra vez responde 503 y el mensaje dirige al QR: Libélula no marca
+vencida una deuda de un día anterior (`VENCIMIENTO_DUDOSO`), o la marca vencida antes de
+terminar su día (`DEUDA_DISTINTA`). Tras rotar la llave, un pedido con un cobro de la llave
+anterior no admite tarjeta ni QR (`CONSULTA_RECHAZADA`): requiere revisión manual.
 
 Detalle de cada condición:
 
 | # | Severidad | Condición |
 |---|---|---|
-| C1 | HIGH | Impedir que producción use una llave de pruebas (entregaría pedidos sin cobrar) y que otro ambiente use la real. Declarar por ambiente el modo de la llave y su huella SHA-256, y no arrancar si no coinciden. Repetir la compra real mínima en cada rotación. Tras rotar, una orden con un intento de la llave anterior no podrá pagar con tarjeta: ofrecer QR o revisión manual |
+| C1 | HIGH | Impedir que producción use una llave de pruebas (entregaría pedidos sin cobrar) y que otro ambiente use la real. Declarar por ambiente el modo de la llave y su huella SHA-256, y no atender si no coinciden. Repetir la compra real mínima en cada rotación. Tras rotar, una orden con un intento de la llave anterior no podrá pagar con tarjeta: ofrecer QR o revisión manual |
 | C2 | HIGH | Ningún pago real sin registro: guardar todos los intentos de la orden y no solo el último; registrar con alerta el pago sobrante, también en órdenes canceladas, con escritura **obligatoria** y no de mejor esfuerzo; que `LibelulaClient.getStatus` informe `inReview` con ambos montos en vez de lanzar `MONTO_DISTINTO` o `MONEDA_DISTINTA`, para que la base de pagos lo registre; dejar horas de margen antes de cancelar, porque algunos canales confirman «algunas horas después» (p. 18); y tener la conciliación diaria funcionando |
 | C3 | MEDIUM | Ruta del aviso: verificar la firma antes de cualquier llamada externa, limitar por IP y por intento, confirmar solo con `getStatus`, responder 5xx si la consulta falla y probar el identificador con «/» en la referencia |
 | C4 | MEDIUM | Sondeo: reutilizar unos segundos el estado de cada intento, unir consultas simultáneas, limitar por pedido y cortar las llamadas si Libélula falla. Fijar un plazo total: crear un cobro hace hasta tres llamadas de 15 s |

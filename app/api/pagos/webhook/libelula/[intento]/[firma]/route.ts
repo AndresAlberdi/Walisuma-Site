@@ -21,10 +21,12 @@ const atender = manejar(async (req: Request, ctx: RouteContext<"/api/pagos/webho
   const d = dependencias();
   const proveedor = d.tarjeta?.proveedor;
   if (!proveedor) return error("Proveedor desconocido", 404);
-  if (!limitar(req, "aviso-tarjeta", 60, 60_000)) return error("Demasiadas solicitudes", 429);
   const { intento, firma } = await ctx.params;
   const tx = decodificar(intento);
-  if (!proveedor.avisoAutentico(tx, firma)) return error("No autorizado", 401);
+  if (!proveedor.avisoAutentico(tx, firma)) {
+    // Solo las firmas falsas gastan el cupo por IP: nadie puede agotar el de Libélula inventando su dirección.
+    return limitar(req, "aviso-tarjeta", 60, 60_000) ? error("No autorizado", 401) : error("Demasiadas solicitudes", 429);
+  }
   if (!permitir(`aviso-tarjeta:${tx}`, 10, 60_000)) return error("Demasiadas solicitudes", 429);
 
   let pago: EventoPago | undefined;
@@ -36,7 +38,8 @@ const atender = manejar(async (req: Request, ctx: RouteContext<"/api/pagos/webho
     registrarAlerta("aviso_pago_fallido", { ref: pago?.orderRef ?? proveedor.refDe(tx), proveedor: proveedor.id, tx, motivo: "error_al_procesar" });
     throw e;
   }
-  if (pago.status !== "paid" && !pago.inReview) {
+  const sinPago = (p: EventoPago) => p.status !== "paid" && !p.inReview;
+  if (sinPago(pago) || (r?.pago && sinPago(r.pago))) {
     // Quizá la pasarela aún no refleja el pago que avisa: con un 5xx puede volver a avisar.
     registrar("WARNING", "Aviso de tarjeta sin pago en la consulta", { proveedor: proveedor.id, tx, estado: pago.status });
     return error("El pago todavía no consta", 503);

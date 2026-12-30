@@ -317,15 +317,46 @@ describe("3. crear el cobro", () => {
     expect(t.falso.deudas.size).toBe(1);
   });
 
-  it("limita a cinco intentos por pedido", async () => {
-    preparar();
+  it("limita a cinco intentos por pedido, sin gastar los de otro", async () => {
+    const t = preparar();
     const estados: number[] = [];
     for (let i = 0; i < 6; i++) estados.push((await pagarConTarjeta(...solicitud("tarjeta/"))).status);
     expect(estados).toEqual([200, 200, 200, 200, 200, 429]);
+    t.bd["sale.order"].push({ ...t.so, id: 13, name: "S00013", reference: false });
+    expect((await pagarConTarjeta(...solicitud("tarjeta/", { ref: "S00013" }))).status).toBe(200);
+  });
+
+  it.each([
+    ["se paga", (t: ReturnType<typeof preparar>) => void Object.assign(t.so, { state: "sale" })],
+    ["pasa a otro QR", (t: ReturnType<typeof preparar>) => void Object.assign(t.so, { reference: "mock:OTRO" })],
+  ])("si el pedido %s en otra ventana mientras se crea el cobro, no entrega el enlace ni pisa la referencia", async (_, cambiar) => {
+    const t = preparar();
+    const crear = t.tarjeta.crearCobro.bind(t.tarjeta);
+    t.tarjeta.crearCobro = async (s) => {
+      const c = await crear(s);
+      cambiar(t);
+      return c;
+    };
+    const antes = t.so.reference;
+    await expect(t.iniciar()).rejects.toMatchObject({ status: 409 });
+    expect([antes, "mock:OTRO"]).toContain(t.so.reference);
+  });
+
+  it("si el plazo de la tarjeta venció y no se puede abrir otro, dirige al QR", async () => {
+    const t = preparar();
+    await t.iniciar();
+    t.falso.deudas.get(INTENTO)!.deuda_expirada = true;
+    await expect(t.iniciar()).rejects.toMatchObject({ status: 503, message: expect.stringMatching(/Pague con QR/) });
+    expect((await emitirQr(t.d, await t.orden())).transactionId).toBeTruthy();
   });
 
   it("en modo semilla usa el correo del pedido", async () => {
     const seed = new SeedCommerceProvider({ EXCHANGE_RATE_USD_BOB: 6.96 });
+    const o = await seed.createOrder({
+      quote: { lines: [], total: 1 } as unknown as Parameters<typeof seed.createOrder>[0]["quote"],
+      customer: { name: "Ana", email: "ana@ejemplo.bo", phone: "70000000" },
+    });
+    expect(await seed.getCustomerEmail(o.ref)).toBe("ana@ejemplo.bo");
     expect(await seed.getCustomerEmail("NO-EXISTE")).toBeNull();
   });
 });
@@ -427,6 +458,42 @@ describe("5. C3: aviso de pago", () => {
     expect(estados[10]).toBe(429);
     for (let i = 0; i < 60; i++) await avisar(INTENTO, { firma: "0", ip: "10.1.1.1" });
     expect((await avisar(INTENTO, { firma: "0", ip: "10.1.1.1" })).status).toBe(429);
+  });
+
+  it("un tercero no agota el cupo de Libélula con firmas falsas desde su dirección", async () => {
+    const t = preparar();
+    await t.iniciar();
+    t.falso.pagar(INTENTO);
+    for (let i = 0; i < 70; i++) await avisar(INTENTO, { firma: "0", ip: "10.1.1.1" });
+    expect((await avisar(INTENTO, { ip: "10.1.1.1" })).status).toBe(200);
+  });
+
+  it("con Odoo lento y un sondeo viejo en curso, el aviso confirma igual el pago que ya vio", async () => {
+    const t = preparar();
+    await t.iniciar();
+    t.pasarTiempo();
+    const vieja = Response.json({ error: 0, datos: { ...t.falso.deudas.get(INTENTO)! } });
+    let soltar = () => {};
+    t.falso.proxima = () => new Promise((r) => (soltar = () => r(vieja)));
+    const lenta = t.tarjeta.getStatus(INTENTO);
+    t.falso.pagar(INTENTO);
+    const leer = t.d.commerce.getOrder.bind(t.d.commerce);
+    t.d.commerce.getOrder = async (ref) => {
+      t.pasarTiempo(10_000);
+      soltar();
+      return leer(ref);
+    };
+    expect((await avisar(INTENTO)).status).toBe(200);
+    expect(t.so.state).toBe("sale");
+    await lenta;
+  });
+
+  it("si la segunda lectura no ve el pago, no responde «recibido»", async () => {
+    const t = preparar();
+    await t.iniciar();
+    t.falso.pagar(INTENTO);
+    t.tarjeta.getStatus = async (tx) => ({ transactionId: tx, status: "pending" });
+    expect((await avisar(INTENTO)).status).toBe(503);
   });
 
   it("un aviso repetido tras anular la orden confirmada avisa una sola vez", async () => {
@@ -533,6 +600,35 @@ describe("7. C4: el sondeo no castiga a Libélula", () => {
     expect((await t.tarjeta.getStatus(INTENTO)).status).toBe("pending");
   });
 
+  it("rechazos o caídas al registrar no frenan la consulta, y un aviso auténtico pasa aun en pausa", async () => {
+    const t = preparar();
+    await t.iniciar();
+    const otro = { orderRef: "S00099", amountBob: 1, email: "x@y.bo", expiresInMinutes: 30, siteUrl: "https://x.test" };
+    for (const status of [400, 400, 400, 500, 500, 500]) {
+      t.falso.proxima = () => new Response("no", { status });
+      await expect(t.tarjeta.crearCobro(otro)).rejects.toMatchObject({ codigo: status === 400 ? "HTTP_RECHAZO" : "HTTP" });
+    }
+    await expect(t.tarjeta.crearCobro(otro)).rejects.toMatchObject({ codigo: "EN_PAUSA" });
+    t.pasarTiempo();
+    expect((await t.tarjeta.getStatus(INTENTO)).status).toBe("pending");
+    t.pasarTiempo();
+    for (let i = 0; i < 3; i++) {
+      t.falso.proxima = () => new Response("no", { status: 500 });
+      await t.tarjeta.getStatus(INTENTO).catch(() => {});
+    }
+    await expect(t.tarjeta.getStatus(INTENTO)).rejects.toMatchObject({ codigo: "EN_PAUSA" });
+    t.falso.pagar(INTENTO);
+    expect((await avisar(INTENTO)).status).toBe(200);
+    expect(t.so.state).toBe("sale");
+  });
+
+  it("no deja la firma del aviso en el registro si la pasarela la repite", async () => {
+    const t = preparar();
+    t.falso.proxima = () => Response.json({ error: 1, mensaje: `callback ${rutaAviso(INTENTO, SECRETO)} inválido` });
+    await t.iniciar().catch(() => {});
+    expect(lineas.join()).toContain("[firma]");
+  });
+
   it("fallas aisladas entre respuestas buenas no provocan la pausa", async () => {
     const t = preparar();
     await t.iniciar();
@@ -545,7 +641,10 @@ describe("7. C4: el sondeo no castiga a Libélula", () => {
   });
 
   it("crear un cobro tiene un plazo total, aunque sean varias llamadas", async () => {
-    const lento: typeof fetch = (_u, init) => new Promise((_r, no) => init?.signal?.addEventListener("abort", () => no(init.signal!.reason)));
+    const colgar: typeof fetch = (_u, init) => new Promise((_r, no) => init?.signal?.addEventListener("abort", () => no(init.signal!.reason)));
+    const falso = new LibelulaFalso(APPKEY);
+    // El registro responde y se cuelga la consulta final: el plazo es del conjunto.
+    const lento: typeof fetch = (u, init) => (String(u).endsWith("/registrar") ? falso.fetch(u, init) : colgar(u, init));
     const p = new LibelulaClient({ appkey: APPKEY, secretoAviso: SECRETO, ambiente: "staging", fetch: lento, reloj: () => AHORA, timeoutMs: 60_000, plazoMs: 30 });
     await expect(p.crearCobro({ orderRef: REF, amountBob: 1, email: "a@b.bo", expiresInMinutes: 30, siteUrl: "https://x.test" })).rejects.toMatchObject({ codigo: "SIN_RESPUESTA" });
   });
