@@ -2,7 +2,7 @@
 # ==============================================================================
 # bootstrap-gcp.sh — Infraestructura de walisuma.bo en un proyecto de GCP
 # ==============================================================================
-# Versión: 1.3 | Fecha: 2026-12-29
+# Versión: 1.4 | Fecha: 2026-12-30
 #
 # Complementa a setup-oidc-gcp.sh del estándar DevSecOps (que crea la federación
 # WIF y la SA de despliegue). Este script crea, de forma idempotente, lo que la
@@ -14,8 +14,12 @@
 #     PAYMENT_WEBHOOK_SECRET, REVALIDATE_SECRET) y, con --con-odoo, ODOO_API_KEY
 #     leída sin eco; acceso solo de la SA de runtime a cada secreto (CR-04). Un
 #     secreto existente sin versiones recibe su primera versión; nunca se rota uno vigente.
+#     En producción no se genera PAYMENT_WEBHOOK_SECRET: su valor lo define el proveedor
+#     de pago, y uno aleatorio haría fallar la firma de todos los avisos.
 #   - Servicio de Cloud Run con una imagen provisional, variables no secretas,
-#     secretos, límites de escala (CR-08) y acceso público (sitio web).
+#     secretos, límites de escala (CR-08) y acceso público (sitio web). En producción el
+#     acceso público se da con --no-invoker-iam-check, que Google recomienda cuando la
+#     organización restringe dominios (iam.allowedPolicyMemberDomains impide `allUsers`).
 #   - Con --organizacion y --cuenta-facturacion (obligatorios en producción):
 #     comprueba, antes de escribir nada, que el proyecto cuelga de la organización
 #     del titular (Walisuma) y factura a su cuenta; no a la del proveedor.
@@ -34,7 +38,8 @@
 #       [--region us-east1] [--servicio walisuma-site] [--site-url URL]
 #       [--max-instancias N] [--min-instancias N] [--con-odoo]
 #       [--odoo-url URL --odoo-db DB --odoo-pricelist-id N
-#        --odoo-category-model product.public.category|product.category]
+#        --odoo-category-model product.public.category|product.category
+#        --odoo-shipping-product-id N (obligatorio en producción) --odoo-track-stock]
 #       [--organizacion ORG_ID --cuenta-facturacion XXXXXX-XXXXXX-XXXXXX]
 #       [--presupuesto USD] [--grupo-operadores GRUPO@DOMINIO]
 #       [--simular] [--si]
@@ -49,11 +54,12 @@
 # ==============================================================================
 set -euo pipefail
 
-SCRIPT_VERSION="1.3"
+SCRIPT_VERSION="1.4"
 PROYECTO="" AMBIENTE="" REGION="us-east1" SERVICIO="walisuma-site" SITE_URL=""
 MAX_INST="" MIN_INST="0" CON_ODOO=0 SIMULAR=0 SI=0
 ORGANIZACION="" CUENTA_FACT="" PRESUPUESTO="" GRUPO_OPERADORES=""
 ODOO_URL="" ODOO_DB="" ODOO_PRICELIST_ID="" ODOO_CATEGORY_MODEL="product.public.category"
+ODOO_SHIPPING_PRODUCT_ID="" ODOO_TRACK_STOCK=0
 REPO_AR="apps"
 SA_NOMBRE="walisuma-site-run"
 IMAGEN_PROVISIONAL="us-docker.pkg.dev/cloudrun/container/hello"
@@ -78,6 +84,8 @@ while [[ $# -gt 0 ]]; do
     --odoo-db) ODOO_DB="${2:?}"; shift 2 ;;
     --odoo-pricelist-id) ODOO_PRICELIST_ID="${2:?}"; shift 2 ;;
     --odoo-category-model) ODOO_CATEGORY_MODEL="${2:?}"; shift 2 ;;
+    --odoo-shipping-product-id) ODOO_SHIPPING_PRODUCT_ID="${2:?}"; shift 2 ;;
+    --odoo-track-stock) ODOO_TRACK_STOCK=1; shift ;;
     --organizacion) ORGANIZACION="${2:?}"; shift 2 ;;
     --cuenta-facturacion) CUENTA_FACT="${2^^}"; shift 2 ;;
     --presupuesto) PRESUPUESTO="${2:?}"; shift 2 ;;
@@ -96,6 +104,7 @@ done
 [[ "$REGION" =~ ^[a-z]+-[a-z]+[0-9]$ ]] || die 2 "Región no válida: $REGION"
 [[ "$SERVICIO" =~ ^[a-z]([-a-z0-9]{0,47}[a-z0-9])?$ ]] || die 2 "Nombre de servicio no válido: $SERVICIO"
 [[ "$ODOO_CATEGORY_MODEL" == "product.public.category" || "$ODOO_CATEGORY_MODEL" == "product.category" ]] || die 2 "--odoo-category-model no válido"
+[[ -z "$ODOO_SHIPPING_PRODUCT_ID" || "$ODOO_SHIPPING_PRODUCT_ID" =~ ^[1-9][0-9]*$ ]] || die 2 "--odoo-shipping-product-id debe ser un id numérico"
 # Staging corre con catálogo semilla y pago simulado, cuyo estado vive en memoria:
 # una sola instancia mantiene coherentes pedido, QR y sondeo. Con Odoo y un
 # proveedor de pago real el servicio no guarda estado y puede escalar.
@@ -116,6 +125,8 @@ if [[ "$AMBIENTE" == "production" ]]; then
   [[ -n "$ORGANIZACION" && -n "$CUENTA_FACT" ]] \
     || die 2 "Producción requiere --organizacion y --cuenta-facturacion del titular (Walisuma)"
   [[ -n "$PRESUPUESTO" ]] || die 2 "Producción requiere --presupuesto (GCP-07)"
+  # Sin él, la aplicación rechaza todo pedido con envío pagado (docs/INTEGRACION-ODOO.md).
+  [[ -n "$ODOO_SHIPPING_PRODUCT_ID" ]] || die 2 "Producción requiere --odoo-shipping-product-id (producto de servicio «Envío» en Odoo)"
 fi
 if [[ "$SI" -eq 0 && "$SIMULAR" -eq 0 && ! -t 0 ]]; then
   die 2 "Sin terminal no se puede pedir la confirmación: use --simular para ver el plan o --si para aplicarlo"
@@ -145,7 +156,9 @@ if [[ -n "$CUENTA_FACT" ]]; then
 fi
 
 SA_EMAIL="${SA_NOMBRE}@${PROYECTO}.iam.gserviceaccount.com"
-SECRETOS_GENERADOS=(ORDER_TOKEN_SECRET PAYMENT_WEBHOOK_SECRET REVALIDATE_SECRET)
+SECRETOS_GENERADOS=(ORDER_TOKEN_SECRET REVALIDATE_SECRET)
+# Solo el proveedor simulado de staging firma con un valor propio; en producción lo define el proveedor real.
+[[ "$AMBIENTE" == "production" ]] || SECRETOS_GENERADOS+=(PAYMENT_WEBHOOK_SECRET)
 nombre_secreto() { echo "walisuma-$(echo "$1" | tr '[:upper:]_' '[:lower:]-')"; }
 
 # Indica si un recurso existe: 0 existe, 1 Google confirma que no existe. Cualquier
@@ -350,10 +363,14 @@ if [[ -n "$GRUPO_OPERADORES" ]]; then
 fi
 
 info "Cloud Run (CR-01, CR-04, CR-08)"
-VARS="APP_ENV=${AMBIENTE},EXCHANGE_RATE_USD_BOB=6.96,PAYMENT_QR_EXPIRY_MINUTES=30"
+VARS="APP_ENV=${AMBIENTE},PAYMENT_QR_EXPIRY_MINUTES=30"
+# En producción la tasa viene siempre de Odoo: no se deja una tasa fija configurada.
+[[ "$AMBIENTE" == "production" ]] || VARS+=",EXCHANGE_RATE_USD_BOB=6.96"
 if [[ "$CON_ODOO" -eq 1 ]]; then
   VARS+=",COMMERCE_PROVIDER=odoo,ODOO_URL=${ODOO_URL},ODOO_DB=${ODOO_DB},ODOO_PROTOCOL=json2"
   VARS+=",ODOO_PRICELIST_ID=${ODOO_PRICELIST_ID},ODOO_CATEGORY_MODEL=${ODOO_CATEGORY_MODEL},EXCHANGE_RATE_SOURCE=odoo"
+  [[ -z "$ODOO_SHIPPING_PRODUCT_ID" ]] || VARS+=",ODOO_SHIPPING_PRODUCT_ID=${ODOO_SHIPPING_PRODUCT_ID}"
+  [[ "$ODOO_TRACK_STOCK" -eq 0 ]] || VARS+=",ODOO_TRACK_STOCK=true"
 else
   VARS+=",COMMERCE_PROVIDER=seed,EXCHANGE_RATE_SOURCE=fixed"
 fi
@@ -362,13 +379,20 @@ SECRETOS_CSV="$(IFS=,; echo "${SECRETOS_SERVICIO[*]}")"
 COMUNES=(--project "$PROYECTO" --region "$REGION" --service-account "$SA_EMAIL"
   --cpu 1 --memory 512Mi --concurrency 80 --timeout 60 --cpu-boost --execution-environment gen2
   --min-instances "$MIN_INST" --max-instances "$MAX_INST" --ingress all --quiet)
+# Acceso público. En producción se desactiva la comprobación de IAM del invocador en lugar de
+# dar el rol a `allUsers`: no exige una excepción de iam.allowedPolicyMemberDomains. Falla si la
+# organización aplica run.managed.requireInvokerIam (docs/HOSTING-WALISUMA.md §4.4).
+ACCESO_NUEVO=(--allow-unauthenticated) ACCESO_EXISTENTE=()
+if [[ "$AMBIENTE" == "production" ]]; then
+  ACCESO_NUEVO=(--no-invoker-iam-check) ACCESO_EXISTENTE=(--no-invoker-iam-check)
+fi
 
 if existe gcloud run services describe "$SERVICIO" --region "$REGION" --project "$PROYECTO"; then
-  ejecutar gcloud run services update "$SERVICIO" "${COMUNES[@]}" --update-env-vars "$VARS" --update-secrets "$SECRETOS_CSV"
+  ejecutar gcloud run services update "$SERVICIO" "${COMUNES[@]}" "${ACCESO_EXISTENTE[@]}" --update-env-vars "$VARS" --update-secrets "$SECRETOS_CSV"
   ok "Servicio $SERVICIO actualizado (la imagen no cambia)"
 else
   ejecutar gcloud run deploy "$SERVICIO" "${COMUNES[@]}" --image "$IMAGEN_PROVISIONAL" --port 8080 \
-    --set-env-vars "$VARS" --set-secrets "$SECRETOS_CSV" --allow-unauthenticated --labels app=walisuma-site
+    --set-env-vars "$VARS" --set-secrets "$SECRETOS_CSV" "${ACCESO_NUEVO[@]}" --labels app=walisuma-site
   ok "Servicio $SERVICIO creado con la imagen provisional (el pipeline la reemplaza)"
 fi
 
@@ -384,14 +408,22 @@ fi
 
 ENV_MAYUS="$([[ "$AMBIENTE" == "staging" ]] && echo STAGING || echo PROD)"
 SECRETOS_LISTA="$(for p in "${SECRETOS_SERVICIO[@]}"; do s="${p#*=}"; printf '%s,' "${s%:latest}"; done)"
+# La lista de secretos difiere entre ambientes: la de producción no puede ir en la variable
+# del repositorio, que es la de staging.
+if [[ "$AMBIENTE" == "production" ]]; then
+  DESTINO_VARS="   Estas dos, en el Environment «production» (no en el repositorio, que es de staging):"
+else
+  DESTINO_VARS="   También en el repositorio:"
+fi
 cat <<FIN
 
 == Listo (${AMBIENTE}). Valores para GitHub → Settings → Secrets and variables → Actions → Variables:
    GCP_REGION=${REGION}
    ARTIFACT_REGISTRY_REPO=${REPO_AR}
-   CLOUD_RUN_SA_${ENV_MAYUS}=${SA_EMAIL}
    HEALTH_PATH=/health/
-   CLOUD_RUN_SECRETS (varias líneas; la misma lista en ambos ambientes si coinciden):
+${DESTINO_VARS}
+   CLOUD_RUN_SA_${ENV_MAYUS}=${SA_EMAIL}
+   CLOUD_RUN_SECRETS (varias líneas):
 $(for p in "${SECRETOS_SERVICIO[@]}"; do printf '     %s\n' "$p"; done)
 
 == Siguiente paso: federación WIF y SA de despliegue (script del estándar):
@@ -404,4 +436,5 @@ FIN
 if [[ "$AMBIENTE" == "production" ]]; then
   echo "   ! PAYMENT_PROVIDER no está definido: la aplicación rechaza el pago simulado en producción"
   echo "     y no aceptará pedidos hasta integrar el proveedor de QR (docs/PAGOS-QR.md)."
+  echo "   ! PAYMENT_WEBHOOK_SECRET no se creó: su valor lo define el proveedor de pago."
 fi

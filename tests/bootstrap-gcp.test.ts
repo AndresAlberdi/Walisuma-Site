@@ -136,6 +136,17 @@ describe("bootstrap-gcp.sh: existencia de recursos", () => {
     expect(r.con("secrets create")).toHaveLength(3);
     esperarValoresGenerados(r);
     expect(r.con("run deploy")).toHaveLength(1);
+    // Staging conserva el acceso por allUsers y la tasa fija.
+    expect(r.con("run deploy")[0]).toContain("--allow-unauthenticated");
+    expect(r.con("run deploy")[0]).toContain("EXCHANGE_RATE_USD_BOB=6.96");
+    expect(r.con("run deploy")[0]).toContain("COMMERCE_PROVIDER=seed");
+    expect(r.con("run deploy")[0]).not.toContain("--no-invoker-iam-check");
+    expect(r.stdout).not.toContain("Environment «production»");
+  });
+
+  it("en staging, actualizar un servicio existente no cambia su acceso", () => {
+    const r = correr();
+    expect(r.con("run services update")[0]).not.toMatch(/invoker-iam-check|allow-unauthenticated/);
   });
 
   it("reintenta un fallo transitorio sin rotar el secreto", () => {
@@ -245,11 +256,12 @@ describe("bootstrap-gcp.sh: existencia de recursos", () => {
 const ORG = "123456789";
 const CUENTA_FACT = "0A1B2C-3D4E5F-6A7B8C";
 const TITULAR = ["--organizacion", ORG, "--cuenta-facturacion", CUENTA_FACT, "--presupuesto", "50"];
+const ENVIO = ["--odoo-shipping-product-id", "77"];
 const OPERADORES = ["--grupo-operadores", "operadores@novuchat.example"];
 
 /** Producción con Odoo, titular y presupuesto; la clave de Odoo llega por la entrada estándar. */
 function correrProduccion(fallos: Parameters<typeof correr>[0] = {}, extra: string[] = [], modo = "--si") {
-  return correr({ secreto: "no_existe", servicio: "sin_servicio", ...fallos }, modo, [...ODOO, ...extra], `${CLAVE}\n`, "production");
+  return correr({ secreto: "no_existe", servicio: "sin_servicio", ...fallos }, modo, [...ODOO, ...ENVIO, ...extra], `${CLAVE}\n`, "production");
 }
 
 describe("bootstrap-gcp.sh: producción en la cuenta del titular", () => {
@@ -263,6 +275,63 @@ describe("bootstrap-gcp.sh: producción en la cuenta del titular", () => {
     expect(sinPresupuesto.status).toBe(2);
     expect(sinPresupuesto.stderr).toContain("--presupuesto");
     expect(sinPresupuesto.con("services enable")).toHaveLength(0);
+  });
+
+  it("exige el producto de envío de Odoo en producción y rechaza un id no numérico", () => {
+    const sinEnvio = correr({}, "--si", [...ODOO, ...TITULAR], `${CLAVE}\n`, "production");
+    expect(sinEnvio.status).toBe(2);
+    expect(sinEnvio.stderr).toContain("--odoo-shipping-product-id");
+    for (const id of ["0", "abc", "7,APP_ENV=local"]) {
+      const r = correrProduccion({}, [...TITULAR, "--odoo-shipping-product-id", id]);
+      expect(r.status, id).toBe(2);
+      expect(r.con("services enable"), id).toHaveLength(0);
+    }
+  });
+
+  it("publica el servicio con --no-invoker-iam-check, sin allUsers, al crearlo y al actualizarlo", () => {
+    const nuevo = correrProduccion({}, TITULAR);
+    expect(nuevo.status, nuevo.stderr).toBe(0);
+    expect(nuevo.con("run deploy")).toHaveLength(1);
+    expect(nuevo.con("run deploy")[0]).toContain("--no-invoker-iam-check");
+
+    rmSync(path.join(dir, "registro"));
+    const existente = correrProduccion({ servicio: "" }, TITULAR);
+    expect(existente.status, existente.stderr).toBe(0);
+    expect(existente.con("run deploy")).toHaveLength(0);
+    expect(existente.con("run services update")[0]).toContain("--no-invoker-iam-check");
+    expect([...nuevo.llamadas, ...existente.llamadas].join("\n")).not.toMatch(/ --allow-unauthenticated|allUsers/);
+  });
+
+  it("no genera ni enlaza el secreto del webhook: lo define el proveedor de pago", () => {
+    const r = correrProduccion({}, TITULAR);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.con("secrets create").map((l) => l.split(" ")[2]).sort()).toEqual([
+      "walisuma-odoo-api-key",
+      "walisuma-order-token-secret",
+      "walisuma-revalidate-secret",
+    ]);
+    expect(r.llamadas.join("\n")).not.toMatch(/payment-webhook|PAYMENT_WEBHOOK/);
+    expect(r.stdout).toContain("PAYMENT_WEBHOOK_SECRET no se creó");
+  });
+
+  it("toma la tasa de Odoo sin tasa fija y fija el producto de envío; el stock es opcional", () => {
+    const r = correrProduccion({}, TITULAR);
+    expect(r.status, r.stderr).toBe(0);
+    const [despliegue] = r.con("run deploy");
+    expect(despliegue).toContain("COMMERCE_PROVIDER=odoo");
+    expect(despliegue).toContain("EXCHANGE_RATE_SOURCE=odoo");
+    expect(despliegue).not.toContain("EXCHANGE_RATE_USD_BOB");
+    expect(despliegue).toMatch(/ODOO_SHIPPING_PRODUCT_ID=77[, ]/);
+    expect(despliegue).not.toContain("ODOO_TRACK_STOCK");
+
+    rmSync(path.join(dir, "registro"));
+    const conStock = correrProduccion({}, [...TITULAR, "--odoo-track-stock"]);
+    expect(conStock.con("run deploy")[0]).toContain("ODOO_TRACK_STOCK=true");
+  });
+
+  it("indica que la SA y la lista de secretos van en el Environment production", () => {
+    const r = correrProduccion({}, TITULAR);
+    expect(r.stdout).toMatch(/Environment «production»[^\n]*\n\s+CLOUD_RUN_SA_PROD=[^\n]*\n\s+CLOUD_RUN_SECRETS/);
   });
 
   it("no acepta --presupuesto sin --cuenta-facturacion", () => {
