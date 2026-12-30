@@ -137,6 +137,10 @@ export function FormularioPago() {
           <input type="checkbox" name="acceptTerms" required className="mt-1 accent-cafe" />
           <span>He leído y acepto la <Link href="/privacy-policy/" className="underline" target="_blank">política de cambios y devoluciones</Link>.</span>
         </label>
+        <p className="mt-3 text-[12px] font-normal">
+          Usaremos sus datos solo para procesar y entregar su pedido, según nuestra{" "}
+          <Link href="/politica-de-privacidad/" className="underline" target="_blank" rel="noopener noreferrer">política de privacidad</Link>.
+        </p>
         {fallo && <p role="alert" className="mt-4 text-[13px] text-terracota">{fallo}</p>}
         <button type="submit" className="boton-solido mt-6 w-full" disabled={bloqueado}>
           {enviando ? "Generando QR…" : "Pagar con QR"}

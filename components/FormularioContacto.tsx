@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 
 type Estado = { tipo: "inicial" } | { tipo: "enviando" } | { tipo: "ok" } | { tipo: "error"; mensaje: string };
@@ -60,6 +61,10 @@ export function FormularioContacto({ asunto, boton = "Enviar" }: { asunto: strin
           {estado.mensaje}
         </p>
       )}
+      <p className="text-[13px] font-normal text-texto">
+        Usaremos sus datos solo para atender su mensaje. Más información en nuestra{" "}
+        <Link href="/politica-de-privacidad/" className="underline hover:text-cafe">política de privacidad</Link>.
+      </p>
       <button type="submit" className="boton" disabled={estado.tipo === "enviando"}>
         {estado.tipo === "enviando" ? "Enviando…" : boton}
       </button>

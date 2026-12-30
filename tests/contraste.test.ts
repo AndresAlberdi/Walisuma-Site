@@ -54,3 +54,13 @@ describe("contraste WCAG AA del texto gris", () => {
     expect(r).toBeCloseTo(4.29, 1);
   });
 });
+
+describe("contraste WCAG 1.4.11 del botón de WhatsApp", () => {
+  it("el ícono blanco sobre el verde y el botón sobre fondo blanco superan 3:1", () => {
+    expect(razon(aRgb(tokens["whatsapp"]), BLANCO)).toBeGreaterThanOrEqual(3);
+  });
+
+  it("control: el verde de marca #25d366 no llega a 3:1 con blanco", () => {
+    expect(razon(aRgb("#25d366"), BLANCO)).toBeLessThan(3);
+  });
+});
