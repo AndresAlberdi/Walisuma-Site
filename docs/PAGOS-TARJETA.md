@@ -5,10 +5,11 @@
 | 0.1 | 2026-12-29 | Borrador de diseño: generalización del contrato de pago, reglas de negocio y decisiones abiertas. La sección 2 (Libélula) espera el manual oficial |
 | 0.2 | 2026-12-29 | Decisiones de Andrés: Walisuma afiliada, cobro en BOB al tipo del BCB, comisión a cargo de Walisuma |
 | 0.3 | 2026-12-30 | Datos mínimos del comprador hacia la pasarela (§4.7) y token del pedido fuera de la URL (§4.8), a pedido del Frente 5 |
+| 0.4 | 2026-12-30 | Manual oficial v2.145 leído completo: §2 con páginas citadas, §4 ajustado a lo que la API permite, cliente y pruebas (§5), decisiones y preguntas nuevas (§6 y §7) |
 
-> **Estado:** diseño propuesto, sin implementar en el flujo de compra. Ningún dato
-> de Libélula de este documento está verificado hasta que la sección 2 cite el
-> manual oficial. No se conecta con un ambiente real sin credenciales de sandbox.
+> **Estado:** diseño propuesto, con el cliente de Libélula escrito y probado contra un
+> simulador, **sin conectar al flujo de compra**. Lo que la sección 2 cita sale del
+> manual oficial; nada se ha comprobado todavía contra el servicio de Libélula.
 
 ## 1. Objetivo y principios
 
@@ -28,34 +29,54 @@ internacionales, además del QR. Tres principios no se negocian:
    retorno del navegador sirve para mostrar «verificando» y disparar una
    consulta servidor a servidor.
 
-## 2. Libélula ⚠️ pendiente del manual oficial
+## 2. Libélula según el manual oficial
 
-Fuentes revisadas al 29/12/2026:
+Fuente: «Guía de Integración para Empresas», **versión 2.145, abril de 2023**
+(39 hojas; se citan los números impresos), entregada por Andrés el 30/12/2026.
+SHA-256 `3d0c805c…c6bc337`. El PDF no se sube a este repositorio, que es público.
+Es de 2023: hay que confirmar con Libélula que sigue vigente (§7).
 
-- Sitio público `libelula.bo`: suite multicanal con **Visa/Mastercard**, QR
-  Simple, Google Pay, Tigo Money, BNB, PIX y débito; «Integración REST-API»;
-  plug-ins para comercio electrónico; facturación electrónica integrada.
-  No publica la API en HTML: los documentos se descargan del menú
-  «Documentación API».
-- Copia de terceros de la «Guía de integración para empresas v2.7.1» (2020):
-  sugiere un servicio de **registro de deuda** que devuelve una URL de la
-  pasarela de pagos y avisa por una URL de retorno (*callback*). **No se usa
-  como fuente**: es antigua y no oficial.
+### 2.1 Servicios que se usan
 
-Preguntas a responder con el manual (cada una cambia el diseño):
-
-| Tema | Pregunta | Impacto |
+| Servicio | Llamada | Uso en el sitio |
 |---|---|---|
-| Modalidad | ¿Página alojada (redirección), iframe o ambas? | PCI: ambas son SAQ A si la tarjeta no toca el DOM de Walisuma |
-| Registro | Método, campos obligatorios, identificador propio del comercio, vencimiento | `crearCobro` y la idempotencia (§4.3) |
-| Notificación | ¿Cómo autentica el callback (firma, token, IP)? ¿Reintenta? ¿Es GET o POST? | Si no hay firma, el callback solo **dispara** una consulta de estado (§4.4) |
-| Estado | ¿Hay consulta de estado por identificador? Estados posibles | Sondeo y conciliación |
-| Medios | ¿Se puede limitar la página a tarjeta? ¿O siempre ofrece todos los canales? | Solapamiento con el Frente 2 (QR BISA), §6 |
-| Moneda | ¿Acepta el monto en BOB para tarjetas internacionales? | Se cobra en BOB (§6); confirmar que no exige USD |
-| Anulación | ¿Se puede anular un cobro pendiente? | Cambio de medio de pago (§4.2) |
-| Reembolso | ¿API de reverso o solo desde el panel? Plazos | §4.6 |
-| Sandbox | URL, credenciales, tarjetas de prueba | Pruebas en staging |
-| Comercial | Comisión por medio y plazo de abono (Walisuma ya está afiliada) | Costo para Walisuma, §6 |
+| Registrar deuda (p. 4–11) | `POST https://api.libelula.bo/rest/deuda/registrar` | Crea el cobro y devuelve `url_pasarela_pagos` e `id_transaccion` |
+| Pago exitoso (p. 15–18) | Libélula hace `GET` a `callback_url` y anexa `transaction_id` | Aviso: solo dispara la consulta |
+| Consultar deuda por identificador (p. 34–38) | `POST …/rest/deuda/consultar_deudas/por_identificador` | **Fuente de verdad** del estado |
+| Consultar pagos (p. 19–22) | `POST …/rest/deuda/consultar_pagos`, por rango de fechas | Conciliación diaria (§4.4), sin implementar |
+
+No se usan: pagos en caja (p. 14), anulación de pagos en caja (p. 23), regenerar
+facturas (p. 24) ni consulta de deudas por fechas (p. 29).
+
+### 2.2 Respuestas a las preguntas de diseño
+
+| Tema | Qué dice el manual | Consecuencia |
+|---|---|---|
+| Modalidad | Redirección a un enlace de la pasarela (p. 4, 11). No menciona iframe | Página alojada por la pasarela: la tarjeta no toca el DOM de Walisuma |
+| Autenticación | Un `appkey` por empresa, dentro del cuerpo (p. 5). Las consultas también admiten GET | Siempre POST: con GET la llave quedaría en la URL y en los registros |
+| Registro | Obligatorios: `appkey`, `email_cliente`, el identificador y `lineas_detalle_deuda` (p. 5–6) | §4.7: el correo es el único dato personal exigido |
+| Vencimiento | `fecha_vencimiento` con formato `yyyy-MM-dd` (p. 5); un ejemplo trae hora (p. 9) | Se asume **por día**: el enlace sigue pagable hasta el fin de ese día (§4.2) |
+| Notificación | GET, o «GET/POST» según la página (p. 5, 15). **Sin firma ni token.** No menciona reintentos | El aviso nunca confirma (§4.4) |
+| Estado | Por `identificador` del comercio o `codigo_recaudacion`, **no** por `id_transaccion` (p. 34). Trae `pagado`, `deuda_expirada`, `valor_total`, `moneda`, `fecha_pago` y `forma_pago` | La orden guarda nuestro identificador, no el de Libélula (§4.3) |
+| Medios | Tarjeta (Cybersource de ATC), QR Simple, botón BCP, Tigo Money, BNBNet y Pago Express (p. 3). **Ningún parámetro limita los canales**; `qr_simple_url` solo llega a empresas con ese canal habilitado (p. 11) | Limitar a tarjeta sería una configuración de la cuenta: preguntar a Libélula (§7) |
+| Moneda | BOB y USD; recomienda bolivianos (p. 7) | Se envía `moneda: "BOB"` explícita |
+| Anulación | Solo de pagos hechos **en caja** (p. 23). Nada para una deuda pendiente | Un enlace emitido no se puede retirar: cambia §4.2 y §4.5 |
+| Reembolso | No existe en la API | Solo manual (§4.6) |
+| Pruebas | **No hay sandbox aparte**: misma URL de producción con una llave de pruebas (p. 4) | La URL no distingue los ambientes: hay que separar las llaves con cuidado (§4.9) |
+| Factura | Puede emitirla Libélula al concluir el pago (`emite_factura`, p. 7) | El cliente envía `false`; decisión 6 |
+| Comisión y abono | No los trata | Preguntar a Libélula (§7) |
+
+### 2.3 Contradicciones del manual
+
+Se resolvieron con la opción más segura; se comprueban con la llave de pruebas.
+
+| Punto | Contradicción | Qué hace el cliente |
+|---|---|---|
+| Nombre del identificador | La tabla dice `identificador_deuda` (p. 5); todos los ejemplos y las consultas, `identificador` (p. 9–13, 34) | Envía `identificador` |
+| Tipo de `error` | Booleano en la tabla, `0` en los ejemplos (p. 11) | Acepta ambos; cualquier otra forma es un error |
+| Identificador repetido | La respuesta trae `existente`, sin explicación (p. 11) | Consulta la deuda y solo la reutiliza si coinciden monto y moneda, y no está pagada ni vencida |
+| URL de la pasarela | Los ejemplos usan `http://` y otros dominios (p. 11, 32) | Exige `https` y un dominio `libelula.bo` o `todotix.com`; si no, no redirige |
+| Zona horaria | No la indica | Asume la hora de Bolivia (UTC−4) |
 
 ## 3. Contrato actual y su límite
 
@@ -88,13 +109,13 @@ export type Instruccion =
 
 export interface SolicitudCobro {
   orderRef: string;
-  /** Identificador idempotente del intento: `${orderRef}-${n}`. */
+  /** Identificador idempotente del intento, determinista (§4.3). */
   attemptId: string;
   amountBob: number;          // calculado por el servidor
   description: string;
   expiresInMinutes: number;
   returnUrl: string;          // solo muestra «verificando»; no confirma ni lleva el token (§4.8)
-  customer?: { name: string; email: string }; // solo si la pasarela lo exige (§4.7)
+  customer?: { email: string }; // Libélula lo exige; el QR no (§4.7)
 }
 
 export interface CobroEmitido {
@@ -108,8 +129,8 @@ export interface PaymentProvider {
   readonly medios: readonly MedioPago[];
   crearCobro(s: SolicitudCobro): Promise<CobroEmitido>;
   getStatus(transactionId: string): Promise<EventoPago>;
-  cancel?(transactionId: string): Promise<void>;
-  refund?(transactionId: string, amountBob: number): Promise<{ refundId: string }>;
+  cancel?(transactionId: string): Promise<void>; // Libélula no lo permite
+  /** Libélula avisa por GET, sin cuerpo: la firma propia viaja en la ruta (§4.4). */
   parseWebhook(rawBody: string, headers: Headers, url: URL): Promise<EventoNotificado>;
 }
 
@@ -138,35 +159,57 @@ aditivo** y se coordina con la sesión Principal antes de editarlos.
 - La orden tiene a lo sumo **un intento vigente** (`reference =
   proveedor:transacción`). El cliente elige QR o tarjeta en el paso de pago; la
   elección crea el intento.
-- **Cambiar de medio** (QR → tarjeta o al revés) reutiliza la regla actual de
-  regenerar QR: antes de crear el intento nuevo se consulta el vigente; si ya
-  está `paid`, se confirma la orden y se rechaza el cambio (409); si no, se
-  anula (`cancel`) cuando el proveedor lo permite y se crea el nuevo.
+- **Cambiar de medio** (QR → tarjeta o al revés): antes de crear el intento nuevo se
+  consulta el vigente. Si ya está `paid`, se confirma la orden y se rechaza el
+  cambio (409). El QR se anula (`cancel`) si su proveedor lo permite.
+- **De tarjeta a QR no hay anulación posible** (§2.2): el enlace de Libélula sigue
+  pagable hasta el fin del día. Se propone permitir el cambio y tratar un pago
+  posterior como sobrante (§4.5, decisión 7).
+- **Volver a tarjeta** el mismo día y por el mismo monto reutiliza la misma deuda
+  (§4.3), así que no abre un segundo cobro.
+- **Tasa vencida** (PR 29): sin tasa vigente no se emite un cobro con tarjeta, igual
+  que con el QR.
+- **Limpieza de órdenes sin pagar** (D6, `docs/HOSTING-WALISUMA.md` §6.3): con tarjeta
+  no puede usar los minutos del QR. Debe esperar el fin del día de vencimiento de
+  Libélula y consultar el cobro antes de cancelar la orden.
 - Límite de intentos por orden (como hoy con el QR: 5 cada 10 minutos).
 
 ### 4.3 Idempotencia
 
-- `attemptId = <ref>-<n>` se envía a la pasarela como identificador propio del
-  comercio; si la red falla después de registrar, el reintento con el mismo
-  `attemptId` debe devolver la misma transacción (si Libélula rechaza
-  duplicados, se recupera por consulta).
+- El identificador del intento es determinista: `<ref>.<centavos>.<aaaammdd>`, con el
+  día de vencimiento. Reemplaza la propuesta `<ref>-<n>`: `n` se perdería al cambiar
+  de medio, porque la orden guarda solo la última referencia.
+- Mismo pedido, monto y día = misma deuda. Un reintento tras un corte de red la
+  recupera por consulta en lugar de crear otra. Si cambia la tasa, cambia el monto y
+  nace una deuda nueva; la anterior sigue pagable (§4.5).
+- Se guarda como `libelula:<identificador>` en `sale.order.reference`. El
+  `id_transaccion` de Libélula no sirve para consultar.
 - `markPaid` ya es idempotente (`action_confirm` solo desde `draft`/`sent`).
 - Notificaciones duplicadas: inofensivas por la regla anterior; se registran.
 
 ### 4.4 Notificación y conciliación
 
-- **Webhook** `POST|GET /api/pagos/webhook/libelula/`: si Libélula firma el
-  aviso, se verifica en tiempo constante (`timingSafeEqual`) y se procesa; si no
-  lo firma, el aviso se trata como `tipo: "aviso"` y **solo dispara**
-  `getStatus` servidor a servidor con la credencial del comercio. Nunca se
-  confía en el estado que trae una URL sin firma.
-- **Retorno del navegador** `/pedido/<ref>/?retorno=tarjeta`: muestra
-  «verificando el pago» y sondea `GET /api/pedidos/<ref>/` como hoy.
+- **Aviso** `GET|POST /api/pagos/webhook/libelula/<identificador>/<firma>/`. Libélula
+  no firma, así que la `callback_url` lleva una firma HMAC **propia** de cada intento,
+  verificada en tiempo constante. Un aviso válido solo dispara `getStatus`; nunca
+  confirma, porque la URL queda en registros y la conoce quien la reciba.
+  - La firma va en la ruta porque Libélula anexa `transaction_id` a la consulta y no
+    documenta cómo la une a una existente (p. 16).
+  - `transaction_id`, `invoice_id`, `invoice_url` y cualquier otro dato del aviso se
+    ignoran.
+  - La ruta actual (`app/api/pagos/webhook/[proveedor]/route.ts`) solo acepta POST y
+    un proveedor: hace falta una ruta nueva.
+- **Retorno del navegador** `/pago/pedido/<ref>/?retorno=tarjeta` (`url_retorno`):
+  muestra «verificando el pago» y sondea `GET /api/pedidos/<ref>/` como hoy. Siempre
+  se envía: si falta, Libélula manda al cliente a la `callback_url` (p. 5).
+- **Sin aviso ni retorno** (el cliente cierra la ventana tras pagar y el aviso falla),
+  la orden queda pendiente. Lo resuelve la conciliación.
 - **Conciliación**: el monto cobrado que informa la pasarela se compara con el
   `amountBob` registrado en la orden; si difiere, la orden **no** se confirma y
   queda una nota para revisión manual. Se propone un reporte diario
-  (comando, no cron en esta fase) que compare pedidos web con el reporte de
-  Libélula.
+  (comando, no cron en esta fase) que compare pedidos web con `consultar_pagos`,
+  que sí informa `monto_pagado`. La consulta por identificador solo informa el
+  valor total de la deuda.
 
 ### 4.5 Pago sobre una orden ya pagada (doble cobro)
 
@@ -180,49 +223,63 @@ vigente: el dinero quedaría cobrado sin rastro en Odoo. Se propone:
    pagada) se registra como **pago sobrante** con nota en la `sale.order`
    (proveedor, transacción, monto, fecha) y un log `WARNING`.
 2. No se reembolsa automáticamente (decisión de Andrés, §6): el reembolso lo
-   inicia una persona desde el panel de la pasarela o con `refund` si existe.
+   inicia una persona con Libélula, porque la API no lo ofrece.
 3. Se reduce la ventana del caso: al pasar a tarjeta se anula el QR vigente, y
-   la página de tarjeta solo se abre si la orden sigue `pending_payment`.
+   la página de tarjeta solo se abre si la orden sigue `pending_payment`. Con
+   Libélula la ventana no se cierra: un enlace emitido vive hasta el fin del día.
+4. Cambios necesarios en `lib/odoo/provider.ts`: `markPaid` no deja nota si la orden
+   ya está confirmada, y las notas dicen «QR emitido» y «Pago QR confirmado» para
+   cualquier medio.
 
 ### 4.6 Reembolsos
 
-- Fase 1 (propuesta): manual. Una persona reembolsa en el panel de Libélula y
-  lo anota en Odoo; el sitio no expone ningún endpoint de reembolso.
-- Fase 2 (si la API lo permite): `refund` invocado desde Odoo o desde un
-  comando administrativo autenticado, nunca desde el navegador del cliente.
+Manual: la API no ofrece reversos (§2.2). Una persona lo gestiona con Libélula y lo
+anota en Odoo; el sitio no expone ningún endpoint de reembolso.
 
 ### 4.7 Datos del comprador que recibe la pasarela
 
-Mínimo necesario. Se envían el monto, la referencia del pedido y, solo si el
-manual los exige, el nombre y el correo del comprador (la guía de 2020 pedía el
-correo). Nunca el teléfono, el documento ni la dirección, salvo que el manual
-los haga obligatorios. La política de privacidad (Frente 5) debe decir qué
-datos recibe Libélula; se confirma con el manual.
+Se envían la referencia del pedido, el monto y el **correo** del comprador, que es
+obligatorio (p. 5). El nombre es opcional y no se envía. Tampoco el teléfono, el
+documento, la dirección ni el detalle de productos: la deuda lleva una sola línea,
+«Pedido <ref>», por el total. Eso evita además diferencias de redondeo.
+
+Si Libélula emitiera la factura (decisión 6), harían falta el documento y la razón
+social, y habría que revisar la política de privacidad (Frente 5). El texto actual
+del PR 32 ya cubre este diseño: referencia, monto, nombre y correo.
 
 ### 4.8 Token de acceso al pedido en la URL
 
-Hoy la página y la API del pedido llevan el token en la consulta (`?t=`). La
-página ya usa `referrer: "no-referrer"`, así que el token no se filtra a
-Libélula al redirigir. Pero los registros de solicitudes del alojamiento guardan
-la URL completa, y con ella el token. Propuesta, a coordinar porque toca
-archivos del flujo de compra:
+Lo resuelven los PR 34 y 36, no esta rama: la API lo recibe en la cabecera
+`x-pedido-token` y la página en el fragmento (`#t=`), que no llega al servidor.
 
-- **API:** el token viaja en una cabecera (`x-order-token`) y no en la URL.
-- **Página:** el token pasa al fragmento (`#t=`), que el navegador no envía al
-  servidor.
-- **`returnUrl` hacia Libélula:** nunca lleva el token. Al volver, el navegador
-  lo recupera de `sessionStorage`.
-- Durante la transición se acepta `?t=` para los enlaces ya enviados.
+Queda un punto propio de la tarjeta:
 
-## 5. Esqueleto en esta rama
+- **`url_retorno` nunca lleva el token.**
+- Al volver de Libélula la página se abre sin fragmento, y el PR 34 no guarda el token
+  en otro lugar. Antes de redirigir hay que guardarlo en `sessionStorage` y leerlo al
+  volver. Si el cliente regresa en otro navegador, no podrá ver el pedido y la página
+  debe explicarle qué hacer.
 
-- `lib/payments/libelula.ts`: cliente HTTP sin credenciales embebidas
-  (las recibe por constructor), con tiempo de espera, validación zod de las
-  respuestas y verificación de notificaciones en tiempo constante.
-- `tests/libelula-falso.ts` y `tests/libelula.test.ts`: Libélula simulado en
-  memoria; nunca se apunta a un servicio real.
-- No se registra todavía en `lib/payments/index.ts` ni en `lib/config.ts` y no
-  cambia el flujo de compra: eso espera el manual y la coordinación con el
+### 4.9 Llaves y ambientes
+
+- Llave de pruebas y llave real comparten URL (p. 4): una llave real en staging
+  cobraría dinero de verdad, y una de pruebas en producción confirmaría pedidos sin
+  cobrar.
+- Cada ambiente tiene su propio secreto en el Secret Manager de su proyecto. Nombres
+  propuestos: `LIBELULA_APPKEY` y `LIBELULA_WEBHOOK_SECRET` (propio del sitio).
+- Antes de abrir ventas, una compra real de monto mínimo, comprobada en la cuenta de
+  Walisuma, confirma que la llave es la correcta.
+
+## 5. Código en esta rama
+
+- `lib/payments/libelula.ts`: cliente HTTP que recibe las credenciales por
+  constructor, con tiempo de espera, validación zod, firma propia del aviso y lista de
+  dominios admitidos para redirigir. Ante cualquier respuesta dudosa lanza un error;
+  nunca la interpreta como pagada ni como impaga.
+- `tests/libelula-falso.ts` y `tests/libelula.test.ts`: Libélula simulado en memoria;
+  nunca se apunta al servicio real.
+- **No se registra** en `lib/payments/index.ts` ni en `lib/config.ts` y no cambia el
+  flujo de compra: eso espera la aprobación del diseño y la coordinación con el
   Frente 2.
 
 ## 6. Decisiones
@@ -239,5 +296,21 @@ Abiertas:
 
 | # | Decisión | Opciones | Recomendación |
 |---|---|---|---|
-| 4 | ¿Libélula también para el QR? | Solo tarjeta / tarjeta y QR | A decidir con el Frente 2 (BISA): si la página de Libélula siempre ofrece QR, el cliente vería dos QR distintos |
-| 5 | Reembolso de un pago sobrante | Manual / automático | **Manual** en la fase 1 |
+| 4 | ¿Libélula también para el QR? | Solo tarjeta / tarjeta y QR | **Solo tarjeta.** La API no permite limitarlo: pedir a Libélula que habilite solo ese canal en la cuenta. Si no puede, el cliente vería dos QR distintos |
+| 5 | Reembolso de un pago sobrante | Manual / automático | **Manual**: es lo único que la API permite |
+| 6 | ¿Quién emite la factura de una venta con tarjeta? | Walisuma con su sistema / Libélula | **Walisuma**, como en el QR: un solo circuito y menos datos personales a terceros |
+| 7 | Cambio de tarjeta a QR con el enlace aún pagable | Permitir y registrar el sobrante / bloquear hasta el fin del día | **Permitir**: bloquear perdería ventas, y el doble pago exige que el cliente pague dos veces |
+
+## 7. Preguntas para Libélula
+
+1. ¿La guía v2.145 (abril de 2023) sigue vigente? ¿Hay una más nueva?
+2. ¿Se puede habilitar **solo tarjeta** en la cuenta de Walisuma?
+3. Llave de pruebas y tarjetas de prueba: ¿cómo se distinguen de la llave real?
+4. ¿Se puede anular una deuda pendiente? ¿`fecha_vencimiento` admite hora?
+5. ¿Qué responde un `identificador` repetido? ¿Qué significa `existente`? ¿Qué
+   caracteres y longitud admite?
+6. El aviso: ¿GET o POST?, ¿reintenta si falla?, ¿desde qué IP llega?, ¿puede ir
+   firmado?
+7. ¿Qué dominio y protocolo usa hoy `url_pasarela_pagos`?
+8. ¿Las tarjetas emitidas en el exterior pagan en BOB sin una habilitación aparte?
+9. Comisión por medio, plazo de abono y procedimiento de reembolso y contracargo.
