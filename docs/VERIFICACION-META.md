@@ -16,6 +16,8 @@ Esta guía acompaña la **verificación de la empresa** de Walisuma en Meta (por
 | Documentos | Matrícula de Comercio (SEPREC), certificado de inscripción del NIT y testimonio de constitución. |
 | Verificación del dominio | **Registro DNS TXT** en `walisuma.bo`: sobrevive a la migración del WordPress al sitio nuevo y no depende del código. |
 | Preparación del sitio | Política de privacidad real e identificación legal (razón social y NIT) en el pie. |
+| Alojamiento del sitio | **Firebase**, con la cuenta de Google Workspace de Walisuma. Los registros que pida Firebase para el dominio también se crean en el Cloudflare de Walisuma, junto al TXT de Meta, sin borrar los existentes. |
+| Administración | Una misma persona de Walisuma administra Cloudflare y el portafolio de Meta; el responsable del proyecto la guía en vivo. |
 
 ## 2. Qué revisa Meta y cómo lo cubre Walisuma
 
@@ -36,7 +38,7 @@ Requisitos de los documentos: vigentes, legibles, completos (todas las páginas)
    - Además, al 30/12/2026 `walisuma.org` **no publica registro MX**: el correo publicado en el sitio podría no recibir mensajes. Envíele una prueba y, si rebota, cámbielo en `CONTACTO` por un buzón `@walisuma.bo`.
 2. **La página de Facebook apunta a `walisuma.org`.** No impide la verificación, pero conviene que la página y el portafolio declaren el mismo sitio (`walisuma.bo`).
 3. **Hasta este cambio, el sitio no tenía política de privacidad.** La URL `/privacy-policy/` heredada de WordPress contiene la política de **cambios y devoluciones**. La política de privacidad vive en `/politica-de-privacidad/`.
-4. **`walisuma.bo` todavía sirve el WordPress.** La verificación por DNS no depende de eso; por eso se eligió.
+4. **`walisuma.bo` todavía sirve el WordPress.** La verificación por DNS no depende de eso ni de la migración a Firebase; por eso se eligió.
 
 ## 3. Preparación del sitio (este repositorio)
 
