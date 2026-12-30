@@ -65,6 +65,9 @@ export function crearClienteOdoo(c: Config): OdooClient {
   });
 }
 
+/** Tope de fichas leídas por correo. Se leen las más antiguas primero. */
+const MAX_FICHAS_POR_CORREO = 200;
+
 /** Sin mayúsculas, tildes ni espacios repetidos. */
 const nombreComparable = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -211,6 +214,7 @@ export class OdooCommerceProvider implements CommerceProvider {
     const fichas = await this.odoo.searchRead<{ id: number; name: string | false }>("res.partner", [["email_normalized", "=", input.email.toLowerCase()]], {
       fields: ["id", "name"],
       order: "id asc",
+      limit: MAX_FICHAS_POR_CORREO,
     });
     const nombre = nombreComparable(input.name);
     const existente = nombre && fichas.find((f) => nombreComparable(f.name || "") === nombre);
@@ -256,9 +260,9 @@ export class OdooCommerceProvider implements CommerceProvider {
     });
     const orden = await this.leerOrden([["id", "=", id]], customer.email);
     if (!orden) throw new OdooError("La orden creada no pudo leerse");
-    // En una nota interna: `note` sale impreso en la cotización y en el portal. Sin corchetes, para que nadie
-    // imite las marcas de pago.
-    const documento = customer.documentId?.replace(/[[\]]/g, "");
+    // En una nota interna: `note` sale impreso en la cotización y en el portal. El documento lleva solo
+    // letras, números y «. / -», para que nadie imite las marcas de pago ni inserte HTML.
+    const documento = customer.documentId?.replace(/[^\p{L}\p{N} ./-]/gu, "").trim();
     await this.nota(id, `Datos de esta compra — teléfono: ${customer.phone}${documento ? ` — documento: ${documento}` : ""}`, "WARNING", { ref: orden.ref });
     return orden;
   }

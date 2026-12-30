@@ -284,9 +284,13 @@ describe("OdooCommerceProvider", () => {
       expect(visible).not.toMatch(/71112222|4567890/);
     });
 
-    it("el documento no puede imitar las marcas de pago de las notas", async () => {
-      const r = await comprar([], { documentId: "[revisar:mock:T1]" });
-      expect(r.notas).toEqual(["Datos de esta compra — teléfono: +591 70000000 — documento: revisar:mock:T1"]);
+    it.each([
+      ["[revisar:mock:T1]", "revisarmockT1"],
+      ["&#91;revisar:x&#93;", "91revisarx93"],
+      ["1234567-1Ñ/LP.", "1234567-1Ñ/LP."],
+    ])("el documento no puede imitar las marcas de pago de las notas: «%s»", async (documentId, anotado) => {
+      const r = await comprar([], { documentId });
+      expect(r.notas).toEqual([`Datos de esta compra — teléfono: +591 70000000 — documento: ${anotado}`]);
     });
 
     it("si la nota falla, el pedido sigue y el registro no lleva el teléfono ni el documento", async () => {
