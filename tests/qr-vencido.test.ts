@@ -152,6 +152,30 @@ describe.each([
     expect(alertas()).toEqual([]);
   });
 
+  it.each([400, 401, 429])("un rechazo %i al anular no es un banco que no responde: no entrega otro cobro", async (status) => {
+    const t = await preparar();
+    t.mqs.anulacionFalla.set(t.tx, { status, codigo: "RECHAZO" });
+    await expect(pedir(t)).rejects.toMatchObject({ status: 503 });
+    expect(t.nuevos()).toBe(0);
+    expect(alertas()).toEqual([]);
+  });
+
+  it.each(["se puede leer", "tampoco se puede leer"])("el cobro nuevo se guarda pero la respuesta se pierde, y la orden %s: avisa igual", async (caso) => {
+    const t = await preparar();
+    t.mqs.anulacionFalla.set(t.tx, BANCO_CAIDO);
+    const guardar = t.d.commerce.attachPayment.bind(t.d.commerce);
+    vi.spyOn(t.d.commerce, "attachPayment").mockImplementationOnce(async (...a) => {
+      await guardar(...a);
+      if (caso !== "se puede leer") vi.spyOn(t.d.commerce, "getOrder").mockRejectedValueOnce(new Error("Odoo no responde"));
+      throw new Error("Odoo no respondió a tiempo");
+    });
+    await expect(pedir(t)).rejects.toThrow("Odoo no respondió a tiempo");
+    expect(alertas()).toMatchObject([{ motivo: "vencido_sin_verificar", tx: t.tx }]);
+    // El siguiente intento ya parte del cobro nuevo: no repite la alerta.
+    await pedir(t);
+    expect(alertas()).toHaveLength(1);
+  });
+
   it("si el cobro nuevo no llega a guardarse, no avisa: el comprador no lo recibió", async () => {
     const t = await preparar();
     t.mqs.anulacionFalla.set(t.tx, BANCO_CAIDO);

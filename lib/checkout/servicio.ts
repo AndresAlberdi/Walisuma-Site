@@ -19,6 +19,8 @@ import type { CardPaymentProvider, EventoPago, ProveedorPago, QrPaymentProvider 
  */
 
 export class ErrorNegocio extends Error {
+  /** El proveedor o el banco no respondieron: no es un rechazo. */
+  readonly sinRespuesta: boolean = false;
   constructor(
     message: string,
     readonly status = 400,
@@ -162,7 +164,7 @@ type CobroAnterior = NonNullable<ReturnType<typeof separarReferenciaPago>>;
 /**
  * Antes de emitir otro cobro: comprueba que el vigente no tenga dinero y lo anula. Si no puede, lanza.
  * Única excepción: el cobro ya figuraba vencido y el banco no respondió al verificarlo otra vez. Ahí
- * lo devuelve, y quien llama avisa con `avisarSinVerificar` cuando entregue el cobro nuevo.
+ * lo devuelve, para que `guardarCobro` avise al entregar el cobro nuevo.
  */
 async function liberarCobroVigente(d: Dependencias, orden: Order): Promise<CobroAnterior | null> {
   const anterior = separarReferenciaPago(orden.paymentReference);
@@ -191,8 +193,7 @@ async function liberarCobroVigente(d: Dependencias, orden: Order): Promise<Cobro
       const despues = await leer().catch(() => null);
       if (!despues) throw e;
       await exigirSinDinero(despues);
-      const sinRespuesta = e instanceof ErrorNegocio && e.status >= 500;
-      if (!sinRespuesta || estado.status !== "expired") throw e;
+      if (!(e instanceof ErrorNegocio && e.sinRespuesta) || estado.status !== "expired") throw e;
       // Sin respuesta, pero sí quedó anulado: está verificado.
       if (despues.status === "failed") return null;
       if (despues.status !== "expired") throw e;
@@ -202,9 +203,18 @@ async function liberarCobroVigente(d: Dependencias, orden: Order): Promise<Cobro
   return null;
 }
 
-/** El cliente recibió otro cobro sin que el banco confirmara que el anterior, vencido, no se pagó. */
-function avisarSinVerificar(ref: string, anterior: CobroAnterior | null) {
-  if (anterior) registrarAlerta("cobro_por_verificar", { ref, ...anterior, motivo: "vencido_sin_verificar" });
+/** Guarda el cobro nuevo en la orden. Avisa si el anterior, vencido, quedó sin verificar con el banco. */
+async function guardarCobro(d: Dependencias, orden: Order, cobro: Parameters<CommerceProvider["attachPayment"]>[1], sinVerificar: CobroAnterior | null) {
+  const avisar = () => sinVerificar && registrarAlerta("cobro_por_verificar", { ref: orden.ref, ...sinVerificar, motivo: "vencido_sin_verificar" });
+  try {
+    await d.commerce.attachPayment(orden.ref, cobro);
+  } catch (e) {
+    // Quizá se guardó y solo se perdió la respuesta: el próximo intento ya no miraría el cobro anterior.
+    const actual = sinVerificar && (await d.commerce.getOrder(orden.ref).catch(() => null));
+    if (actual?.paymentReference !== orden.paymentReference) avisar();
+    throw e;
+  }
+  avisar();
 }
 
 export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: ExchangeRate): Promise<QrParaCliente> {
@@ -219,14 +229,13 @@ export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: Exch
     expiresInMinutes: d.minutosQr,
     idempotencyKey: orden.paymentReference ?? "inicial",
   });
-  await d.commerce.attachPayment(orden.ref, {
+  await guardarCobro(d, orden, {
     provider: d.payments.id,
     transactionId: qr.transactionId,
     amountBob,
     rate: tasa.usdToBob,
     rateDate: tasa.effectiveDate,
-  });
-  avisarSinVerificar(orden.ref, sinVerificar);
+  }, sinVerificar);
   return {
     transactionId: qr.transactionId,
     image: qr.qrImage ?? (await qrComoDataUrl(qr.qrPayload)),
@@ -273,15 +282,14 @@ export async function iniciarTarjeta(d: Dependencias, orden: Order): Promise<{ u
     throw new ErrorNegocio("Este pedido cambió en otra ventana. Actualice la página antes de pagar.", 409);
   }
   if (actual?.paymentReference !== nueva) {
-    await d.commerce.attachPayment(orden.ref, {
+    await guardarCobro(d, orden, {
       provider: proveedor.id,
       medio: proveedor.medio,
       transactionId: cobro.transactionId,
       amountBob,
       rate: tasa.usdToBob,
       rateDate: tasa.effectiveDate,
-    });
-    avisarSinVerificar(orden.ref, sinVerificar);
+    }, sinVerificar);
   }
   return { url: cobro.redirectUrl };
 }

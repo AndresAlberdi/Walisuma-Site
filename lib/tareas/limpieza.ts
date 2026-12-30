@@ -62,16 +62,25 @@ function impedimento(e: EstadoOrden, p: PedidoSinPagar): Resultado | null {
   return p.paymentReference && !e.pago ? "sin_proveedor" : null;
 }
 
+/**
+ * Anula un cobro y devuelve cómo quedó. Al anular, el proveedor puede descubrir un pago tardío: ahí
+ * devuelve ese pago, para anotarlo el mismo día. Si no anuló y no hay dinero, o no pudo releerlo, lanza.
+ */
+async function anularCobro(proveedor: ProveedorPago, tx: string): Promise<EventoPago> {
+  let falla: unknown;
+  await proveedor.cancel?.(tx).catch((e: unknown) => (falla = e));
+  const estado = await proveedor.getStatus(tx);
+  if (falla && !conDinero(estado)) throw falla;
+  return estado;
+}
+
 /** Cierra un QR que ya no es el vigente. `null` si terminó sin pago. */
 async function cerrarAnterior(d: Dependencias, ref: string, proveedor: ProveedorPago, tx: string): Promise<Resultado | null> {
   let estado = await proveedor.getStatus(tx);
   // La transacción sale del texto de una nota: no se toca un cobro de otro pedido.
   if (estado.orderRef !== ref) return "sin_rastro";
   // Uno vencido también se cierra: así el proveedor vuelve a consultar al banco. Si no puede, lanza.
-  if (!conDinero(estado) && estado.status !== "failed") {
-    await proveedor.cancel?.(tx);
-    estado = await proveedor.getStatus(tx);
-  }
+  if (!conDinero(estado) && estado.status !== "failed") estado = await anularCobro(proveedor, tx);
   if (conDinero(estado)) {
     await aplicarPago(d, ref, proveedor, estado);
     return "por_revisar";
@@ -116,8 +125,8 @@ async function limpiarPedido(d: Dependencias, limpieza: LimpiezaPedidos, p: Pedi
     const no = await cerrarAnterior(d, p.ref, emisor, c.tx);
     if (no) return no;
   }
-  // Falla si está pagado o en revisión.
-  if (vigente) await proveedor?.cancel?.(vigente.tx);
+  // Si descubre un pago, lo aplica o anota la consulta que sigue.
+  if (vigente && proveedor) await anularCobro(proveedor, vigente.tx);
 
   const estado = await consultarEstado(d, p.ref);
   const no = impedimento(estado, p);

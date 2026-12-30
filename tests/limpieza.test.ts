@@ -350,15 +350,30 @@ describe("otros QR del mismo pedido", () => {
       expect(o.state).toBe("cancel");
     });
 
-    it("pagado tarde: avisa, no anula el pedido y al día siguiente queda anotado", async () => {
+    it("pagado tarde: lo anota y avisa ese mismo día, una sola vez, y no anula el pedido", async () => {
       const { t, o, tx } = await conVencido();
       t.mqs.pagosTardios.add(tx);
-      expect(await t.limpiar()).toMatchObject({ con_error: 1 });
-      expect(alertas()).toEqual([expect.objectContaining({ alerta: "pago_revisar", motivo: "sin_registrar", ref: o.name, tx })]);
-      lineas.length = 0;
-      expect(await t.limpiar()).toMatchObject({ por_revisar: 1 });
-      expect(t.notas(o.id).filter((n) => n.startsWith("REVISAR"))).toHaveLength(1);
+      for (let dia = 1; dia <= 2; dia++) {
+        expect(await t.limpiar()).toMatchObject({ por_revisar: 1 });
+        expect(alertas()).toHaveLength(dia === 1 ? 1 : 0);
+        if (dia === 1) expect(alertas()[0]).toMatchObject({ alerta: "pago_revisar", motivo: cual === "vigente" ? "monto_distinto" : "no_vigente", ref: o.name, tx });
+        expect(t.notas(o.id).filter((n) => n.startsWith("REVISAR"))).toHaveLength(1);
+        lineas.length = 0;
+      }
       expect(o.state).toBe("draft");
+    });
+
+    it("al anularlo no responde y tampoco se puede releer: no anula el pedido y lo cuenta", async () => {
+      const { t, o, tx } = await conVencido();
+      const cancelar = t.d.payments.cancel!.bind(t.d.payments);
+      t.d.payments.cancel = async (x) => {
+        if (x !== tx) return cancelar(x);
+        t.mqs.falla = "red";
+        throw new Error("el banco no responde");
+      };
+      expect(await t.limpiar()).toMatchObject({ con_error: 1 });
+      expect(o.state).toBe("draft");
+      expect(alertas()).toEqual([]);
     });
 
     it("el banco no responde: ese día no anula el pedido, y al siguiente sí", async () => {

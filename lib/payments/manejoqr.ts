@@ -48,6 +48,7 @@ export class ErrorManejoQr extends ErrorNegocio {
     status: number,
     readonly codigo?: string,
     readonly detalle?: string,
+    override readonly sinRespuesta = false,
   ) {
     super(message, status);
     this.name = "ErrorManejoQr";
@@ -215,7 +216,7 @@ export class ManejoQrProvider implements QrPaymentProvider {
       });
     } catch {
       registrar("ERROR", "ManejoQRSimple no respondió", { ruta: metodo === "GET" ? "consulta" : ruta.split("/").pop() });
-      throw new ErrorManejoQr(NO_DISPONIBLE, 503, "SIN_RESPUESTA");
+      throw new ErrorManejoQr(NO_DISPONIBLE, 503, "SIN_RESPUESTA", undefined, true);
     }
     const datos: unknown = await r.json().catch(() => null);
     if (!r.ok) {
@@ -231,7 +232,7 @@ export class ManejoQrProvider implements QrPaymentProvider {
     if (codigo === "PAGADO_NO_SE_ANULA") return new ErrorManejoQr("La orden ya fue pagada", 409, codigo);
     if (status === 409) return new ErrorManejoQr(EN_REVISION, 409, codigo);
     if (status === 404) return new ErrorManejoQr("Cobro no encontrado", 404, codigo);
-    return new ErrorManejoQr(NO_DISPONIBLE, 503, codigo, String(status));
+    return new ErrorManejoQr(NO_DISPONIBLE, 503, codigo, String(status), status >= 500);
   }
 
   private respuestaInvalida(detalle: string): ErrorManejoQr {
