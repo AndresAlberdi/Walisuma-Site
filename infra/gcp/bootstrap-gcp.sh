@@ -105,6 +105,11 @@ done
 [[ "$SERVICIO" =~ ^[a-z]([-a-z0-9]{0,47}[a-z0-9])?$ ]] || die 2 "Nombre de servicio no válido: $SERVICIO"
 [[ "$ODOO_CATEGORY_MODEL" == "product.public.category" || "$ODOO_CATEGORY_MODEL" == "product.category" ]] || die 2 "--odoo-category-model no válido"
 [[ -z "$ODOO_SHIPPING_PRODUCT_ID" || "$ODOO_SHIPPING_PRODUCT_ID" =~ ^[1-9][0-9]*$ ]] || die 2 "--odoo-shipping-product-id debe ser un id numérico"
+if [[ "$CON_ODOO" -eq 0 && ( -n "$ODOO_SHIPPING_PRODUCT_ID" || "$ODOO_TRACK_STOCK" -eq 1 ) ]]; then
+  die 2 "--odoo-shipping-product-id y --odoo-track-stock requieren --con-odoo"
+fi
+# Sin comas ni espacios: el valor va dentro de la lista de --set-env-vars.
+[[ -z "$SITE_URL" || "$SITE_URL" =~ ^https://[^[:space:],]+$ ]] || die 2 "--site-url debe empezar con https:// (sin espacios ni comas)"
 # Staging corre con catálogo semilla y pago simulado, cuyo estado vive en memoria:
 # una sola instancia mantiene coherentes pedido, QR y sondeo. Con Odoo y un
 # proveedor de pago real el servicio no guarda estado y puede escalar.
@@ -350,9 +355,9 @@ if [[ -n "$GRUPO_OPERADORES" ]]; then
     ejecutar gcloud projects add-iam-policy-binding "$PROYECTO" --member "group:${GRUPO_OPERADORES}" \
       --role "$rol" --condition=None --quiet --format=none
   done
-  # Solo los secretos que vienen de terceros. Los HMAC generados aquí (token de pedido,
-  # webhook, revalidación) quedan fuera: quien escribe su versión conoce el valor y
-  # podría fabricar tokens o firmar webhooks. Los rota el titular con este script.
+  # Solo la clave de Odoo. Los secretos HMAC (token de pedido, revalidación y webhook de
+  # pago) quedan fuera: quien escribe su versión conoce el valor y podría fabricar tokens
+  # o firmar webhooks. Los rota el titular a mano; este script nunca rota uno vigente.
   SECRETOS_OPERADOR=()
   [[ "$CON_ODOO" -eq 1 ]] && SECRETOS_OPERADOR+=("$(nombre_secreto ODOO_API_KEY)")
   for s in "${SECRETOS_OPERADOR[@]}"; do

@@ -144,6 +144,22 @@ describe("bootstrap-gcp.sh: existencia de recursos", () => {
     expect(r.stdout).not.toContain("Environment «production»");
   });
 
+  it("rechaza una URL del sitio que inyecte variables y opciones de Odoo sin --con-odoo", () => {
+    for (const extra of [
+      ["--site-url", "https://walisuma.example,PAYMENTS_ALLOW_MOCK_IN_PRODUCTION=true"],
+      ["--site-url", "http://walisuma.example"],
+      ["--odoo-track-stock"],
+      ["--odoo-shipping-product-id", "77"],
+    ]) {
+      const r = correr({}, "--si", extra);
+      expect(r.status, extra.join(" ")).toBe(2);
+      expect(r.con("services enable"), extra.join(" ")).toHaveLength(0);
+    }
+    const valida = correr({}, "--si", ["--site-url", "https://walisuma.example"]);
+    expect(valida.status, valida.stderr).toBe(0);
+    expect(valida.con("run services update")[0]).toContain("SITE_URL=https://walisuma.example");
+  });
+
   it("en staging, actualizar un servicio existente no cambia su acceso", () => {
     const r = correr();
     expect(r.con("run services update")[0]).not.toMatch(/invoker-iam-check|allow-unauthenticated/);
@@ -281,6 +297,7 @@ describe("bootstrap-gcp.sh: producción en la cuenta del titular", () => {
     const sinEnvio = correr({}, "--si", [...ODOO, ...TITULAR], `${CLAVE}\n`, "production");
     expect(sinEnvio.status).toBe(2);
     expect(sinEnvio.stderr).toContain("--odoo-shipping-product-id");
+    expect(sinEnvio.con("services enable")).toHaveLength(0);
     for (const id of ["0", "abc", "7,APP_ENV=local"]) {
       const r = correrProduccion({}, [...TITULAR, "--odoo-shipping-product-id", id]);
       expect(r.status, id).toBe(2);
