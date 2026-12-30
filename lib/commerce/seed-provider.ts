@@ -108,7 +108,7 @@ export class SeedCommerceProvider implements CommerceProvider {
     const o = ordenes.get(ref);
     if (!o) throw new Error(`Orden ${ref} no encontrada`);
     const mismo = (x: { provider: string; transactionId: string }) => x.provider === p.provider && x.transactionId === p.transactionId;
-    if (o.sinAplicar.some(mismo) || o.pagos.some((x: PaymentRecord | PagoConfirmado) => "paidAt" in x && mismo(x))) return false;
+    if (o.sinAplicar.some(mismo) || (p.reason !== "orden_anulada" && o.pagos.some((x: PaymentRecord | PagoConfirmado) => "paidAt" in x && mismo(x)))) return false;
     o.sinAplicar.push(p);
     return true;
   }

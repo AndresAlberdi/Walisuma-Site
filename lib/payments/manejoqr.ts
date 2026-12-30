@@ -343,6 +343,8 @@ export class ManejoQrProvider implements QrPaymentProvider {
 
   private evento(c: Cobro): EventoPago {
     const status = estadoDelSitio(c, this.o.produccion);
+    // El riel simulado en producción no es dinero: no hay pago que revisar.
+    const inReview = c.estado === "CONFIRMADO" && status !== "paid" && !(this.o.produccion && c.pago?.riel === "simulado");
     if (c.estado === "CONFIRMADO" && status !== "paid") {
       const motivo = !c.pago
         ? "Cobro confirmado sin datos del pago"
@@ -356,7 +358,8 @@ export class ManejoQrProvider implements QrPaymentProvider {
       transactionId: c.id,
       orderRef: referenciaPedido(c.referenciaExterna),
       status,
-      ...(status === "paid" && c.pago ? { paidAt: c.pago.ocurridoEn ?? c.pago.confirmadoEn, amountBob: centavosDesdeDecimal(c.pago.monto) / 100, requestedBob: centavosDesdeDecimal(c.monto) / 100 } : {}),
+      ...(inReview ? { inReview, requestedBob: centavosDesdeDecimal(c.monto) / 100 } : {}),
+      ...((status === "paid" || inReview) && c.pago ? { paidAt: c.pago.ocurridoEn ?? c.pago.confirmadoEn, amountBob: centavosDesdeDecimal(c.pago.monto) / 100, requestedBob: centavosDesdeDecimal(c.monto) / 100 } : {}),
     };
   }
 }

@@ -34,14 +34,20 @@ import { imagenCategoriaLocal } from "../commerce/seed-provider";
 const ORIGEN = "walisuma.bo";
 
 const MOTIVOS: Record<MotivoRevision, string> = {
-  orden_anulada: "pago recibido con la orden anulada",
+  orden_anulada: "la orden está anulada y tiene un pago recibido",
   orden_ya_confirmada: "pago recibido con la orden ya confirmada, sin registro previo",
   no_vigente: "pago recibido por un cobro que no es el vigente de la orden",
   monto_distinto: "el monto pagado no es el solicitado",
 };
 
-/** Marca que identifica un pago en las notas de la orden: permite no registrarlo dos veces. */
-const marcaPago = (p: { provider: string; transactionId: string }) => `[pago:${p.provider}:${p.transactionId}]`;
+type RefPago = { provider: string; transactionId: string };
+/** Marcas que identifican en las notas de la orden un pago aplicado y uno por revisar: evitan repetirlos. */
+const marcaPago = (p: RefPago) => `[pago:${p.provider}:${p.transactionId}]`;
+const marcaRevision = (p: RefPago) => `[revisar:${p.provider}:${p.transactionId}]`;
+
+/** Cuánto esperar a que otra solicitud termine de anotar el pago que acaba de confirmar la orden. */
+const ESPERA_NOTA_MS = 1500;
+const MAX_REVISIONES_EN_MEMORIA = 1000;
 
 const bs = (monto: number | undefined) => (monto == null ? "un monto no informado" : `Bs ${monto.toFixed(2)}`);
 
@@ -63,7 +69,11 @@ export class OdooCommerceProvider implements CommerceProvider {
     private readonly c: Config,
     private readonly odoo: OdooClient = crearClienteOdoo(c),
     private readonly reloj: () => Date = () => new Date(),
+    private readonly esperar: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   ) {}
+
+  /** Pagos por revisar ya anotados por esta instancia: freno si Odoo no deja leer las notas. */
+  private readonly revisiones = new Set<string>();
 
   private async monedas(): Promise<MonedaOdoo[]> {
     return this.odoo.searchRead<MonedaOdoo>("res.currency", [], {
@@ -264,12 +274,12 @@ export class OdooCommerceProvider implements CommerceProvider {
     await this.odoo.call("sale.order", "message_post", { ids: [id], kwargs: { body: cuerpo } });
   }
 
-  private async nota(id: number, cuerpo: string, severity: "WARNING" | "ERROR" = "WARNING") {
+  private async nota(id: number, cuerpo: string, severity: "WARNING" | "ERROR" = "WARNING", datos: Record<string, unknown> = {}) {
     try {
       await this.publicarNota(id, cuerpo);
     } catch (e) {
       // El registro en el chatter es informativo: su falla no debe impedir el cobro.
-      console.warn(JSON.stringify({ severity, message: "No se pudo registrar la nota en Odoo", error: (e as Error).message }));
+      console.warn(JSON.stringify({ severity, message: "No se pudo registrar la nota en Odoo", orden: id, ...datos, error: (e as Error).message }));
     }
   }
 
@@ -283,36 +293,58 @@ export class OdooCommerceProvider implements CommerceProvider {
     const o = await this.idOrden(ref);
     if (o.state === "draft" || o.state === "sent") {
       await this.odoo.call("sale.order", "action_confirm", { ids: [o.id] });
-      await this.nota(o.id, `${p.medio === "card" ? "Pago con tarjeta confirmado" : "Pago QR confirmado"} (${p.provider})${p.amountBob != null ? ` por Bs ${p.amountBob.toFixed(2)}` : ""} — transacción ${p.transactionId} — ${p.paidAt} ${marcaPago(p)}`, "ERROR");
+      await this.nota(o.id, `${p.medio === "card" ? "Pago con tarjeta confirmado" : "Pago QR confirmado"} (${p.provider})${p.amountBob != null ? ` por Bs ${p.amountBob.toFixed(2)}` : ""} — transacción ${p.transactionId} — ${p.paidAt} ${marcaPago(p)}`, "ERROR", { ref, proveedor: p.provider, tx: p.transactionId });
+    } else if (o.state !== "cancel" && (await this.recordUnmatchedPayment(ref, { ...p, reason: "orden_ya_confirmada" }))) {
+      // Otra persona u otro cobro la confirmó entre la lectura y este paso.
+      console.warn(JSON.stringify({ severity: "ERROR", message: "Pago sin aplicar: requiere revisión", ref, proveedor: p.provider, tx: p.transactionId, motivo: "orden_ya_confirmada" }));
     }
     const orden = await this.getOrder(ref);
     if (!orden) throw new OdooError(`Orden ${ref} no encontrada`, 404);
     return orden;
   }
 
-  /** ¿Ya hay una nota de este pago? Ante la duda responde que no: repetir una nota es mejor que perder un pago. */
-  private async pagoRegistrado(id: number, p: PagoSinAplicar): Promise<boolean> {
+  /**
+   * ¿Ya está anotado este pago? El que confirmó la orden no se repite como «ya confirmada» ni «no
+   * vigente», pero sí se avisa, una vez, si después la orden se anuló: ese dinero hay que devolverlo.
+   * Ante la duda responde que no: repetir una nota es mejor que perder un pago.
+   */
+  private async pagoAnotado(id: number, p: PagoSinAplicar): Promise<boolean> {
+    let notas: string[];
     try {
-      const notas = await this.odoo.searchRead<{ id: number }>(
+      const filas = await this.odoo.searchRead<{ body: string | false }>(
         "mail.message",
-        [["model", "=", "sale.order"], ["res_id", "=", id], ["body", "like", marcaPago(p)]],
-        { fields: ["id"], limit: 1 },
+        [["model", "=", "sale.order"], ["res_id", "=", id], ["body", "like", p.transactionId]],
+        { fields: ["body"] },
       );
-      return notas.length > 0;
+      notas = filas.map((n) => n.body || "");
     } catch (e) {
       console.warn(JSON.stringify({ severity: "WARNING", message: "No se pudieron leer las notas de la orden en Odoo", error: (e as Error).message }));
       return false;
     }
+    // La comparación exacta se hace aquí: en `like`, «_» es un comodín.
+    if (notas.some((n) => n.includes(marcaRevision(p)))) return true;
+    if (p.reason !== "orden_ya_confirmada" && p.reason !== "no_vigente") return false;
+    // Las notas anteriores a la marca solo dicen «Pago QR confirmado (…) … transacción <id> — …».
+    const anterior = `transacción ${p.transactionId} `;
+    return notas.some((n) => n.includes(marcaPago(p)) || (n.includes(`Pago QR confirmado (${p.provider})`) && n.includes(anterior)));
   }
 
   async recordUnmatchedPayment(ref: string, p: PagoSinAplicar): Promise<boolean> {
     const o = await this.idOrden(ref);
-    if (await this.pagoRegistrado(o.id, p)) return false;
-    const solicitado = p.reason === "monto_distinto" ? ` (solicitado: ${bs(p.requestedBob)})` : "";
+    const clave = `${o.id}${marcaRevision(p)}`;
+    if (this.revisiones.has(clave) || (await this.pagoAnotado(o.id, p))) return false;
+    if (p.reason === "orden_ya_confirmada") {
+      // Quizá otra solicitud confirmó la orden con este mismo pago y aún no escribió su nota.
+      await this.esperar(ESPERA_NOTA_MS);
+      if (await this.pagoAnotado(o.id, p)) return false;
+    }
+    const solicitado = p.amountBob === p.requestedBob || p.requestedBob == null ? "" : ` (solicitado: ${bs(p.requestedBob)})`;
     await this.publicarNota(
       o.id,
-      `REVISAR: ${MOTIVOS[p.reason]}. ${bs(p.amountBob)}${solicitado} por ${p.medio === "card" ? "tarjeta" : "QR"} (${p.provider}) — transacción ${p.transactionId}${p.paidAt ? ` — ${p.paidAt}` : ""} ${marcaPago(p)}`,
+      `REVISAR: ${MOTIVOS[p.reason]}. ${bs(p.amountBob)}${solicitado} por ${p.medio === "card" ? "tarjeta" : "QR"} (${p.provider}) — transacción ${p.transactionId}${p.paidAt ? ` — ${p.paidAt}` : ""} ${marcaRevision(p)}`,
     );
+    if (this.revisiones.size >= MAX_REVISIONES_EN_MEMORIA) this.revisiones.clear();
+    this.revisiones.add(clave);
     return true;
   }
 

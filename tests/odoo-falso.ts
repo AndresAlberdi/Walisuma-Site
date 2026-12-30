@@ -122,6 +122,8 @@ export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, meth
         tabla.filter((r) => ids!.includes(r.id)).forEach((r) => Object.assign(r, kw.vals));
         return true;
       case "action_confirm":
+        // Como Odoo 19: solo se confirma un presupuesto.
+        if (tabla.some((r) => ids!.includes(r.id) && r.state !== "draft" && r.state !== "sent")) throw new Error("La orden no está en un estado que se pueda confirmar");
         tabla.filter((r) => ids!.includes(r.id)).forEach((r) => (r.state = "sale"));
         return true;
       case "message_post":

@@ -17,7 +17,7 @@ interface Resumen {
   lines: { name: string; quantity: number; unitPrice: number; subtotal: number }[];
   total: number;
   currency: string;
-  payment: { status: "pending" | "paid" | "expired" | "failed"; paidAt: string | null } | null;
+  payment: { status: "pending" | "paid" | "expired" | "failed" | "review"; paidAt: string | null } | null;
 }
 
 function leerQr(ref: string): QrParaCliente | null {
@@ -113,7 +113,7 @@ export function EstadoPedido() {
     const ciclo = async () => {
       try {
         const j = await consultar();
-        if (activo && j.status === "pending_payment") t = setTimeout(ciclo, 4000);
+        if (activo && j.status === "pending_payment" && j.payment?.status !== "review") t = setTimeout(ciclo, 4000);
       } catch (e) {
         if (activo) setError((e as Error).message);
       }
@@ -172,6 +172,10 @@ export function EstadoPedido() {
           </div>
         ) : resumen.status === "cancelled" ? (
           <p role="alert">Este pedido fue anulado. Si cree que es un error, contáctenos.</p>
+        ) : resumen.payment?.status === "review" ? (
+          <p role="alert" className="mx-auto max-w-md">
+            Recibimos un pago de su pedido <strong className="font-semibold text-tinta">{resumen.ref}</strong> que está en revisión. No vuelva a pagar: le contactaremos.
+          </p>
         ) : (
           <div className="mx-auto max-w-md">
             <h2 className="text-[22px] uppercase text-cafe">Pague con QR</h2>

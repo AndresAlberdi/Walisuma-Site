@@ -42,6 +42,11 @@ export interface EventoPago {
   amountBob?: number;
   /** Monto solicitado al emitir el cobro. Un pago solo confirma la orden si ambos montos coinciden. */
   requestedBob?: number;
+  /**
+   * Hay dinero cobrado que el proveedor no da por bueno (p. ej. por otro monto) y que debe revisar una
+   * persona. Va con `status` distinto de `paid`: nunca confirma la orden, pero tampoco se ignora.
+   */
+  inReview?: boolean;
 }
 
 /** Lo que la compra necesita de cualquier proveedor para seguir un cobro ya emitido. */

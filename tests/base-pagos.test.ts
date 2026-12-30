@@ -4,12 +4,15 @@ import {
   emitirQr,
   iniciarCheckout,
   procesarEvento,
+  resumenPublico,
   type Dependencias,
 } from "@/lib/checkout/servicio";
 import { SeedCommerceProvider } from "@/lib/commerce/seed-provider";
 import { construirConfig } from "@/lib/config";
 import { OdooClient } from "@/lib/odoo/client";
 import { OdooCommerceProvider } from "@/lib/odoo/provider";
+import { dependencias } from "@/lib/checkout";
+import { getProveedorPago } from "@/lib/payments";
 import { MockQrProvider } from "@/lib/payments/mock";
 import type { EventoPago, ProveedorPago } from "@/lib/payments/types";
 import { ManejoQrProvider } from "@/lib/payments/manejoqr";
@@ -54,6 +57,8 @@ function preparar(orden: Record<string, unknown> = {}, protocol: "json2" | "json
     reference: false, partner_id: [50, "Ana"], date_order: "2026-12-30 10:00:00", ...orden,
   });
   const fallas = new Set<string>();
+  /** Lo que ocurre mientras el sitio espera la nota de otra solicitud. */
+  const esperas: (() => void)[] = [];
   const falso = crearOdooFalso(bd, { fallar: (modelo, metodo) => fallas.has(`${modelo}.${metodo}`) });
   const c = construirConfig({
     COMMERCE_PROVIDER: "odoo", ODOO_URL: "https://erp.walisuma.test", ODOO_DB: "walisuma", ODOO_API_KEY: CLAVE,
@@ -62,6 +67,8 @@ function preparar(orden: Record<string, unknown> = {}, protocol: "json2" | "json
   const commerce = new OdooCommerceProvider(
     c,
     new OdooClient({ url: c.ODOO_URL!, db: "walisuma", apiKey: CLAVE, login: "api", protocol, fetchImpl: falso.fetchImpl }),
+    undefined,
+    async () => esperas.shift()?.(),
   );
   const payments = new MockQrProvider("s".repeat(40));
   const card = tarjeta();
@@ -75,7 +82,7 @@ function preparar(orden: Record<string, unknown> = {}, protocol: "json2" | "json
   };
   const so = bd["sale.order"][0];
   return {
-    d, payments, card, so, fallas,
+    d, bd, payments, card, so, fallas, esperas,
     orden: async () => (await commerce.getOrder(REF))!,
     notas: () => (bd["mail.message"] ?? []).map((m) => String(m.body)),
   };
@@ -122,7 +129,7 @@ describe("2. pago sobre una orden anulada", () => {
     for (let i = 0; i < 2; i++) expect((await consultarEstado(t.d, REF)).orden.status).toBe("cancelled");
     const avisos = t.notas().filter((n) => n.startsWith("REVISAR"));
     expect(avisos).toHaveLength(1);
-    expect(avisos[0]).toMatch(/orden anulada.*Bs 69\.60.*mock/i);
+    expect(avisos[0]).toMatch(/orden está anulada.*Bs 69\.60.*mock/i);
     expect(errores()).toHaveLength(1);
     expect(t.so.state).toBe("cancel");
   });
@@ -149,14 +156,14 @@ describe("2. pago sobre una orden anulada", () => {
     expect(t.notas().filter((n) => n.startsWith("REVISAR"))).toHaveLength(1);
   });
 
-  it("no alerta por un pago que se confirmó antes de anular la orden", async () => {
+  it("si la orden se anula después de confirmarse, avisa una vez: hay dinero que devolver", async () => {
     const t = preparar();
     const qr = await emitirQr(t.d, await t.orden());
     await t.payments.simularPago(qr.transactionId);
     await consultarEstado(t.d, REF);
     t.so.state = "cancel";
-    await consultarEstado(t.d, REF);
-    expect(t.notas().filter((n) => n.startsWith("REVISAR"))).toHaveLength(0);
+    for (let i = 0; i < 2; i++) await consultarEstado(t.d, REF);
+    expect(t.notas().filter((n) => n.startsWith("REVISAR"))).toHaveLength(1);
   });
 
   it("una orden anulada se sigue mostrando aunque el proveedor no responda", async () => {
@@ -176,8 +183,9 @@ describe("3. el monto cobrado debe ser el solicitado", () => {
     const t = preparar({ reference: "tarjeta-falsa:T1" });
     t.card.pagos.set("T1", pagado("T1", extra));
     for (let i = 0; i < 2; i++) {
-      await expect(consultarEstado(t.d, REF)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/revisi/) });
+      expect(resumenPublico(await consultarEstado(t.d, REF))).toMatchObject({ status: "pending_payment", payment: { status: "review" } });
     }
+    await expect(emitirQr(t.d, await t.orden())).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/revisi/) });
     expect(t.so.state).toBe("draft");
     expect(t.notas().filter((n) => n.startsWith("REVISAR"))).toHaveLength(1);
   });
@@ -189,6 +197,42 @@ describe("3. el monto cobrado debe ser el solicitado", () => {
     t.payments.getStatus = async () => ({ ...ev, amountBob: 1 });
     expect(await procesarEvento(t.d, ev)).toBeNull();
     expect(t.so.state).toBe("draft");
+  });
+
+  describe("con ManejoQRSimple", () => {
+    const ahora = Date.UTC(2026, 11, 30, 15);
+    async function conCobro(produccion = false) {
+      const falso = new ManejoQrFalso(() => ahora);
+      const p = new ManejoQrProvider({
+        baseUrl: URL_FALSA, token: TOKEN_FALSO, secretoAviso: SECRETO_AVISO_FALSO, produccion, fetch: (u, i) => falso.fetch(u, i), reloj: () => ahora,
+      });
+      const t = preparar();
+      t.d.payments = p;
+      const { transactionId: tx } = await emitirQr(t.d, await t.orden());
+      const cobro = falso.cobros.get(tx)!;
+      return { t, p, falso, tx, cobro, revisar: () => t.notas().filter((n) => n.startsWith("REVISAR")) };
+    }
+
+    it.each(["draft", "cancel"])("un pago aceptado por menos queda registrado (orden %s), por aviso y por sondeo", async (state) => {
+      const { t, p, falso, tx, cobro, revisar } = await conCobro();
+      falso.pagar(tx);
+      cobro.pago!.monto = "1.00";
+      t.so.state = state;
+      const { cuerpo, headers } = falso.aviso(tx);
+      expect(await procesarEvento(t.d, await p.parseWebhook(cuerpo, headers))).toBeNull();
+      await consultarEstado(t.d, REF);
+      expect(t.so.state).toBe(state);
+      expect(revisar()).toHaveLength(1);
+      expect(revisar()[0]).toMatch(/Bs 1\.00 \(solicitado: Bs 69\.60\) por QR \(manejoqr\)/);
+    });
+
+    it("el riel simulado en producción no es un pago por revisar", async () => {
+      const { t, falso, tx, cobro, revisar } = await conCobro(true);
+      falso.pagar(tx);
+      cobro.pago!.riel = "simulado";
+      expect((await consultarEstado(t.d, REF)).enRevision).toBeUndefined();
+      expect(revisar()).toHaveLength(0);
+    });
   });
 
   it("ManejoQRSimple informa el monto solicitado junto con el cobrado", async () => {
@@ -250,12 +294,52 @@ describe("4. aviso de una transacción que no es la vigente", () => {
     expect(t.notas()).toHaveLength(antes);
   });
 
+  it("si el sondeo confirma la orden y aún no anotó el pago, el aviso espera y no da una falsa alarma", async () => {
+    const t = preparar();
+    const qr = await emitirQr(t.d, await t.orden());
+    const ev = await t.payments.simularPago(qr.transactionId);
+    t.so.state = "sale";
+    t.esperas.push(() => t.bd["mail.message"].push({ id: 1, model: "sale.order", res_id: 12, body: `Pago QR confirmado (mock) — transacción ${ev.transactionId} — x [pago:mock:${ev.transactionId}]` }));
+    await procesarEvento(t.d, ev);
+    expect(t.notas().filter((n) => n.startsWith("REVISAR"))).toHaveLength(0);
+  });
+
+  it("reconoce la nota de confirmación anterior a la marca", async () => {
+    const t = preparar();
+    const qr = await emitirQr(t.d, await t.orden());
+    const ev = await t.payments.simularPago(qr.transactionId);
+    t.so.state = "sale";
+    t.bd["mail.message"].push({ id: 1, model: "sale.order", res_id: 12, body: `Pago QR confirmado (mock) por Bs 69.60 — transacción ${ev.transactionId} — 2026-12-30` });
+    await procesarEvento(t.d, ev);
+    expect(t.notas().filter((n) => n.startsWith("REVISAR"))).toHaveLength(0);
+  });
+
+  it("si otra persona confirma la orden mientras se verifica el pago, el pago queda registrado", async () => {
+    const t = preparar();
+    const qr = await emitirQr(t.d, await t.orden());
+    await t.payments.simularPago(qr.transactionId);
+    const original = t.payments.getStatus.bind(t.payments);
+    t.payments.getStatus = async (tx) => {
+      t.so.state = "sale";
+      return original(tx);
+    };
+    expect((await consultarEstado(t.d, REF)).orden.status).toBe("paid");
+    expect(t.notas().filter((n) => n.startsWith("REVISAR"))).toHaveLength(1);
+    expect(errores()).toHaveLength(1);
+  });
+
   it("un pago ratificado de una orden que no existe queda en el registro", async () => {
     const t = preparar();
     const qr = await t.payments.createQr({ orderRef: "S99999", amountBob: 1, description: "x", expiresInMinutes: 30 });
     expect(await procesarEvento(t.d, await t.payments.simularPago(qr.transactionId))).toBeNull();
     expect(errores()).toHaveLength(1);
   });
+});
+
+it("el sitio solo reconoce al proveedor configurado", () => {
+  expect(getProveedorPago("mock")?.id).toBe("mock");
+  expect(getProveedorPago("libelula")).toBeNull();
+  expect(dependencias().proveedorPago).toBe(getProveedorPago);
 });
 
 describe("5. el registro es obligatorio", () => {
@@ -278,7 +362,8 @@ describe("5. el registro es obligatorio", () => {
     const ev = await t.payments.simularPago(qr.transactionId);
     t.so.state = "cancel";
     t.fallas.add("mail.message.search_read");
-    await procesarEvento(t.d, ev);
+    // Y la instancia recuerda lo que ya anotó: no repite la nota en cada consulta.
+    for (let i = 0; i < 3; i++) await procesarEvento(t.d, ev);
     expect(t.notas().filter((n) => n.startsWith("REVISAR"))).toHaveLength(1);
   });
 
@@ -288,6 +373,18 @@ describe("5. el registro es obligatorio", () => {
       await t.d.commerce.recordUnmatchedPayment(REF, { provider: "x", transactionId: tx, reason: "orden_anulada" });
     }
     expect(t.notas()).toHaveLength(2);
+  });
+
+  it("distingue proveedor, orden y medio", async () => {
+    const t = preparar({ state: "cancel" });
+    t.bd["mail.message"] = [{ id: 1, model: "sale.order", res_id: 99, body: "REVISAR [revisar:x:T1]" }];
+    const pago = { transactionId: "T1", reason: "orden_anulada" as const };
+    expect(await t.d.commerce.recordUnmatchedPayment(REF, { ...pago, provider: "x", medio: "card" })).toBe(true);
+    expect(await t.d.commerce.recordUnmatchedPayment(REF, { ...pago, provider: "y" })).toBe(true);
+    expect(t.notas()[1]).toContain("por tarjeta (x)");
+    expect(t.notas()[2]).toContain("por QR (y)");
+    await t.d.commerce.attachPayment(REF, { provider: "x", medio: "card", transactionId: "T2", amountBob: 1, rate: 6.96 });
+    expect(t.notas()[3]).toMatch(/^Cobro con tarjeta emitido \(x\)/);
   });
 
   it("que falle la nota de un pago confirmado no impide confirmar, pero queda como ERROR", async () => {
