@@ -122,6 +122,15 @@ export class SeedCommerceProvider implements CommerceProvider {
     return [...ordenes.values()].filter((o) => new Date(o.createdAt) >= desde).reduce((n, o) => n + o.sinAplicar.length, 0);
   }
 
+  async pagosAnotados(provider: string, pagos: { ref: string; transactionId: string }[]): Promise<Set<string>> {
+    const anotado = ({ ref, transactionId }: { ref: string; transactionId: string }) => {
+      const o = ordenes.get(ref);
+      const mismo = (x: { provider: string; transactionId: string }) => x.provider === provider && x.transactionId === transactionId;
+      return Boolean(o && (o.sinAplicar.some(mismo) || (o.status === "paid" && o.pagos.some((x: PaymentRecord | PagoConfirmado) => "paidAt" in x && mismo(x)))));
+    };
+    return new Set(pagos.filter(anotado).map((p) => p.transactionId));
+  }
+
   async createLead(l: LeadInput): Promise<void> {
     // Sin CRM en modo semilla: se registra solo el asunto; sin datos personales (CLAUDE.md).
     console.info(JSON.stringify({ severity: "INFO", message: "Contacto web recibido (modo semilla)", asunto: l.subject }));

@@ -107,6 +107,8 @@ const vencidos = (hasta: Date) => [["origin", "=", ORIGEN], ["state", "in", ["dr
 
 /** Más pedidos vencidos que estos no se leen en un día. */
 const MAX_VENCIDOS = 5000;
+/** Tope de órdenes y de notas que lee `pagosAnotados`. Si se alcanza, falla. */
+const MAX_LECTURA_PAGOS = 5000;
 
 const fechaOdoo = (d: Date) => d.toISOString().slice(0, 19).replace("T", " ");
 
@@ -447,6 +449,41 @@ export class OdooCommerceProvider implements CommerceProvider {
     // Una respuesta anómala no es «cero pagos».
     if (!Array.isArray(notas)) throw new OdooError("Odoo no devolvió la lista de notas");
     return notas.length;
+  }
+
+  async pagosAnotados(provider: string, pagos: { ref: string; transactionId: string }[]): Promise<Set<string>> {
+    const anotados = new Set<string>();
+    if (!pagos.length) return anotados;
+    const completa = <T>(filas: T[]): T[] => {
+      if (!Array.isArray(filas)) throw new OdooError("Odoo no devolvió la lista pedida");
+      if (filas.length >= MAX_LECTURA_PAGOS) throw new OdooError("Hay más pagos anotados de los que se pueden leer de una vez");
+      return filas;
+    };
+    const ordenes = completa(
+      await this.odoo.searchRead<{ id: number; name: string; state: string }>(
+        "sale.order",
+        [["name", "in", [...new Set(pagos.map((p) => p.ref))]], ["origin", "=", ORIGEN]],
+        { fields: ["name", "state"], limit: MAX_LECTURA_PAGOS },
+      ),
+    );
+    if (!ordenes.length) return anotados;
+    const notas = completa(
+      await this.odoo.searchRead<{ res_id: number; body: string | false }>(
+        "mail.message",
+        // Sirve para las dos marcas. La comparación exacta se hace abajo.
+        [["model", "=", "sale.order"], ["res_id", "in", ordenes.map((o) => o.id)], ["body", "like", `:${provider}:`]],
+        { fields: ["res_id", "body"], limit: MAX_LECTURA_PAGOS },
+      ),
+    );
+    for (const { ref, transactionId } of pagos) {
+      const [orden, otra] = ordenes.filter((o) => o.name === ref);
+      if (!orden || otra) continue;
+      const p = { provider, transactionId };
+      const tiene = (marca: string) => notas.some((n) => n.res_id === orden.id && (n.body || "").includes(marca));
+      const confirmada = !sinConfirmar(orden.state) && orden.state !== "cancel";
+      if (tiene(marcaRevision(p)) || (confirmada && tiene(marcaPago(p)))) anotados.add(transactionId);
+    }
+    return anotados;
   }
 
   private async notasDe(ids: number[]): Promise<{ res_id: number; body: string | false }[]> {

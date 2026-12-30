@@ -3,7 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { CobroYaPagado, ErrorNegocio } from "../checkout/servicio";
 import { fechaBolivia } from "../currency";
-import type { CardPaymentProvider, CobroTarjeta, EventoPago, SolicitudTarjeta } from "./types";
+import type { CardPaymentProvider, CobroTarjeta, EventoPago, PagoRecibido, SolicitudTarjeta } from "./types";
 
 /**
  * Cliente de la pasarela Libélula (cobro con tarjeta en su página alojada), según la «Guía de
@@ -64,6 +64,7 @@ const FALLAS_PARA_PAUSAR = 3;
 const PAUSA_MS = 30_000;
 /** Fallas del servicio. Un rechazo de una solicitud (4xx) no dice que esté caído. */
 const SERVICIO_CAIDO = new Set(["SIN_RESPUESTA", "HTTP", "RESPUESTA_ILEGIBLE"]);
+const RUTA_PAGOS = "consultar_pagos";
 const URL_API = "https://api.libelula.bo";
 const DOMINIOS_PASARELA = ["libelula.bo", "todotix.com"] as const;
 
@@ -92,6 +93,19 @@ const consulta = z.object({
 });
 
 type Deuda = z.infer<typeof consulta>["datos"];
+
+/** CONSULTAR PAGOS (p. 19 a 22). La tabla incluye `moneda`, pero el ejemplo no la trae. */
+const listaPagos = z.object({
+  datos: z.array(
+    z.object({
+      identificador: z.union([z.string(), z.number()]).nullish(),
+      id_transaccion: z.string().nullish(),
+      monto_pagado: centavos,
+      moneda: z.string().nullish(),
+      fecha_pago: z.string().nullish(),
+    }),
+  ),
+});
 
 // --- Identificador del intento -----------------------------------------------------------
 
@@ -167,15 +181,17 @@ function sinEstado(e: unknown): unknown {
 }
 
 const MAX_RESPUESTA = 256 * 1024;
+/** La lista de pagos trae los datos de cada comprador: unos 600 bytes por pago. */
+const MAX_LISTA = 2 * 1024 * 1024;
 
 /** Lee el cuerpo con un tope: una respuesta anómala no debe agotar la memoria. */
-async function leerJson(r: Response): Promise<unknown> {
+async function leerJson(r: Response, tope: number): Promise<unknown> {
   const partes: Uint8Array[] = [];
   let total = 0;
   const lector = r.body?.getReader();
   for (let p = await lector?.read(); p && !p.done; p = await lector?.read()) {
     total += p.value.length;
-    if (total > MAX_RESPUESTA) {
+    if (total > tope) {
       await lector?.cancel();
       throw new Error("Respuesta demasiado grande");
     }
@@ -282,7 +298,7 @@ export class LibelulaClient implements CardPaymentProvider {
    * Estado real de un intento (CONSULTAR DEUDAS POR IDENTIFICADOR, p. 34 a 38). Solo es `paid` si
    * la moneda y el monto son los del cobro; si no, va con `inReview` para que lo vea una persona.
    * El estado se reutiliza unos segundos y las consultas simultáneas se unen. `amountBob` es el valor total de la deuda: el monto
-   * abonado solo lo informa CONSULTAR PAGOS (p. 20), que usa la conciliación.
+   * abonado solo lo informa CONSULTAR PAGOS (p. 22), que usa `pagosRecibidos`.
    */
   getStatus(transactionId: string): Promise<EventoPago> {
     return this.estado(transactionId, () => this.deudaReciente(transactionId));
@@ -294,6 +310,57 @@ export class LibelulaClient implements CardPaymentProvider {
       this.enCurso.delete(transactionId);
       return this.consultar(transactionId, { urgente: true });
     });
+  }
+
+  /**
+   * Pagos recibidos, uno por intento, según CONSULTAR PAGOS (p. 19 a 22). Dos pagos de un mismo intento se
+   * suman: así no coinciden con lo solicitado y los ve una persona. La guía no dice en qué zona horaria
+   * van las fechas: se piden días enteros de Bolivia y uno más al final, y por eso pueden venir pagos de más.
+   */
+  async pagosRecibidos(desde: Date, hasta: Date, plazo?: AbortSignal): Promise<PagoRecibido[]> {
+    const { cab, datos } = await this.llamar(RUTA_PAGOS, {
+      fecha_inicial: `${fechaBolivia(desde)} 00:00:00`,
+      fecha_final: `${fechaBolivia(new Date(hasta.getTime() + 86_400_000))} 23:59:59`,
+    }, { plazo });
+    // La guía no dice cómo responde cuando no hay pagos: un error nunca se toma por «ninguno».
+    if (cab.error) throw this.falla("Libélula no devolvió los pagos", "PAGOS_RECHAZADOS", { mensaje: this.limpiar(cab.mensaje) });
+    const r = listaPagos.safeParse(datos);
+    if (!r.success) throw this.falla("Respuesta de Libélula con forma inesperada", "RESPUESTA_INVALIDA", { ruta: RUTA_PAGOS });
+    const lista = r.data.datos;
+    // «24 pagos encontrados.» (p. 20). La guía no menciona páginas ni un tope: si faltan, se nota aquí.
+    const anunciados = /^\s*(\d+) pagos?\b/i.exec(cab.mensaje ?? "")?.[1];
+    if (anunciados && Number(anunciados) !== lista.length) {
+      throw this.falla("La lista de pagos de Libélula está incompleta", "PAGOS_INCOMPLETOS", { anunciados: Number(anunciados), recibidos: lista.length });
+    }
+
+    const vistos = new Set<string>();
+    const pagos = new Map<string, PagoRecibido>();
+    let deOtroAmbiente = 0;
+    for (const [n, p] of lista.entries()) {
+      if (p.id_transaccion) {
+        if (vistos.has(p.id_transaccion)) continue;
+        vistos.add(p.id_transaccion);
+      }
+      const intento = String(p.identificador ?? "");
+      const i = leerIntento(this.o.ambiente, intento);
+      // Los ambientes de prueba comparten llave. En producción no debe haber ninguno: se avisa.
+      if (!i && this.o.ambiente !== "production" && INTENTO_VALIDO.test(intento)) {
+        deOtroAmbiente++;
+        continue;
+      }
+      const amountBob = p.moneda && p.moneda !== "BOB" ? undefined : p.monto_pagado / 100;
+      const paidAt = fechaPagoIso(p.fecha_pago);
+      if (!i) {
+        // El identificador es de otro sistema y podría ser un dato personal: se informa el de Libélula.
+        pagos.set(`ajeno ${n}`, { transactionId: p.id_transaccion ?? undefined, amountBob, paidAt });
+        continue;
+      }
+      const previo = pagos.get(intento);
+      if (!previo) pagos.set(intento, { transactionId: intento, orderRef: i.orderRef, amountBob, requestedBob: i.centavos / 100, paidAt });
+      else previo.amountBob = amountBob == null || previo.amountBob == null ? undefined : Math.round((previo.amountBob + amountBob) * 100) / 100;
+    }
+    if (deOtroAmbiente) console.log(JSON.stringify({ severity: "INFO", message: "Pagos de otro ambiente de prueba, sin revisar", proveedor: this.id, cantidad: deOtroAmbiente }));
+    return [...pagos.values()];
   }
 
   private async estado(transactionId: string, leer: () => Promise<Deuda>): Promise<EventoPago> {
@@ -393,7 +460,7 @@ export class LibelulaClient implements CardPaymentProvider {
     if (!r.ok) throw this.falla("Libélula respondió con error HTTP", r.status >= 500 || r.status === 429 ? "HTTP" : "HTTP_RECHAZO", { ruta, status: r.status });
     let datos: unknown;
     try {
-      datos = await leerJson(r);
+      datos = await leerJson(r, ruta === RUTA_PAGOS ? MAX_LISTA : MAX_RESPUESTA);
     } catch {
       throw this.falla("Libélula respondió sin JSON legible", "RESPUESTA_ILEGIBLE", { ruta });
     }

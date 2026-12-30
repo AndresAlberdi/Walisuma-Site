@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { SignJWT, UnsecuredJWT, exportJWK, generateKeyPair } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -292,6 +293,52 @@ describe("limpieza de pedidos sin pagar", () => {
     expect((await correrBien()).status).toBe(200);
     expect(pedido.state).toBe("cancel");
     expect(pings()).toEqual([VIGILANTE]);
+  });
+});
+
+describe("conciliación de la tarjeta", () => {
+  const APPKEY = "llave-de-prueba-ficticia";
+  const encender = () => {
+    for (const [k, v] of Object.entries({
+      SITE_URL: "https://local.walisuma.test", CARD_PAYMENT_PROVIDER: "libelula", LIBELULA_APPKEY: APPKEY, LIBELULA_MODO: "pruebas",
+      LIBELULA_AVISO_SECRETO: "secreto-ficticio-de-pruebas-0123456789", LIBELULA_APPKEY_SHA256: createHash("sha256").update(APPKEY).digest("hex"),
+    })) vi.stubEnv(k, v);
+    reiniciarConfig();
+  };
+  const libelula = (respuesta: unknown) => {
+    const base = red.getMockImplementation()!;
+    red.mockImplementation(async (url, init) => (new URL(url).hostname === "api.libelula.bo" ? Response.json(respuesta) : base(url, init)));
+  };
+  const llamadasLibelula = () => red.mock.calls.filter(([u]) => new URL(u).hostname === "api.libelula.bo");
+
+  it("sin tarjeta, la tarea no llama a Libélula y registra lo mismo que antes", async () => {
+    const { llamadas } = odoo();
+    expect((await correrBien()).status).toBe(200);
+    expect(llamadasLibelula()).toEqual([]);
+    expect(llamadas.map((l) => `${l.model}.${l.method}`)).toEqual(["mail.message.search_read"]);
+    expect(pings()).toEqual([VIGILANTE]);
+    expect(registros()).toEqual([{ severity: "INFO", message: "Tarea diaria terminada", porRevisar: 0 }]);
+  });
+
+  it("con tarjeta, la ruta concilia con las dependencias reales", async () => {
+    encender();
+    odoo();
+    libelula({ error: 0, mensaje: "0 pagos encontrados.", datos: [] });
+    expect((await correrBien()).status).toBe(200);
+    expect(llamadasLibelula().map(([u]) => new URL(u).pathname)).toEqual(["/rest/deuda/consultar_pagos"]);
+    expect(pings()).toEqual([VIGILANTE]);
+    expect(registros()).toContainEqual({ severity: "INFO", message: "Tarea diaria terminada", porRevisar: 0, conciliadosPorRevisar: 0, sinOrden: 0 });
+  });
+
+  it("si la conciliación falla, responde 503, avisa la falla y la limpieza no corre", async () => {
+    encender();
+    vi.stubEnv("LIMPIEZA_PEDIDOS", "true");
+    reiniciarConfig();
+    const { llamadas } = odoo();
+    libelula({ error: 1, mensaje: "Appkey inválido" });
+    expect((await correrBien()).status).toBe(503);
+    expect(pings()).toEqual([`${VIGILANTE}/fail`]);
+    expect(llamadas.map((l) => `${l.model}.${l.method}`)).toEqual(["mail.message.search_read"]);
   });
 });
 

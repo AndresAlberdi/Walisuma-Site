@@ -23,6 +23,10 @@ export class LibelulaFalso {
   proxima: (() => Response | Promise<Response>) | null = null;
   /** Cómo responde ante un identificador repetido; la guía no lo documenta. */
   duplicado: "existente" | "error" | "silencioso" = "existente";
+  /** Pagos que solo aparecen en la lista: ajenos al sitio, repetidos o por otro monto. */
+  readonly pagosExtra: Record<string, unknown>[] = [];
+  /** Cambia la lista de pagos ya armada. */
+  alListar: (pagos: Record<string, unknown>[]) => Record<string, unknown>[] = (p) => p;
   urlPasarela = "https://pagos.libelula.bo/?id=";
 
   constructor(private readonly appkey: string) {}
@@ -39,8 +43,20 @@ export class LibelulaFalso {
     if (cuerpo.appkey !== this.appkey) return Response.json({ error: 1, mensaje: "Appkey inválido" });
     if (url.endsWith("/rest/deuda/registrar")) return this.registrar(cuerpo);
     if (url.endsWith("/rest/deuda/consultar_deudas/por_identificador")) return this.consultar(cuerpo);
+    if (url.endsWith("/rest/deuda/consultar_pagos")) return this.listar();
     return new Response("no encontrado", { status: 404 });
   };
+
+  /** Con los datos personales del ejemplo de la guía (p. 20): el sitio no debe registrarlos. */
+  private listar(): Response {
+    const deDeudas = [...this.deudas.values()].filter((d) => d.pagado).map((d) => ({
+      descripcion: "Pedido", id_transaccion: `lib-${d.identificador}`, identificador: d.identificador, fecha_pago: d.fecha_pago, monto_pagado: d.valor_total,
+    }));
+    const datos = this.alListar([...deDeudas, ...this.pagosExtra]).map((p) => ({
+      email_cliente: "cliente@ejemplo.bo", cliente_nombres: "Luis", cliente_apellidos: "Suarez", cliente_ci: "469970499", forma_pago: "TARJETA DE CRÉDITO O DÉBITO", facturas: [], ...p,
+    }));
+    return Response.json({ error: 0, mensaje: `${datos.length} pagos encontrados.`, id_transaccion: null, datos });
+  }
 
   pagar(identificador: string, fecha = "2026-12-30 10:15:00") {
     const d = this.deudas.get(identificador);

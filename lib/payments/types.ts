@@ -81,6 +81,18 @@ export interface CobroTarjeta {
   expiresAt: string;
 }
 
+/** Un pago según la lista de la pasarela, que incluye los que el sitio no llegó a conocer. */
+export interface PagoRecibido {
+  /** Identificador del intento. Si el pago no es de este sitio, el número que le dio la pasarela. */
+  transactionId?: string;
+  /** Ausente si el identificador no es de este sitio. */
+  orderRef?: string;
+  /** Total abonado. Ausente si la lista dice que fue en otra moneda. */
+  amountBob?: number;
+  requestedBob?: number;
+  paidAt?: string;
+}
+
 /** Proveedor de cobro con tarjeta en su propia página: el sitio nunca recibe los datos de la tarjeta. */
 export interface CardPaymentProvider extends ProveedorPago {
   readonly medio: "card";
@@ -91,6 +103,8 @@ export interface CardPaymentProvider extends ProveedorPago {
   /** Referencia de la orden contenida en la transacción, para los registros. */
   refDe(transactionId: string): string | undefined;
   consultarAhora(transactionId: string): Promise<EventoPago>;
+  /** Pagos recibidos entre dos fechas, uno por cobro. Lanza si no pudo leerlos todos. */
+  pagosRecibidos(desde: Date, hasta: Date, plazo?: AbortSignal): Promise<PagoRecibido[]>;
 }
 
 /** Aviso con firma válida cuyo contenido no se entiende: quizá el proveedor cambió su formato. */
