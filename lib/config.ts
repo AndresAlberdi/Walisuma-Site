@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 
 /**
@@ -62,6 +63,13 @@ const esquema = z
     MANEJOQR_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
     MANEJOQR_MAX_QR_POR_HORA: z.coerce.number().int().min(1).max(500).default(40),
 
+    /** Cobro con tarjeta: vacío = apagado. Lo demás de Libélula solo se valida si está encendido. */
+    CARD_PAYMENT_PROVIDER: z.enum(["libelula"]).optional(),
+    LIBELULA_APPKEY: z.string().optional(),
+    LIBELULA_AVISO_SECRETO: z.string().optional(),
+    LIBELULA_MODO: z.string().optional(),
+    LIBELULA_APPKEY_SHA256: z.string().optional(),
+
     ORDER_TOKEN_SECRET: z.string().min(32).optional(),
     /** Días de validez del enlace de un pedido (token con vencimiento firmado). */
     ORDER_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
@@ -122,6 +130,20 @@ const esquema = z
       if (c.APP_ENV !== "local" && c.MANEJOQR_API_URL && !c.MANEJOQR_API_URL.startsWith("https://")) {
         ctx.addIssue({ code: "custom", path: ["MANEJOQR_API_URL"], message: "MANEJOQR_API_URL debe usar https fuera de local" });
       }
+    }
+    if (c.CARD_PAYMENT_PROVIDER === "libelula") {
+      const falta = (campo: string, message: string) => ctx.addIssue({ code: "custom", path: [campo], message });
+      // La llave de pruebas y la real usan la misma dirección: confundirlas entrega pedidos sin cobrar o
+      // cobra dinero de verdad fuera de producción (docs/PAGOS-TARJETA.md §8, C1).
+      const modo = c.APP_ENV === "production" ? "real" : "pruebas";
+      if (c.LIBELULA_MODO !== modo) falta("LIBELULA_MODO", `Debe ser «${modo}» en este ambiente`);
+      if (!c.LIBELULA_APPKEY) falta("LIBELULA_APPKEY", "Es obligatoria con CARD_PAYMENT_PROVIDER=libelula");
+      else if (createHash("sha256").update(c.LIBELULA_APPKEY).digest("hex") !== c.LIBELULA_APPKEY_SHA256?.toLowerCase()) {
+        falta("LIBELULA_APPKEY_SHA256", "No es la huella SHA-256 de la llave cargada");
+      }
+      if ((c.LIBELULA_AVISO_SECRETO?.length ?? 0) < 32) falta("LIBELULA_AVISO_SECRETO", "Debe tener al menos 32 caracteres");
+      else if (c.LIBELULA_AVISO_SECRETO === c.PAYMENT_WEBHOOK_SECRET) falta("LIBELULA_AVISO_SECRETO", "Debe ser distinto de PAYMENT_WEBHOOK_SECRET");
+      if (!c.SITE_URL.startsWith("https://")) falta("SITE_URL", "Debe usar https para cobrar con tarjeta");
     }
     if (c.APP_ENV !== "local" && !c.ORDER_TOKEN_SECRET) {
       ctx.addIssue({ code: "custom", path: ["ORDER_TOKEN_SECRET"], message: "ORDER_TOKEN_SECRET es obligatorio fuera de local" });

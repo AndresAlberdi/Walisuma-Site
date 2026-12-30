@@ -4,7 +4,7 @@ import { cotizar } from "../commerce/catalog";
 import type { Catalog, CommerceProvider, ExchangeRate, MotivoRevision, Order } from "../commerce/types";
 import { MENSAJE_TASA_VENCIDA, usdABob } from "../currency";
 import { qrComoDataUrl } from "../qr";
-import type { EventoPago, ProveedorPago, QrPaymentProvider } from "../payments/types";
+import type { CardPaymentProvider, EventoPago, ProveedorPago, QrPaymentProvider } from "../payments/types";
 
 /**
  * Flujo de compra con pago QR:
@@ -29,11 +29,22 @@ export class ErrorNegocio extends Error {
   }
 }
 
+/** El cobro que se iba a ofrecer ya tiene dinero: hay que verificarlo, no cobrar de nuevo. */
+export class CobroYaPagado extends ErrorNegocio {
+  readonly codigo = "YA_PAGADA";
+  constructor(readonly transactionId: string) {
+    super("La orden ya fue pagada", 409);
+    this.name = "CobroYaPagado";
+  }
+}
+
 export interface Dependencias {
   commerce: CommerceProvider;
   payments: QrPaymentProvider;
   /** Proveedor que emitió un cobro, por su id. Sin indicar, solo se conoce el del QR. */
   proveedorPago?: (id: string) => ProveedorPago | null;
+  /** Cobro con tarjeta. Ausente o `null`: apagado. */
+  tarjeta?: { proveedor: CardPaymentProvider; siteUrl: string } | null;
   catalogo: () => Promise<Catalog>;
   envios: { id: string; label: string; priceUsd: number }[];
   minutosQr: number;
@@ -134,8 +145,20 @@ function exigirVigente(tasa: ExchangeRate): ExchangeRate {
 
 const tasaParaCobrar = async (d: Dependencias) => exigirVigente(await d.commerce.getExchangeRate());
 
-export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: ExchangeRate): Promise<QrParaCliente> {
+const EN_REVISION = "Recibimos un pago que está en revisión. No vuelva a pagar: le contactaremos.";
+
+function exigirPendiente(orden: Order) {
   if (orden.status !== "pending_payment") throw new ErrorNegocio("La orden ya no admite pagos", 409);
+}
+
+function montoACobrar(orden: Order, tasa: ExchangeRate): number {
+  const amountBob = montoEnBob(orden, tasa.usdToBob);
+  if (amountBob <= 0) throw new ErrorNegocio("El total de la orden no es cobrable", 422);
+  return amountBob;
+}
+
+/** Antes de emitir otro cobro: comprueba que el vigente no tenga dinero y lo anula. Si no puede, lanza. */
+async function liberarCobroVigente(d: Dependencias, orden: Order) {
   const anterior = separarReferenciaPago(orden.paymentReference);
   if (anterior) {
     const emisor = proveedorDe(d, anterior.proveedor);
@@ -144,17 +167,22 @@ export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: Exch
       registrarAlerta("cobro_por_verificar", { ref: orden.ref, ...anterior, motivo: "proveedor_no_configurado" });
       throw new ErrorNegocio("Este pedido tiene un pago en revisión. Contáctenos para completarlo.", 409);
     }
-    const estado = await emisor.getStatus(anterior.tx);
+    // Un estado de hace unos segundos podría ocultar un pago y llevar a cobrar dos veces.
+    const estado = await (emisor.consultarAhora?.(anterior.tx) ?? emisor.getStatus(anterior.tx));
     if (hayDinero(estado) && !montoCoincide(estado)) {
       await registrarSinAplicar(d, orden.ref, emisor, estado, "monto_distinto");
-      throw new ErrorNegocio("Recibimos un pago que está en revisión. No vuelva a pagar: le contactaremos.", 409);
+      throw new ErrorNegocio(EN_REVISION, 409);
     }
     if (estado.status === "paid") throw new ErrorNegocio("La orden ya fue pagada", 409);
     await emisor.cancel?.(anterior.tx);
   }
+}
+
+export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: ExchangeRate): Promise<QrParaCliente> {
+  exigirPendiente(orden);
+  await liberarCobroVigente(d, orden);
   const tasa = tasaVigente ? exigirVigente(tasaVigente) : await tasaParaCobrar(d);
-  const amountBob = montoEnBob(orden, tasa.usdToBob);
-  if (amountBob <= 0) throw new ErrorNegocio("El total de la orden no es cobrable", 422);
+  const amountBob = montoACobrar(orden, tasa);
   const qr = await d.payments.createQr({
     orderRef: orden.ref,
     amountBob,
@@ -179,6 +207,44 @@ export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: Exch
     expiresAt: qr.expiresAt,
     simulated: d.payments.id === "mock",
   };
+}
+
+/**
+ * Prepara el pago con tarjeta y devuelve la página de la pasarela. Todo lo que puede fallar sin tocar
+ * el cobro vigente se comprueba antes de anularlo.
+ */
+export async function iniciarTarjeta(d: Dependencias, orden: Order): Promise<{ url: string }> {
+  if (!d.tarjeta) throw new ErrorNegocio("No disponible", 404);
+  const { proveedor, siteUrl } = d.tarjeta;
+  exigirPendiente(orden);
+  const tasa = await tasaParaCobrar(d);
+  const amountBob = montoACobrar(orden, tasa);
+  const email = await d.commerce.getCustomerEmail(orden.ref);
+  if (!email) throw new ErrorNegocio("El pedido no tiene un correo, que la pasarela de tarjetas exige. Pague con QR o contáctenos.", 422);
+  const anterior = separarReferenciaPago(orden.paymentReference);
+  const intentoVigente = anterior?.proveedor === proveedor.id ? anterior.tx : undefined;
+  // El intento vigente de la propia pasarela lo revisa ella: se reutiliza o informa que ya se pagó.
+  if (!intentoVigente) await liberarCobroVigente(d, orden);
+  let cobro;
+  try {
+    cobro = await proveedor.crearCobro({ orderRef: orden.ref, amountBob, email, expiresInMinutes: d.minutosQr, siteUrl, intentoVigente });
+  } catch (e) {
+    if (!(e instanceof CobroYaPagado)) throw e;
+    // Confirma la orden si es el cobro vigente; si no, deja el pago registrado para revisión.
+    const r = await procesarEvento(d, { transactionId: e.transactionId, orderRef: orden.ref, status: "paid" }, proveedor);
+    throw r?.orden.status === "paid" ? e : new ErrorNegocio(EN_REVISION, 409);
+  }
+  if (cobro.transactionId !== intentoVigente) {
+    await d.commerce.attachPayment(orden.ref, {
+      provider: proveedor.id,
+      medio: proveedor.medio,
+      transactionId: cobro.transactionId,
+      amountBob,
+      rate: tasa.usdToBob,
+      rateDate: tasa.effectiveDate,
+    });
+  }
+  return { url: cobro.redirectUrl };
 }
 
 export async function iniciarCheckout(d: Dependencias, entrada: EntradaCheckout) {
@@ -246,34 +312,38 @@ export async function consultarEstado(d: Dependencias, ref: string): Promise<Est
 }
 
 /**
- * Procesa una notificación de pago ya verificada por el proveedor del QR. Nunca confía en ella: vuelve
+ * Procesa una notificación de pago ya verificada por `proveedor` (sin indicar, el del QR). Nunca confía en ella: vuelve
  * a consultar el cobro. Devuelve `null` si no cambió ni confirmó la orden.
  */
-export async function procesarEvento(d: Dependencias, ev: EventoPago): Promise<EstadoOrden | null> {
+export async function procesarEvento(d: Dependencias, ev: EventoPago, proveedor: ProveedorPago = d.payments): Promise<EstadoOrden | null> {
   if (!hayDinero(ev)) return null;
   const orden = ev.orderRef ? await d.commerce.getOrder(ev.orderRef) : null;
   const r = separarReferenciaPago(orden?.paymentReference ?? null);
-  const vigente = r?.proveedor === d.payments.id && r.tx === ev.transactionId;
+  const vigente = r?.proveedor === proveedor.id && r.tx === ev.transactionId;
   if (orden?.status === "pending_payment" && vigente) {
-    const estado = await revisarCobroVigente(d, orden, d.payments, ev.transactionId);
+    const estado = await revisarCobroVigente(d, orden, proveedor, ev.transactionId);
     return estado.enRevision ? null : estado;
   }
-  const pago = await d.payments.getStatus(ev.transactionId);
+  const pago = await proveedor.getStatus(ev.transactionId);
   if (hayDinero(pago)) {
     if (!orden) {
       // Sin orden donde anotarlo, esta señal es su único rastro en el sitio.
-      registrarAlerta("pago_revisar", { ref: ev.orderRef, proveedor: d.payments.id, tx: ev.transactionId, motivo: "orden_inexistente" });
+      registrarAlerta("pago_revisar", { ref: ev.orderRef, proveedor: proveedor.id, tx: ev.transactionId, motivo: "orden_inexistente" });
       return null;
     }
     const motivo = orden.status === "cancelled" ? "orden_anulada" : vigente ? "orden_ya_confirmada" : "no_vigente";
     // Si es el pago que confirmó la orden, ya está registrado y no se repite.
-    await registrarSinAplicar(d, orden.ref, d.payments, pago, motivo);
+    await registrarSinAplicar(d, orden.ref, proveedor, pago, motivo);
   }
   return orden?.status === "paid" && vigente ? { orden, pago: null } : null;
 }
 
-/** Resumen público de una orden: sin datos personales más allá del nombre. */
-export function resumenPublico(e: EstadoOrden) {
+/**
+ * Resumen público de una orden: sin datos personales más allá del nombre. `card` solo existe con la
+ * tarjeta encendida: disponible, o ya elegida para el cobro vigente.
+ */
+export function resumenPublico(e: EstadoOrden, tarjeta?: Dependencias["tarjeta"]) {
+  const vigente = separarReferenciaPago(e.orden.paymentReference)?.proveedor;
   return {
     ref: e.orden.ref,
     status: e.orden.status,
@@ -283,5 +353,6 @@ export function resumenPublico(e: EstadoOrden) {
     total: e.orden.total,
     currency: e.orden.currency,
     payment: e.pago ? { status: e.enRevision ? ("review" as const) : e.pago.status, paidAt: e.pago.paidAt ?? null } : null,
+    ...(tarjeta ? { card: vigente === tarjeta.proveedor.id ? ("current" as const) : ("available" as const) } : {}),
   };
 }

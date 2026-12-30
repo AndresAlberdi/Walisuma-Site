@@ -5,8 +5,9 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { QrParaCliente } from "@/lib/checkout/servicio";
+import type { AccionAntiBot } from "@/lib/anti-bot";
 import { fechaCorta, formatoBob, formatoUsd } from "@/lib/currency";
-import { CABECERA_TOKEN_PEDIDO, rutaPedido, tokenDeUbicacion, tokenGuardado, vencimientoDeToken } from "@/lib/pedido-token";
+import { CABECERA_TOKEN_PEDIDO, guardarToken, rutaPedido, tokenDeUbicacion, tokenGuardado, vencimientoDeToken } from "@/lib/pedido-token";
 import { claveQr } from "./FormularioPago";
 import { useAntiBot } from "./useAntiBot";
 
@@ -18,7 +19,16 @@ interface Resumen {
   total: number;
   currency: string;
   payment: { status: "pending" | "paid" | "expired" | "failed" | "review"; paidAt: string | null } | null;
+  /** Solo con la tarjeta encendida: se ofrece, o ya es el cobro vigente. */
+  card?: "available" | "current";
 }
+
+const SIN_ENLACE =
+  "Si completó el pago, lo confirmaremos y le escribiremos: no vuelva a pagar. Para ver su pedido, abra el enlace que guardó o contáctenos.";
+const MAX_REINTENTOS = 20;
+
+/** La pasarela devuelve al cliente a esta página con `?retorno=tarjeta`; no prueba ningún pago. */
+const vuelveDeTarjeta = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("retorno") === "tarjeta";
 
 function leerQr(ref: string): QrParaCliente | null {
   try {
@@ -28,9 +38,15 @@ function leerQr(ref: string): QrParaCliente | null {
   }
 }
 
-/** Botón para emitir otro QR; solo aquí se pide la verificación anti-bot. */
-function GenerarQr({ ocupado, generar }: { ocupado: boolean; generar: (cabeceras: Record<string, string>) => Promise<void> }) {
-  const antiBot = useAntiBot("qr");
+/** Botón para emitir otro cobro; solo aquí se pide la verificación anti-bot. */
+function BotonCobro({ accion, texto, enCurso, ocupado, cobrar }: {
+  accion: AccionAntiBot;
+  texto: string;
+  enCurso: string;
+  ocupado: boolean;
+  cobrar: (cabeceras: Record<string, string>) => Promise<void>;
+}) {
+  const antiBot = useAntiBot(accion);
   return (
     <>
       {antiBot.control}
@@ -39,11 +55,11 @@ function GenerarQr({ ocupado, generar }: { ocupado: boolean; generar: (cabeceras
         className="boton-solido mt-5"
         disabled={ocupado || !antiBot.listo}
         onClick={async () => {
-          await generar(antiBot.cabeceras);
+          await cobrar(antiBot.cabeceras);
           antiBot.reiniciar();
         }}
       >
-        {ocupado ? "Generando…" : "Generar nuevo QR"}
+        {ocupado ? enCurso : texto}
       </button>
     </>
   );
@@ -83,6 +99,9 @@ export function EstadoPedido() {
   const [error, setError] = useState<string | null>(null);
   const [venceEnlace, setVenceEnlace] = useState<Date | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const [vuelve] = useState(vuelveDeTarjeta);
+  /** Medio que la persona eligió en esta página; sin elegir, el del cobro vigente. */
+  const [medio, setMedio] = useState<"qr" | "tarjeta" | null>(null);
   const [ahora, setAhora] = useState(() => Date.now());
 
   // Debe declararse antes del efecto de sondeo: los efectos corren en orden de declaración.
@@ -110,12 +129,21 @@ export function EstadoPedido() {
   useEffect(() => {
     let activo = true;
     let t: ReturnType<typeof setTimeout>;
+    // Quien pagó con tarjeta no debe quedarse sin respuesta por una falla pasajera: se vuelve a consultar.
+    let insistir = vuelve;
+    let fallos = 0;
     const ciclo = async () => {
+      if (vuelve && !token.current) return setError(SIN_ENLACE);
       try {
         const j = await consultar();
+        if (activo && fallos) setError(null);
+        fallos = 0;
+        insistir ||= j.card === "current";
         if (activo && j.status === "pending_payment" && j.payment?.status !== "review") t = setTimeout(ciclo, 4000);
       } catch (e) {
-        if (activo) setError((e as Error).message);
+        if (!activo) return;
+        setError((e as Error).message);
+        if (insistir && ++fallos <= MAX_REINTENTOS) t = setTimeout(ciclo, 8000);
       }
     };
     ciclo();
@@ -125,18 +153,26 @@ export function EstadoPedido() {
       clearTimeout(t);
       clearInterval(reloj);
     };
-  }, [ref, consultar]);
+  }, [ref, consultar, vuelve]);
 
-  async function accion(ruta: "qr" | "simular-pago", extra: Record<string, string> = {}) {
+  async function accion(ruta: "qr" | "tarjeta" | "simular-pago", extra: Record<string, string> = {}) {
     setOcupado(true);
     setError(null);
     try {
       const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/${ruta}/`, { method: "POST", headers: { ...cabeceras(), ...extra } });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Operación no disponible");
+      if (ruta === "tarjeta") {
+        // La dirección de retorno no lleva el token, y el QR anterior ya quedó anulado.
+        guardarToken(token.current);
+        sessionStorage.removeItem(claveQr(ref));
+        window.location.assign(j.url);
+        return;
+      }
       if (ruta === "qr") {
         sessionStorage.setItem(claveQr(ref), JSON.stringify(j.qr));
         setQr(j.qr);
+        setMedio(null);
       } else setResumen(j);
       await consultar();
     } catch (e) {
@@ -158,7 +194,9 @@ export function EstadoPedido() {
 
   const pagado = resumen.status === "paid";
   const restante = qr ? Math.max(0, new Date(qr.expiresAt).getTime() - ahora) : 0;
-  const vencido = !qr || restante === 0 || resumen.payment?.status === "expired" || resumen.payment?.status === "failed";
+  const conTarjeta = resumen.card === "current";
+  // Con la tarjeta elegida, un QR que siga en esta pestaña ya está anulado.
+  const vencido = conTarjeta || !qr || restante === 0 || resumen.payment?.status === "expired" || resumen.payment?.status === "failed";
 
   return (
     <div className="grid gap-12 lg:grid-cols-[1fr_380px]">
@@ -176,6 +214,35 @@ export function EstadoPedido() {
           <p role="alert" className="mx-auto max-w-md">
             Recibimos un pago de su pedido <strong className="font-semibold text-tinta">{resumen.ref}</strong> que está en revisión. No vuelva a pagar: le contactaremos.
           </p>
+        ) : resumen.card && medio === "tarjeta" ? (
+          <div className="mx-auto max-w-md">
+            <h2 className="text-[22px] uppercase text-cafe">Pague con tarjeta</h2>
+            <p className="mt-2 text-[13px]">
+              Continuará en la página segura de Libélula para escribir los datos de su tarjeta. Este sitio no los recibe.
+              {!vencido && " El código QR de este pedido dejará de servir."}
+            </p>
+            <BotonCobro key="tarjeta" accion="tarjeta" texto="Ir a pagar" enCurso="Preparando el pago…" ocupado={ocupado} cobrar={(extra) => accion("tarjeta", extra)} />
+            <button type="button" className="mx-auto mt-5 block text-[13px] text-cafe underline" disabled={ocupado} onClick={() => setMedio(null)}>
+              Volver
+            </button>
+            {error && <p role="alert" className="mt-4 text-terracota">{error}</p>}
+          </div>
+        ) : conTarjeta && medio === null ? (
+          <div className="mx-auto max-w-md">
+            <h2 className="text-[22px] uppercase text-cafe">Pago con tarjeta</h2>
+            {resumen.payment?.status === "expired" ? (
+              <p role="status" className="mt-4">El plazo para pagar con tarjeta venció. Elija cómo pagar este pedido.</p>
+            ) : (
+              <p role="status" className="mt-4">
+                {vuelve ? "Estamos verificando su pago. Puede tardar unos minutos." : "Este pedido tiene un pago con tarjeta iniciado."} Si ya pagó, no vuelva a pagar: esta página se actualizará sola.
+              </p>
+            )}
+            <button type="button" className="boton-solido mt-6" onClick={() => setMedio("tarjeta")}>Todavía no pagué: usar tarjeta</button>
+            <button type="button" className="mx-auto mt-5 block text-[13px] text-cafe underline" onClick={() => setMedio("qr")}>
+              Todavía no pagué: usar QR
+            </button>
+            {error && <p role="alert" className="mt-4 text-terracota">{error}</p>}
+          </div>
         ) : (
           <div className="mx-auto max-w-md">
             <h2 className="text-[22px] uppercase text-cafe">Pague con QR</h2>
@@ -194,8 +261,8 @@ export function EstadoPedido() {
               </>
             ) : (
               <div className="mt-6 border border-dashed border-linea p-8">
-                <p>{qr ? "El código QR venció." : "Genere el código QR para pagar este pedido."}</p>
-                <GenerarQr ocupado={ocupado} generar={(extra) => accion("qr", extra)} />
+                <p>{qr && !conTarjeta ? "El código QR venció." : "Genere el código QR para pagar este pedido."}</p>
+                <BotonCobro key="qr" accion="qr" texto="Generar nuevo QR" enCurso="Generando…" ocupado={ocupado} cobrar={(extra) => accion("qr", extra)} />
               </div>
             )}
             {qr?.simulated && !vencido && (
@@ -205,6 +272,9 @@ export function EstadoPedido() {
                   Simular pago aprobado
                 </button>
               </div>
+            )}
+            {resumen.card && (
+              <button type="button" className="boton mt-8" disabled={ocupado} onClick={() => setMedio("tarjeta")}>Pagar con tarjeta</button>
             )}
             {error && <p role="alert" className="mt-4 text-terracota">{error}</p>}
           </div>

@@ -6,9 +6,11 @@
 | 0.2 | 2026-12-29 | Decisiones de Andrés: Walisuma afiliada, cobro en BOB al tipo del BCB, comisión a cargo de Walisuma |
 | 0.3 | 2026-12-30 | Datos mínimos del comprador hacia la pasarela (§4.7) y token del pedido fuera de la URL (§4.8), a pedido del Frente 5 |
 | 0.4 | 2026-12-30 | Manual oficial v2.145 leído completo: §2 con páginas citadas, §4 ajustado a lo que la API permite, cliente y pruebas (§5), decisiones y preguntas nuevas (§6 y §7), condiciones para conectar según las revisiones de código y de seguridad (§8) |
+| 0.5 | 2026-12-30 | Compra con tarjeta construida y **apagada por omisión**: configuración, ruta de cobro, ruta del aviso y página (§5). Estado de cada condición en §8 |
 
-> **Estado:** diseño propuesto, con el cliente de Libélula escrito y probado contra un
-> simulador, **sin conectar al flujo de compra**. Lo que la sección 2 cita sale del
+> **Estado:** la compra con tarjeta está escrita y probada contra un simulador, y
+> **apagada**: sin `CARD_PAYMENT_PROVIDER` el sitio cobra solo con QR. No debe
+> encenderse en producción hasta cerrar el §8. Lo que la sección 2 cita sale del
 > manual oficial; nada se ha comprobado todavía contra el servicio de Libélula.
 
 ## 1. Objetivo y principios
@@ -81,6 +83,10 @@ Se resolvieron con la opción más segura; se comprueban con la llave de pruebas
 | Zona horaria | No la indica | Asume la hora de Bolivia (UTC−4) |
 
 ## 3. Contrato actual y su límite
+
+> Las secciones 3 y 4 conservan el razonamiento del diseño. Lo construido es más simple
+> que el §4.1: el QR mantiene su contrato y la tarjeta tiene el suyo
+> (`CardPaymentProvider`, en `lib/payments/types.ts`), sin adaptador ni registro genérico.
 
 `QrPaymentProvider` (`lib/payments/types.ts`) supone que el cobro **es** una
 imagen QR: `createQr` devuelve `qrPayload`. Además el flujo usa **un solo**
@@ -274,22 +280,45 @@ Queda un punto propio de la tarjeta:
   cobraría dinero de verdad, y una de pruebas en producción confirmaría pedidos sin
   cobrar.
 - Cada ambiente tiene su propio secreto en el Secret Manager de su proyecto. Nombres
-  propuestos: `LIBELULA_APPKEY` y `LIBELULA_WEBHOOK_SECRET` (propio del sitio).
+  usados: `LIBELULA_APPKEY` y `LIBELULA_AVISO_SECRETO` (propio del sitio).
 - Antes de abrir ventas, una compra real de monto mínimo, comprobada en la cuenta de
   Walisuma, confirma que la llave es la correcta.
 
-## 5. Código en esta rama
+## 5. Código
 
 - `lib/payments/libelula.ts`: cliente HTTP que recibe las credenciales por
   constructor, con tiempo de espera, validación zod, firma propia del aviso y lista de
   dominios admitidos para redirigir. Ante cualquier respuesta dudosa lanza un error;
   nunca la interpreta como pagada ni como impaga. Un pago en otra moneda o por otro
-  monto también es un error.
+  monto se informa con `inReview`: no confirma la orden y queda registrado con alerta.
 - `tests/libelula-falso.ts` y `tests/libelula.test.ts`: Libélula simulado en memoria;
   nunca se apunta al servicio real.
-- **No se registra** en `lib/payments/index.ts` ni en `lib/config.ts` y no cambia el
-  flujo de compra: eso espera la aprobación del diseño y la coordinación con el
-  Frente 2.
+- `iniciarTarjeta` (`lib/checkout/servicio.ts`): exige tasa vigente y correo, consulta y
+  anula el QR, crea o reutiliza el cobro y guarda el intento en la orden.
+- `POST /api/pedidos/<ref>/tarjeta/`: devuelve la dirección de la pasarela.
+- `GET|POST /api/pagos/webhook/libelula/<intento>/<firma>/`: el aviso. Si la consulta
+  falla o el pago todavía no consta, responde 503 para que pueda reintentarse.
+- `components/carrito/EstadoPedido.tsx`: elegir el medio, ir a la pasarela y «verificando
+  su pago» al volver.
+
+### 5.1 Encender y apagar
+
+Encender exige las cinco variables; con una mal puesta, el sitio no arranca:
+
+| Variable | Valor |
+|---|---|
+| `CARD_PAYMENT_PROVIDER` | `libelula` |
+| `LIBELULA_APPKEY` | **Secreto.** Llave del ambiente |
+| `LIBELULA_APPKEY_SHA256` | Huella SHA-256 de esa llave, en hexadecimal |
+| `LIBELULA_MODO` | `real` en producción, `pruebas` en los demás |
+| `LIBELULA_AVISO_SECRETO` | **Secreto** propio, de 32 caracteres o más, distinto de `PAYMENT_WEBHOOK_SECRET` |
+
+El modo lo declara una persona: que la llave sea de verdad la real solo lo prueba la
+compra mínima del §4.9.
+
+**Al apagar** con cobros en curso, el sitio deja de seguirlos: su aviso recibe 404 y esos
+pedidos no pueden pasar a QR (señal `cobro_por_verificar`). Antes, espere el fin del día
+de vencimiento o revise en el panel de Libélula los pagos de esos pedidos.
 
 ## 6. Decisiones
 
@@ -333,7 +362,23 @@ tarjeta, la decisión 4 vuelve a Andrés.
 ## 8. Condiciones para conectar el cliente al flujo de compra
 
 Salen de las revisiones de código y de seguridad del 30/12/2026. El cliente puede
-fusionarse sin conectar; **no se conecta** hasta cerrar esta lista.
+fusionarse apagado; **no se enciende** en producción hasta cerrar esta lista.
+
+| # | Estado al 30/12/2026 |
+|---|---|
+| C1 | Hecha la comprobación de modo y huella. Falta la compra real mínima |
+| C2 | Hecho el registro con alerta de pagos sobrantes, tardíos o por otro monto. **Falta la conciliación diaria** y la decisión sobre guardar todos los intentos |
+| C3 | Hecha con el simulador. Faltan método, reintentos e IP reales |
+| C4 | Hecha: estado reutilizado 5 s, consultas unidas, pausa de 30 s tras tres fallas y plazo total de 25 s. Vale por instancia |
+| C5 | **Abierta.** Sin candado entre instancias: depende de cómo trate Libélula un identificador repetido (pregunta 6). Ya no falla si dos solicitudes confirman la misma orden |
+| C6 | Hecha |
+| C7 | Hecha sobre el código apagado; se repite con la llave, antes de encender |
+| C8 | Hecha. Falta confirmar el dominio real |
+
+Si Libélula no marca vencida una deuda de un día anterior, pedir tarjeta otra vez responde
+503 (`VENCIMIENTO_DUDOSO`): el cliente puede pasar a QR.
+
+Detalle de cada condición:
 
 | # | Severidad | Condición |
 |---|---|---|

@@ -7,5 +7,6 @@ import { autorizarOrden } from "@/lib/pedidos-api";
 export const GET = manejar(async (req: Request, ctx: RouteContext<"/api/pedidos/[ref]">) => {
   if (!limitar(req, "estado", 90, 60_000)) return error("Demasiadas solicitudes", 429);
   const ref = await autorizarOrden(req, ctx.params);
-  return json(resumenPublico(await consultarEstado(dependencias(), ref)));
+  const d = dependencias();
+  return json(resumenPublico(await consultarEstado(d, ref), d.tarjeta));
 });

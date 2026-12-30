@@ -197,20 +197,22 @@ describe("getStatus", () => {
     expect((await cliente().getStatus(INTENTO)).status).toBe("pending");
   });
 
-  it("no da por pagado un cobro por otro monto", async () => {
+  it("no da por pagado un cobro por otro monto: lo informa para revisión", async () => {
     falso.pagar(INTENTO);
     falso.deudas.get(INTENTO)!.valor_total = 1;
-    await expect(cliente().getStatus(INTENTO)).rejects.toMatchObject({ codigo: "MONTO_DISTINTO" });
+    expect(await cliente().getStatus(INTENTO)).toMatchObject({ status: "pending", inReview: true, amountBob: 1, requestedBob: 1183.2 });
   });
 
   it("no consulta un intento de otro ambiente", async () => {
     await expect(cliente({ ambiente: "production" }).getStatus(INTENTO)).rejects.toMatchObject({ codigo: "INTENTO_INVALIDO" });
   });
 
-  it("no da por pagado un cobro en otra moneda", async () => {
+  it("no da por pagado un cobro en otra moneda ni informa su monto como bolivianos", async () => {
     falso.pagar(INTENTO);
     falso.deudas.get(INTENTO)!.moneda = "USD";
-    await expect(cliente().getStatus(INTENTO)).rejects.toMatchObject({ codigo: "MONEDA_DISTINTA" });
+    const p = await cliente().getStatus(INTENTO);
+    expect(p).toMatchObject({ status: "pending", inReview: true, requestedBob: 1183.2 });
+    expect(p.amountBob).toBeUndefined();
   });
 
   it("rechaza la respuesta de otra deuda", async () => {

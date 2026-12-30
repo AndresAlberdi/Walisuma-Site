@@ -47,11 +47,8 @@ export function ocultarTokenDePedido(): () => void {
   const { pathname, search, hash } = window.location;
   const { token } = tokenDeUbicacion(hash, search);
   if (!token) return () => undefined;
-  try {
-    sessionStorage.setItem(claveToken(pathname), token);
-  } catch {
-    // Sin almacenamiento, el token vuelve a la dirección al terminar; solo se pierde si se recarga antes.
-  }
+  // Sin almacenamiento, el token vuelve a la dirección al terminar; solo se pierde si se recarga antes.
+  guardarToken(token);
   window.history.replaceState(null, "", pathname);
   return () => {
     if (window.location.pathname !== pathname || window.location.hash) return;
@@ -59,7 +56,16 @@ export function ocultarTokenDePedido(): () => void {
   };
 }
 
-/** Token guardado por `ocultarTokenDePedido` en esta pestaña, o cadena vacía. */
+/** Guarda el token en la pestaña, p. ej. antes de ir a la pasarela: la dirección de retorno no lo lleva. */
+export function guardarToken(token: string): void {
+  try {
+    sessionStorage.setItem(claveToken(window.location.pathname), token);
+  } catch {
+    // Navegador sin almacenamiento: al volver, la página pide abrir el enlace del pedido.
+  }
+}
+
+/** Token guardado en esta pestaña, o cadena vacía. */
 export function tokenGuardado(): string {
   try {
     return sessionStorage.getItem(claveToken(window.location.pathname)) ?? "";

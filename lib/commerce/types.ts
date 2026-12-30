@@ -183,6 +183,8 @@ export interface CommerceProvider {
   loadCatalog(): Promise<Catalog>;
   createOrder(input: CreateOrderInput): Promise<Order>;
   getOrder(ref: string): Promise<Order | null>;
+  /** Correo del comprador, que `getOrder` no trae. Solo lo necesita la pasarela de tarjeta. */
+  getCustomerEmail(ref: string): Promise<string | null>;
   attachPayment(ref: string, payment: PaymentRecord): Promise<void>;
   /** Idempotente: confirmar dos veces no duplica efectos. */
   markPaid(ref: string, payment: PagoConfirmado): Promise<Order>;
