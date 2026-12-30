@@ -8,6 +8,9 @@
 
 export const CABECERA_TOKEN_PEDIDO = "x-pedido-token";
 
+/** Forma de la referencia de un pedido. */
+export const REF_VALIDA = /^[A-Za-z0-9/_-]{3,40}$/;
+
 /** Ruta de la página de un pedido, con el token en el fragmento. */
 export function rutaPedido(ref: string, token: string): string {
   return `/pago/pedido/${encodeURIComponent(ref)}/#t=${encodeURIComponent(token)}`;

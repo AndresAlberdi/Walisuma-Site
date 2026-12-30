@@ -225,7 +225,7 @@ Caso: el cliente paga por QR, la orden se confirma, y luego llega un pago
 aprobado con tarjeta (o al revés, o un QR anterior pagado tarde).
 
 Los puntos 1 y 4 ya están en la base de pagos (`lib/checkout/servicio.ts`), salvo la
-alerta: hoy es un registro `ERROR` que nadie vigila todavía. Reglas:
+alerta: hoy es la señal `pago_revisar` (`lib/alertas.ts`), que nadie vigila todavía. Reglas:
 
 1. Todo pago `paid` verificado que no confirme la orden (no vigente u orden ya
    pagada) se registra como **pago sobrante** con nota en la `sale.order`
