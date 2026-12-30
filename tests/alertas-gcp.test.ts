@@ -239,6 +239,41 @@ describe("alertas-gcp.sh: alertas", () => {
     expect(correos()).toEqual(["dos@example.com", "uno@example.com"]);
   });
 
+  it("el correo de cobro por verificar explica cada motivo que emite el sitio, y que no prueba que haya dinero", () => {
+    bien(alertas());
+    const texto = politica("cobro-por-verificar").documentation.content;
+    const tipo = /cobro_por_verificar: ((?:"\w+"(?: \| )?)+);/.exec(readFileSync(path.join(RAIZ, "lib/alertas.ts"), "utf8"))![1];
+    const motivos = [...tipo.matchAll(/"(\w+)"/g)].map((m) => m[1]);
+    const explicados = [...texto.matchAll(/^- `(\w+)`:/gm)].map((m) => m[1]);
+    expect(motivos).toContain("proveedor_no_configurado");
+    expect(explicados.sort()).toEqual(motivos.sort());
+    expect(texto).toContain("No prueba que haya dinero");
+    // Un pago tardío figura «en revisión», o sigue «vencido» si el banco no respondió: no se cierra el caso.
+    expect(texto).toMatch(/En revisión: puede haber dinero.*no confirme ni devuelva antes/);
+    expect(texto).toMatch(/Vencida o pendiente: todavía no se sabe.*extracto del banco/);
+    // Las notas del cliente son texto libre: podría escribir ahí una transacción de otro pedido.
+    expect(texto).toMatch(/No use las que estén en «Notas del cliente»/);
+  });
+
+  it("actualiza el texto de una política que ya existe, sin crear otra ni cambiar sus destinatarios", () => {
+    bien(alertas());
+    const nueva = politica("cobro-por-verificar");
+    const vieja = { ...nueva, documentation: { content: "texto de la versión 1.0" } };
+    const enDisco = path.join(estado, `politica__${nueva.name.replaceAll("/", "_")}`);
+    writeFileSync(enDisco, JSON.stringify(vieja));
+
+    const simulada = bien(correr("alertas", [], { aplicar: false }));
+    expect(simulada.escrituras).toEqual([]);
+    expect(simulada.stdout).toContain(`[simulación] gcloud monitoring policies update ${nueva.name} `);
+    expect(simulada.stdout).not.toContain("policies create");
+    expect(politica("cobro-por-verificar")).toEqual(vieja);
+
+    const real = bien(correr("alertas"));
+    expect(real.llamadas.filter((l) => l.includes("policies create"))).toEqual([]);
+    expect(guardados("politica")).toHaveLength(4);
+    expect(politica("cobro-por-verificar")).toEqual(nueva);
+  });
+
   it("con otra lista, agrega y retira destinatarios hasta que coincida", () => {
     bien(alertas());
     bien(alertas("UNO@example.com\ntres@example.com\n"));
