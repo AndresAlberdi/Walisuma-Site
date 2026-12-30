@@ -18,6 +18,6 @@ export const POST = manejar(async (req: Request) => {
   return json({
     quote: cotizar(catalogo, items, envio),
     shippingMethods: c.SHIPPING_METHODS,
-    rate: { usdToBob: tasa.usdToBob, source: tasa.source },
+    rate: { usdToBob: tasa.usdToBob, source: tasa.source, effectiveDate: tasa.effectiveDate, stale: tasa.stale },
   });
 });

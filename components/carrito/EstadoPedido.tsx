@@ -2,10 +2,11 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { QrParaCliente } from "@/lib/checkout/servicio";
-import { formatoBob, formatoUsd } from "@/lib/currency";
+import { fechaCorta, formatoBob, formatoUsd } from "@/lib/currency";
+import { CABECERA_TOKEN_PEDIDO, tokenDeUbicacion, vencimientoDeToken } from "@/lib/pedido-token";
 import { claveQr } from "./FormularioPago";
 
 interface Resumen {
@@ -29,22 +30,35 @@ function leerQr(ref: string): QrParaCliente | null {
 export function EstadoPedido() {
   const { ref: refCodificada } = useParams<{ ref: string }>();
   const ref = decodeURIComponent(refCodificada);
-  const token = useSearchParams().get("t") ?? "";
-  const consulta = `?t=${encodeURIComponent(token)}`;
+  // El token viaja en el fragmento (#t=), que solo existe en el navegador. Se lee en un efecto y
+  // no al dibujar: tras router.push, el App Router escribe la URL nueva después del primer dibujo.
+  const token = useRef("");
   const [resumen, setResumen] = useState<Resumen | null>(null);
   // El QR emitido viaja en sessionStorage; solo se muestra tras la primera consulta (sin desajuste de hidratación).
   const [qr, setQr] = useState<QrParaCliente | null>(() => (typeof window === "undefined" ? null : leerQr(ref)));
   const [error, setError] = useState<string | null>(null);
+  const [venceEnlace, setVenceEnlace] = useState<Date | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [ahora, setAhora] = useState(() => Date.now());
 
+  // Debe declararse antes del efecto de sondeo: los efectos corren en orden de declaración.
+  useEffect(() => {
+    const { token: t, legado } = tokenDeUbicacion(window.location.hash, window.location.search);
+    token.current = t;
+    // Un enlace anterior con ?t=: se pasa al fragmento para que no vuelva a viajar al servidor.
+    if (legado) window.history.replaceState(null, "", `${window.location.pathname}#t=${encodeURIComponent(t)}`);
+  }, []);
+
+  const cabeceras = useCallback((): HeadersInit => (token.current ? { [CABECERA_TOKEN_PEDIDO]: token.current } : {}), []);
+
   const consultar = useCallback(async () => {
-    const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/${consulta}`, { cache: "no-store" });
+    const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/`, { cache: "no-store", headers: cabeceras() });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error ?? "No se pudo consultar el pedido");
     setResumen(j);
+    setVenceEnlace(vencimientoDeToken(token.current));
     return j as Resumen;
-  }, [ref, consulta]);
+  }, [ref, cabeceras]);
 
   useEffect(() => {
     let activo = true;
@@ -70,7 +84,7 @@ export function EstadoPedido() {
     setOcupado(true);
     setError(null);
     try {
-      const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/${ruta}/${consulta}`, { method: "POST" });
+      const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/${ruta}/`, { method: "POST", headers: cabeceras() });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Operación no disponible");
       if (ruta === "qr") {
@@ -121,7 +135,7 @@ export function EstadoPedido() {
                   <Image src={qr.image} alt={`Código QR para pagar ${formatoBob(qr.amountBob)}`} width={280} height={280} unoptimized />
                 </div>
                 <p className="mt-5 text-[26px] text-tinta">{formatoBob(qr.amountBob)}</p>
-                <p className="text-[12px]">Tipo de cambio aplicado: Bs {qr.rate.toFixed(2)} por USD</p>
+                <p className="text-[12px]">Tipo de cambio aplicado: Bs {qr.rate.toFixed(2)} por USD{qr.rateDate ? ` (oficial del BCB vigente al ${fechaCorta(qr.rateDate)})` : ""}</p>
                 <p className="mt-2 text-[13px]" aria-live="polite">
                   Vence en {Math.floor(restante / 60000)}:{String(Math.floor((restante % 60000) / 1000)).padStart(2, "0")}
                 </p>
@@ -162,7 +176,10 @@ export function EstadoPedido() {
           <span className="text-tinta">Total</span>
           <span className="text-cafe">{resumen.currency === "USD" ? formatoUsd(resumen.total) : formatoBob(resumen.total)}</span>
         </p>
-        <p className="mt-4 text-[12px]">Guarde este enlace para consultar el estado de su pedido.</p>
+        <p className="mt-4 text-[12px]">
+          Guarde este enlace para consultar el estado de su pedido
+          {venceEnlace ? ` hasta el ${venceEnlace.toLocaleDateString("es-BO", { day: "numeric", month: "long", year: "numeric" })}` : ""}.
+        </p>
       </aside>
     </div>
   );

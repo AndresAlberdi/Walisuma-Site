@@ -62,7 +62,7 @@ export function VistaCarrito() {
         {error && <p role="alert" className="mt-4 text-terracota">{error}</p>}
         <dl className="mt-5 space-y-2 text-[14px]">
           <div className="flex justify-between"><dt>Subtotal</dt><dd className="text-tinta">{datos ? formatoUsd(datos.quote.subtotal) : "…"}</dd></div>
-          {datos && (
+          {datos && !datos.rate.stale && (
             <div className="flex justify-between text-[13px]"><dt>Aprox. en bolivianos</dt><dd>{formatoBob(usdABob(datos.quote.subtotal, datos.rate.usdToBob))}</dd></div>
           )}
         </dl>
