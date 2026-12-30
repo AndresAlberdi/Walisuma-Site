@@ -186,6 +186,53 @@ describe("OdooCommerceProvider", () => {
     expect(bd["crm.lead"][0]).toMatchObject({ name: "Web: Quiero vender", contact_name: "Productor" });
   });
 
+  describe("contacto del comprador", () => {
+    const comprar = async (email: string, contactos: { id: number; name: string; email: string | false }[]) => {
+      const { c, bd } = cliente("json2");
+      bd["res.partner"] = contactos;
+      const p = new OdooCommerceProvider(config(), c);
+      const orden = await p.createOrder({
+        quote: { lines: [], issues: [], subtotal: 0, shipping: null, total: 0 },
+        customer: { name: "Compradora", email, phone: "+591 70000000" },
+      });
+      const [socio] = bd["sale.order"][0].partner_id as [number, string];
+      return { socio, contactos: bd["res.partner"], correo: await p.getCustomerEmail(orden.ref) };
+    };
+
+    it.each(["ana_perez@ejemplo.bo", "____@ejemplo.bo", "%@ejemplo.bo"])("%s no trae el contacto de otra persona", async (email) => {
+      const r = await comprar(email, [
+        { id: 60, name: "Ajena", email: "anaxperez@ejemplo.bo" },
+        { id: 61, name: "Otra", email: "luis@ejemplo.bo" },
+      ]);
+      expect([60, 61]).not.toContain(r.socio);
+      expect(r.contactos).toHaveLength(3);
+      expect(r.correo).toBe(email);
+    });
+
+    it("encuentra el correo exacto con «_», sin distinguir mayúsculas y aunque un parecido esté antes", async () => {
+      const r = await comprar("ANA_Perez@Ejemplo.bo", [
+        { id: 60, name: "Ajena", email: "anaxperez@ejemplo.bo" },
+        { id: 61, name: "Ana", email: "Ana_Perez@ejemplo.BO" },
+      ]);
+      expect(r.socio).toBe(61);
+      expect(r.contactos).toHaveLength(2);
+    });
+
+    it("con dos contactos del mismo correo elige siempre el más antiguo", async () => {
+      const dos = [
+        { id: 72, name: "Repetida", email: "ana@ejemplo.bo" },
+        { id: 71, name: "Primera", email: "ana@ejemplo.bo" },
+      ];
+      expect((await comprar("ana@ejemplo.bo", dos)).socio).toBe(71);
+      expect((await comprar("ana@ejemplo.bo", [...dos].reverse())).socio).toBe(71);
+    });
+
+    it("si el contacto guarda varios correos, a la pasarela solo va el del comprador", async () => {
+      const r = await comprar("ana@ejemplo.bo", [{ id: 60, name: "Ana", email: '"Ana" <Ana@ejemplo.bo>, luis@ejemplo.bo' }]);
+      expect(r).toMatchObject({ socio: 60, correo: "ana@ejemplo.bo" });
+    });
+  });
+
   it("obtiene la tasa desde Odoo o fija según configuración, y lee imágenes", async () => {
     const bd = bdEjemplo();
     bd["product.template"][0].image_1024 = Buffer.from("imagen").toString("base64");

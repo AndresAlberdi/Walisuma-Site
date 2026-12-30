@@ -199,9 +199,14 @@ export class OdooCommerceProvider implements CommerceProvider {
     return { usdToBob: (bob?.rate ?? 1) / (usd?.rate ?? 1), fecha: fechas[0] };
   }
 
+  /**
+   * Busca por igualdad en `email_normalized`, que Odoo guarda en minúsculas. No use `=ilike` con lo que
+   * escribe el comprador: «_» y «%» son comodines y traerían el contacto de otra persona.
+   */
   private async socio(input: CreateOrderInput["customer"]): Promise<number> {
-    const [existente] = await this.odoo.searchRead<{ id: number }>("res.partner", [["email", "=ilike", input.email]], {
+    const [existente] = await this.odoo.searchRead<{ id: number }>("res.partner", [["email_normalized", "=", input.email.toLowerCase()]], {
       fields: ["id"],
+      order: "id asc",
       limit: 1,
     });
     if (existente) return existente.id;
@@ -268,8 +273,8 @@ export class OdooCommerceProvider implements CommerceProvider {
   async getCustomerEmail(ref: string): Promise<string | null> {
     const [o] = await this.odoo.searchRead<Pick<OrdenOdoo, "partner_id">>("sale.order", [["name", "=", ref], ["origin", "=", ORIGEN]], { fields: ["partner_id"], limit: 1 });
     if (!o || !Array.isArray(o.partner_id)) return null;
-    const [p] = await this.odoo.read<{ email: string | false }>("res.partner", [o.partner_id[0]], ["email"]);
-    return p?.email || null;
+    const [p] = await this.odoo.read<{ email_normalized: string | false }>("res.partner", [o.partner_id[0]], ["email_normalized"]);
+    return p?.email_normalized || null;
   }
 
   private async idOrden(ref: string): Promise<{ id: number; state: string }> {

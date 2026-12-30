@@ -150,7 +150,7 @@ En la nube: `infra/gcp/bootstrap-gcp.sh --project <id> --ambiente <amb> --con-od
 
 | Evento | Modelo | Datos |
 |---|---|---|
-| Compra | `res.partner` | Busca por correo (sin distinguir mayúsculas); si no existe, lo crea con nombre, correo, teléfono y dirección |
+| Compra | `res.partner` | Busca el correo exacto en `email_normalized` (sin distinguir mayúsculas); si hay varios contactos usa el más antiguo, y si no existe, lo crea con nombre, correo, teléfono y dirección |
 | Compra | `sale.order` (borrador) | Lista «Web USD», líneas por variante (Odoo aplica el precio de la lista), línea de envío, `origin = walisuma.bo` y nota con entrega, dirección y notas del cliente. La referencia que ve el cliente es el número del pedido de Odoo (p. ej. `S00012`) |
 | QR emitido | `sale.order` | `reference = <proveedor>:<transacción>` y nota con monto en BOB y tasa |
 | Pago confirmado | `sale.order` | `action_confirm` + nota con monto cobrado y fecha (idempotente) |
@@ -188,7 +188,7 @@ El Odoo de Walisuma aún no está desplegado (29/12/2026): todo lo anterior est�
 | 1 | Versión, edición y protocolo | *Ajustes → Acerca de*; `json2` con 19 o superior | El cliente usa un transporte que no existe |
 | 2 | Moneda de la compañía BOB, USD activa, lista «Web USD» en USD | §2.2 | Precios convertidos dos veces o sin precio |
 | 3 | Permisos del usuario `web@`: lectura de `res.currency`, `res.currency.rate`, productos, listas de precios y stock; creación de `res.partner`, `sale.order`, `crm.lead`; `action_confirm` y `message_post` en `sale.order`; lectura de `res.partner` (el correo, para la tarjeta); lectura de `mail.message` de esas órdenes (también la usa la tarea diaria), y que la nota conserve las marcas `[pago:…]` y `[revisar:…]` | Simulación con `npm run cargar:odoo` (solo lee) y una compra de prueba en staging | `AccessError` en la compra o en la tasa; notas «REVISAR» repetidas. Odoo puede omitir en silencio las notas de órdenes que `web@` no ve: la tarea diaria diría «cero pagos». Antes de activarla, cree una nota `[revisar:` en una orden asignada a otro vendedor y confirme que sale `/fail` |
-| 4 | Campos que lee el sitio (`lst_price`, `qty_available`, `public_categ_ids`, `is_published`, `product_template_image_ids`, `inverse_company_rate`) | Consulta `fields_get` con el usuario `web@` | Catálogo vacío o incompleto |
+| 4 | Campos que lee el sitio (`lst_price`, `qty_available`, `public_categ_ids`, `is_published`, `product_template_image_ids`, `inverse_company_rate`, `email_normalized` de `res.partner`) | Consulta `fields_get` con el usuario `web@` | Catálogo vacío o incompleto; sin `email_normalized`, ninguna compra se registra |
 | 5 | Carga del catálogo | `npm run cargar:odoo` (simulación) y revisión de advertencias; `--aplicar` solo con autorización | Duplicados o variantes archivadas |
 | 6 | Pedido: total de Odoo igual a la cotización web (impuestos incluidos o no) | Compra de prueba; el registro avisa si difieren | Se cobra un monto distinto del mostrado |
 | 7 | Stock e imágenes | `ODOO_TRACK_STOCK=true`, `ODOO_EXTRA_IMAGES=true` y revisión visual de la tienda | Se venden productos agotados o faltan fotos |

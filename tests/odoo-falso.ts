@@ -17,6 +17,21 @@ export interface Llamada {
 
 const valorCampo = (v: unknown) => (Array.isArray(v) && v.length === 2 && typeof v[0] === "number" ? v[0] : v);
 
+/** Como Odoo: en `like` y `=ilike`, «_» es cualquier carácter y «%» cualquier texto; «\» los escapa. */
+function patronLike(valor: string): string {
+  return valor.replace(/\\([\s\S])|[\s\S]/g, (c, escapado?: string) => {
+    if (!escapado && c === "%") return "[\\s\\S]*";
+    if (!escapado && c === "_") return "[\\s\\S]";
+    return (escapado ?? c).replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
+  });
+}
+
+/** Como el campo calculado `email_normalized` de Odoo 19: el primer correo del texto, en minúsculas. */
+const correoNormalizado = (v: unknown) => String(v || "").match(/[^\s<>,;"]+@[^\s<>,;"]+/)?.[0].toLowerCase() ?? false;
+
+const leerCampo = (modelo: string, r: Registro, campo: string) =>
+  modelo === "res.partner" && campo === "email_normalized" ? correoNormalizado(r.email) : r[campo];
+
 function ancestros(bd: Bd, modelo: string, id: number): number[] {
   const res: number[] = [];
   let actual = bd[modelo]?.find((r) => r.id === id);
@@ -31,7 +46,7 @@ function ancestros(bd: Bd, modelo: string, id: number): number[] {
 function cumple(bd: Bd, modelo: string, r: Registro, dominio: unknown[]): boolean {
   return dominio.every((cond) => {
     const [campo, op, valor] = cond as [string, string, unknown];
-    const v = campo === "id" ? r.id : valorCampo(r[campo]);
+    const v = campo === "id" ? r.id : valorCampo(leerCampo(modelo, r, campo));
     switch (op) {
       case "=":
         return v === valor;
@@ -44,9 +59,9 @@ function cumple(bd: Bd, modelo: string, r: Registro, dominio: unknown[]): boolea
       case ">=":
         return v !== false && v != null && (v as string | number) >= (valor as string | number);
       case "like":
-        return String(v ?? "").includes(String(valor));
+        return new RegExp(patronLike(String(valor))).test(String(v || ""));
       case "=ilike":
-        return String(v).toLowerCase() === String(valor).toLowerCase();
+        return new RegExp(`^${patronLike(String(valor))}$`, "i").test(String(v || ""));
       case "child_of": {
         const mod = campo === "id" ? modelo : campo === "categ_id" ? "product.category" : "product.public.category";
         const ids = Array.isArray(v) ? v : [v];
@@ -66,7 +81,7 @@ export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, meth
     if (opciones.fallar?.(model, method)) throw Object.assign(new Error("Acceso denegado"), { odooName: "odoo.exceptions.AccessError" });
     const tabla = (bd[model] ??= []);
     const proyectar = (r: Registro, campos?: string[]) =>
-      campos ? Object.fromEntries([["id", r.id], ...campos.map((c) => [c, r[c] ?? false])]) : r;
+      campos ? Object.fromEntries([["id", r.id], ...campos.map((c) => [c, leerCampo(model, r, c) ?? false])]) : r;
     switch (method) {
       case "search_read": {
         let res = tabla.filter((r) => cumple(bd, model, r, (kw.domain as unknown[]) ?? []));
