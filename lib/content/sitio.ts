@@ -331,7 +331,7 @@ export const PRIVACIDAD = {
       titulo: "Con quién compartimos sus datos",
       parrafos: [
         "Solo con quienes nos ayudan a prestar el servicio y en la medida necesaria: nuestro sistema de gestión de ventas, el proveedor del canal de WhatsApp (NovuChat), las entidades que procesan los pagos, los proveedores de infraestructura en la nube que alojan el sitio y la empresa de transporte que entrega su pedido.",
-        "Las entidades de pago (el banco, la pasarela de tarjetas y su intermediario tecnológico) reciben la referencia y el monto del pedido y, cuando la pasarela lo exige, su nombre y correo electrónico. El banco nos informa el nombre de quien realizó el pago.",
+        "Las entidades de pago (el banco, la pasarela de tarjetas y su intermediario tecnológico) reciben la referencia y el monto del pedido y, cuando la pasarela lo exige, su nombre y correo electrónico. El banco, además, conoce los datos de quien paga desde su propia cuenta bancaria.",
         "Este sitio no recibe ni almacena los datos de su tarjeta ni de su cuenta bancaria: el pago se hace en el entorno de la entidad de pago.",
         "También podemos entregar datos a una autoridad competente cuando la ley lo exija.",
       ],
