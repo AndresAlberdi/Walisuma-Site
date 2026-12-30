@@ -52,7 +52,7 @@ async function Contenido({ params }: { params: PageProps<"/product/[slug]">["par
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <Migas items={[{ href: "/tienda/", etiqueta: "Tienda" }, ...(cat ? [{ href: `/product-category/${cat.slug}/`, etiqueta: cat.name }] : []), { etiqueta: p.name }]} />
       <div className="mt-8">
-        <FichaProducto p={p} tasa={tasa?.usdToBob ?? null} />
+        <FichaProducto p={p} tasa={tasa && !tasa.stale ? tasa.usdToBob : null} />
       </div>
       <BotonWhatsapp producto mensaje={mensajeProducto(p.name, p.slug)} />
       {relacionados.length > 0 && (

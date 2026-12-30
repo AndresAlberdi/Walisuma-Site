@@ -7,7 +7,7 @@ import type { ItemCarrito } from "./useCarrito";
 export interface RespuestaCotizacion {
   quote: Quote;
   shippingMethods: { id: string; label: string; priceUsd: number }[];
-  rate: { usdToBob: number; source: string };
+  rate: { usdToBob: number; source: string; effectiveDate: string | null; stale: boolean };
 }
 
 /** Cotización autoritativa del servidor para los ítems del carrito. */
