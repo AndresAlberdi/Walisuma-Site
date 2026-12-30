@@ -408,7 +408,7 @@ describe("configuración del proveedor", () => {
     expect(construirConfig({ ...completo, APP_ENV: "local", MANEJOQR_API_URL: "http://localhost:8080" }).PAYMENT_PROVIDER).toBe("manejoqr");
     // En producción la tasa debe venir de Odoo (la fija está prohibida): se completa con datos ficticios.
     const odoo = { COMMERCE_PROVIDER: "odoo", ODOO_URL: "https://odoo.ejemplo.bo", ODOO_DB: "ficticia", ODOO_API_KEY: secreto };
-    const c = construirConfig({ ...completo, ...odoo, APP_ENV: "production", MANEJOQR_API_URL: "https://mqs.ejemplo.bo" });
+    const c = construirConfig({ ...completo, ...odoo, APP_ENV: "production", TURNSTILE_DISABLED_IN_PRODUCTION: "true", MANEJOQR_API_URL: "https://mqs.ejemplo.bo" });
     expect(c.PAYMENT_PROVIDER).toBe("manejoqr");
     expect(c.MANEJOQR_TIMEOUT_MS).toBe(10000);
     expect(c.MANEJOQR_MAX_QR_POR_HORA).toBe(40);

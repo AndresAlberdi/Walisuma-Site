@@ -55,12 +55,12 @@ describe("configuración", () => {
     expect(() => construirConfig({ APP_ENV: "production", ORDER_TOKEN_SECRET: secreto })).toThrow(/simulado/);
     const odoo = { COMMERCE_PROVIDER: "odoo", ODOO_URL: "https://e.com", ODOO_DB: "d", ODOO_API_KEY: "k".repeat(40) };
     expect(
-      construirConfig({ APP_ENV: "production", ORDER_TOKEN_SECRET: secreto, PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: "true", ...odoo }).APP_ENV,
+      construirConfig({ APP_ENV: "production", ORDER_TOKEN_SECRET: secreto, PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: "true", TURNSTILE_DISABLED_IN_PRODUCTION: "true", ...odoo }).APP_ENV,
     ).toBe("production");
   });
 
   it("prohíbe la tasa fija en producción y valida la antigüedad máxima de la tasa", () => {
-    const prod = { APP_ENV: "production", ORDER_TOKEN_SECRET: secreto, PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: "true" };
+    const prod = { APP_ENV: "production", ORDER_TOKEN_SECRET: secreto, PAYMENTS_ALLOW_MOCK_IN_PRODUCTION: "true", TURNSTILE_DISABLED_IN_PRODUCTION: "true" };
     const odoo = { COMMERCE_PROVIDER: "odoo", ODOO_URL: "https://e.com", ODOO_DB: "d", ODOO_API_KEY: "k".repeat(40) };
     expect(() => construirConfig(prod)).toThrow(/tasa fija está prohibida/);
     expect(() => construirConfig({ ...prod, ...odoo, EXCHANGE_RATE_SOURCE: "fixed" })).toThrow(/EXCHANGE_RATE_SOURCE/);

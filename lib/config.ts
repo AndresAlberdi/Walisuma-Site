@@ -68,6 +68,12 @@ const esquema = z
     REVALIDATE_SECRET: z.string().min(32).optional(),
     /** Proxies propios delante de Cloud Run (Firebase Hosting, balanceador) para el límite por IP. */
     TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(3).default(0),
+    /** Cloudflare Turnstile (anti-bot en el pago): las dos claves o ninguna. */
+    TURNSTILE_SITE_KEY: z.string().regex(/^[\w-]{10,100}$/).optional(),
+    TURNSTILE_SECRET_KEY: z.string().regex(/^[\w-]{20,200}$/).optional(),
+    /** Salida de emergencia: vender en producción sin anti-bot, p. ej. si Cloudflare está caído.
+     * Hay que retirar también las dos claves: si siguen cargadas, el anti-bot se sigue exigiendo. */
+    TURNSTILE_DISABLED_IN_PRODUCTION: booleano,
     SHIPPING_METHODS: z
       .string()
       .optional()
@@ -89,6 +95,20 @@ const esquema = z
       if (c.ODOO_PROTOCOL === "jsonrpc" && !c.ODOO_LOGIN) {
         ctx.addIssue({ code: "custom", path: ["ODOO_LOGIN"], message: "ODOO_LOGIN es obligatorio con ODOO_PROTOCOL=jsonrpc" });
       }
+    }
+    if (Boolean(c.TURNSTILE_SITE_KEY) !== Boolean(c.TURNSTILE_SECRET_KEY)) {
+      ctx.addIssue({ code: "custom", path: ["TURNSTILE_SECRET_KEY"], message: "TURNSTILE_SITE_KEY y TURNSTILE_SECRET_KEY van juntas" });
+    }
+    if (c.APP_ENV === "production" && !c.TURNSTILE_SECRET_KEY && !c.TURNSTILE_DISABLED_IN_PRODUCTION) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["TURNSTILE_SECRET_KEY"],
+        message: "El anti-bot es obligatorio en producción (TURNSTILE_DISABLED_IN_PRODUCTION=true solo en una emergencia)",
+      });
+    }
+    // Las claves públicas de prueba de Cloudflare aprueban a cualquiera.
+    if (c.APP_ENV === "production" && [c.TURNSTILE_SITE_KEY, c.TURNSTILE_SECRET_KEY].some((k) => k && /^[123]x0{10,}/.test(k))) {
+      ctx.addIssue({ code: "custom", path: ["TURNSTILE_SECRET_KEY"], message: "Las claves de prueba de Turnstile están prohibidas en producción" });
     }
     if (c.PAYMENT_PROVIDER === "manejoqr") {
       for (const k of ["MANEJOQR_API_URL", "MANEJOQR_API_TOKEN", "PAYMENT_WEBHOOK_SECRET"] as const) {
