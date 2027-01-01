@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -7,6 +8,8 @@ import { Slider } from "@/components/Slider";
 import { obtenerCatalogo } from "@/lib/commerce";
 import { categoriasRaiz } from "@/lib/commerce/catalog";
 import { CONTACTO, INICIO, SLIDES } from "@/lib/content/sitio";
+
+export const metadata: Metadata = { alternates: { canonical: "/" } };
 
 async function CarruselCategorias() {
   const categorias = categoriasRaiz(await obtenerCatalogo());

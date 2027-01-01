@@ -109,7 +109,7 @@ El catálogo nunca se incrusta en la compilación (`connection()` lo difiere a l
 | Proxy de imágenes | Lista blanca de modelos y campos, detección de tipo real, rechaza SVG |
 | Errores | Mensajes genéricos al cliente; detalle solo en registros (sin datos personales ni claves) |
 | Contenedor | Distroless Debian 13, usuario `nonroot`, sin shell; Trivy sin hallazgos HIGH/CRITICAL al 2026-12-15 |
-| Indexación | `robots.txt` solo permite indexar con `APP_ENV=production` |
+| Indexación | Solo se indexa con `APP_ENV=production`: fuera de producción, `proxy.ts` envía `X-Robots-Tag: noindex`. `robots.txt` no bloquea las páginas con `noindex`, para que el rastreador pueda leerlo |
 
 La CSP admite `'unsafe-inline'` en scripts porque el prerenderizado parcial inserta scripts de hidratación en línea; usar *nonces* obligaría a renderizar todo por solicitud. Se compensa con `default-src 'self'` y un único origen externo, el de Turnstile. Ese origen va en todas las páginas: al navegar desde el carrito sin recargar rige la CSP de la primera página abierta, y con la excepción solo en `/pago/` el anti-bot no cargaría.
 
