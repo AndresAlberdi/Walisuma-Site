@@ -24,8 +24,10 @@ import type { EstadoPago, EventoPago, QrEmitido, QrPaymentProvider, SolicitudQr 
 export const CABECERA_FIRMA_MQS = "x-mqs-firma";
 /** Antigüedad máxima aceptada del aviso, en segundos (igual que `verificarFirma` de ManejoQRSimple). */
 export const TOLERANCIA_FIRMA_S = 300;
-/** Espera máxima al repetir una consulta: quien avisa un pago corta a los 10 segundos. */
-const REPETICION_MS = 3_000;
+/** Espera máxima de una consulta adicional: no debe agotar los 10 segundos de quien avisa un pago ni la paciencia del comprador. */
+const CONSULTA_BREVE_MS = 3_000;
+/** Un QR al que le queda menos que esto no se vuelve a entregar: vencería mientras lo pagan. */
+const VIGENCIA_MINIMA_MS = 5 * 60_000;
 
 export interface OpcionesManejoQr {
   /** URL base del servicio, p. ej. `https://cobros.ejemplo.bo` (sin `/api/v1`). */
@@ -193,12 +195,14 @@ export class ManejoQrProvider implements QrPaymentProvider {
   readonly id = "manejoqr";
   private readonly base: string;
   private readonly timeoutMs: number;
+  private readonly plazoBreve: number;
   private readonly fetcher: typeof fetch;
   private readonly reloj: () => number;
 
   constructor(private readonly o: OpcionesManejoQr) {
     this.base = `${o.baseUrl.replace(/\/+$/, "")}/api/v1`;
     this.timeoutMs = o.timeoutMs ?? 10_000;
+    this.plazoBreve = Math.min(this.timeoutMs, CONSULTA_BREVE_MS);
     this.fetcher = o.fetch ?? fetch;
     this.reloj = o.reloj ?? Date.now;
   }
@@ -245,7 +249,7 @@ export class ManejoQrProvider implements QrPaymentProvider {
 
   async createQr(s: SolicitudQr): Promise<QrEmitido> {
     // Contra el agotamiento del cupo por hora de ManejoQRSimple (60 por consumidor).
-    if (!permitir("manejoqr:emisiones", this.o.maxEmisionesPorHora ?? 40, 3_600_000, this.reloj())) {
+    if (!permitir("manejoqr:emisiones", this.o.maxEmisionesPorHora ?? 40, 3_600_000, this.reloj(), "emisiones")) {
       registrar("WARNING", "Tope local de emisiones por hora alcanzado", {});
       throw new ErrorManejoQr(NO_DISPONIBLE, 503, "TOPE_LOCAL");
     }
@@ -293,6 +297,14 @@ export class ManejoQrProvider implements QrPaymentProvider {
     }
   }
 
+  async recuperarQr(transactionId: string, amountBob: number): Promise<QrEmitido | null> {
+    const c = await this.leerCobro(transactionId, this.plazoBreve);
+    if (c.estado !== "QR_ACTIVO" || !c.qr || centavosDesdeDecimal(c.monto) !== Math.round(amountBob * 100)) return null;
+    // Una fecha ilegible da NaN y tampoco pasa.
+    if (!(Date.parse(c.qr.venceEn) - this.reloj() >= VIGENCIA_MINIMA_MS)) return null;
+    return { transactionId: c.id, qrPayload: "", qrImage: `data:image/png;base64,${await this.imagen(c.id, this.plazoBreve)}`, expiresAt: c.qr.venceEn };
+  }
+
   private async crear(cuerpo: Record<string, unknown>): Promise<{ c: Cobro; imagen: string | null | undefined }> {
     const { datos } = await this.llamar("POST", "/cobros", cuerpo);
     const r = respuestaCrear.safeParse(datos);
@@ -300,8 +312,8 @@ export class ManejoQrProvider implements QrPaymentProvider {
     return { c: r.data.cobro, imagen: r.data.imagenQrBase64 };
   }
 
-  private async imagen(id: string): Promise<string> {
-    const { datos } = await this.llamar("GET", `/cobros/${encodeURIComponent(id)}/qr`);
+  private async imagen(id: string, timeoutMs?: number): Promise<string> {
+    const { datos } = await this.llamar("GET", `/cobros/${encodeURIComponent(id)}/qr`, undefined, timeoutMs);
     const r = respuestaImagen.safeParse(datos);
     if (!r.success) throw this.respuestaInvalida("imagen del QR");
     return r.data.imagenQrBase64;
@@ -313,7 +325,7 @@ export class ManejoQrProvider implements QrPaymentProvider {
    */
   private async cobro(transactionId: string): Promise<Cobro> {
     const c = await this.leerCobro(transactionId);
-    return c.estado === "CONFIRMADO" && !c.pago ? this.leerCobro(transactionId, Math.min(this.timeoutMs, REPETICION_MS)) : c;
+    return c.estado === "CONFIRMADO" && !c.pago ? this.leerCobro(transactionId, this.plazoBreve) : c;
   }
 
   private async leerCobro(transactionId: string, timeoutMs?: number): Promise<Cobro> {

@@ -52,7 +52,7 @@ export async function exigirAntiBot(req: Request, accion: AccionAntiBot): Promis
   // podrían pasar ambas. Se anota (solo su huella) antes de consultar. Las claves de prueba
   // entregan siempre el mismo token.
   const huella = createHash("sha256").update(token).digest("base64url");
-  if (!esClaveDePrueba(secreto) && !permitir(`turnstile:${huella}`, 1, VIDA_TOKEN_MS)) throw new ErrorNegocio(RECHAZO, 403);
+  if (!esClaveDePrueba(secreto) && !permitir(`turnstile:${huella}`, 1, VIDA_TOKEN_MS, Date.now(), "tokens")) throw new ErrorNegocio(RECHAZO, 403);
 
   const r = await consultar(secreto, token);
   const codigos = r?.["error-codes"] ?? [];

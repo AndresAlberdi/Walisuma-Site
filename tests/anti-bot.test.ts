@@ -71,7 +71,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllEnvs();
-  (globalThis as unknown as { __walisumaLimites?: Map<string, unknown> }).__walisumaLimites?.clear();
+  const memorias = globalThis as unknown as Record<"__walisumaLimites" | "__walisumaTokens", Map<string, unknown> | undefined>;
+  memorias.__walisumaLimites?.clear();
+  memorias.__walisumaTokens?.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   for (const f of [iniciarCheckout, emitirQr, cloudflare]) f.mockReset();
