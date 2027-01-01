@@ -2,7 +2,7 @@
 # ==============================================================================
 # deploy.sh v2 — Despliegue manual gobernado por el estándar DevSecOps
 # ==============================================================================
-# Versión: 2.9 | Fecha: 2026-12-30
+# Versión: 2.10 | Fecha: 2026-12-30
 # Documentos relacionados: 00-gobernanza/01-politica-cicd-devsecops.md,
 #   00-gobernanza/02-flujo-git-y-versionado.md, 01-seguridad/05-checklist-pase-a-produccion.md,
 #   02-pipelines/README.md, 03-scripts/security-local.sh
@@ -60,7 +60,7 @@ set -Eeuo pipefail
 # ------------------------------------------------------------------------------
 # Constantes y estado global
 # ------------------------------------------------------------------------------
-readonly SCRIPT_VERSION="2.9"
+readonly SCRIPT_VERSION="2.10"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly MANIFIESTO=".devsecops.yml"
@@ -69,7 +69,7 @@ readonly TOTAL_FASES=7
 # Versión exacta de firebase-tools (fijada para evitar regresiones, p. ej. la de
 # 15.22.2, jun-2026). Debe coincidir con .github/herramientas-node/firebase-tools.json,
 # desde cuyo lockfile se instala (02-pipelines/README.md §8.2).
-FIREBASE_TOOLS_VERSION="${FIREBASE_TOOLS_VERSION:-15.28.1}"
+FIREBASE_TOOLS_VERSION="${FIREBASE_TOOLS_VERSION:-16.0.1}"
 FIREBASE_BIN="" # la fija preparar_firebase_tools
 # Health check unificado del estándar: HEALTH_PATH (/health), 10 intentos,
 # 15 segundos entre intentos (mismos valores que post-despliegue en CI).
@@ -768,6 +768,17 @@ raiz_repo() {
   git rev-parse --show-toplevel 2>/dev/null || pwd
 }
 
+# firebase-tools 16 declara Node 22 como mínimo.
+verificar_node_firebase() {
+  local version mayor
+  version="$(node --version 2>/dev/null || true)"
+  mayor="${version#v}"
+  mayor="${mayor%%.*}"
+  if [[ ! "$mayor" =~ ^[0-9]+$ ]] || (( mayor < 22 )); then
+    die 3 "firebase-tools ${FIREBASE_TOOLS_VERSION} exige Node 22 o posterior y se encontró «${version:-ninguno}»."
+  fi
+}
+
 # Criterio único de la verificación previa y de preparar_firebase_tools: con la carpeta
 # .github/herramientas-node/ hacen falta sus dos archivos, la versión esperada y npm;
 # sin ella, un firebase en el PATH.
@@ -777,6 +788,8 @@ verificar_firebase_tools() {
   if [[ ! -d "$fuente" ]]; then
     command -v firebase >/dev/null 2>&1 \
       || die 3 "Falta firebase-tools: copie .github/herramientas-node/ del estándar (bootstrap-repo.sh) o instale firebase-tools ${FIREBASE_TOOLS_VERSION}."
+    # Un firebase autónomo trae su propio Node: solo se comprueba el del PATH, si lo hay.
+    if command -v node >/dev/null 2>&1; then verificar_node_firebase; fi
     return 0
   fi
   [[ -f "$fuente/firebase-tools.json" && -f "$fuente/firebase-tools.lock.json" ]] \
@@ -785,6 +798,7 @@ verificar_firebase_tools() {
   [[ "$fijada" == "$FIREBASE_TOOLS_VERSION" ]] \
     || die 3 ".github/herramientas-node/firebase-tools.json fija firebase-tools «${fijada}» y se esperaba ${FIREBASE_TOOLS_VERSION}."
   command -v npm >/dev/null 2>&1 || die 3 "Falta npm para instalar firebase-tools desde el lockfile."
+  verificar_node_firebase
 }
 
 # Deja en FIREBASE_BIN el firebase que se va a usar. Con el lockfile del estándar en
