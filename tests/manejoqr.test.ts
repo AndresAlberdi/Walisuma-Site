@@ -201,7 +201,7 @@ describe("proveedor ManejoQRSimple contra el servicio simulado", () => {
       d.cobro.monto = "11.00";
       return Response.json(d, { status: r.status });
     });
-    const p = new ManejoQrProvider({ baseUrl: URL_FALSA, token: TOKEN_FALSO, secretoAviso: undefined, maxEmisionesPorHora: 10_000, fetch: otroMonto });
+    const p = new ManejoQrProvider({ baseUrl: URL_FALSA, token: TOKEN_FALSO, secretoAviso: undefined, maxEmisionesPorHora: 10_000, reloj: () => AHORA, fetch: otroMonto });
     await expect(p.createQr(solicitud())).rejects.toMatchObject({ status: 502, codigo: "RESPUESTA_NO_RECONOCIDA" });
     expect([...falso.cobros.values()][0].estado).toBe("ANULADO");
   });
@@ -272,7 +272,7 @@ describe("proveedor ManejoQRSimple contra el servicio simulado", () => {
 
   it("rechaza respuestas que no cumplen el contrato o identificadores peligrosos", async () => {
     const raro = vi.fn<typeof fetch>(async () => Response.json({ cobro: { id: "cons-1", estado: "QR_ACTIVO", monto: 10 } }, { status: 201 }));
-    const p = new ManejoQrProvider({ baseUrl: URL_FALSA, token: TOKEN_FALSO, secretoAviso: undefined, maxEmisionesPorHora: 10_000, fetch: raro });
+    const p = new ManejoQrProvider({ baseUrl: URL_FALSA, token: TOKEN_FALSO, secretoAviso: undefined, maxEmisionesPorHora: 10_000, reloj: () => AHORA, fetch: raro });
     await expect(p.createQr(solicitud())).rejects.toMatchObject({ status: 502 });
     await expect(p.getStatus("../dueño")).rejects.toThrow();
     expect(raro).toHaveBeenCalledTimes(1);
