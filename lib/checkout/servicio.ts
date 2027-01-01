@@ -221,6 +221,39 @@ async function guardarCobro(d: Dependencias, orden: Order, cobro: Parameters<Com
 }
 
 /**
+ * Crear un cobro tarda: mientras tanto el pedido pudo pagarse, anularse o cambiar de cobro en otra ventana.
+ * Devuelve si `nueva` ya quedó guardada por otra solicitud; lanza si el pedido cambió. Esto reduce el riesgo
+ * de cobrar dos veces; eliminarlo exige un candado (docs/PAGOS-TARJETA.md §8, C5).
+ */
+async function releerPedido(d: Dependencias, orden: Order, nueva: string): Promise<boolean> {
+  const actual = await d.commerce.getOrder(orden.ref);
+  if (actual) exigirPendiente(actual);
+  if (actual?.paymentReference === nueva) return true;
+  if (actual?.paymentReference !== orden.paymentReference) {
+    throw new ErrorNegocio("Este pedido cambió en otra ventana. Actualice la página antes de pagar.", 409);
+  }
+  return false;
+}
+
+/** QR que se emiten por pedido, contando el primero. Volver a entregar el vigente no suma. */
+export const MAX_QR_POR_PEDIDO = 5;
+
+/**
+ * Cuántos QR se le emitieron al pedido; lanza si ya no le quedan. Los cuenta en sus notas: el tope
+ * sobrevive a reinicios y vale para todas las instancias.
+ */
+async function exigirCupoQr(d: Dependencias, orden: Order): Promise<number> {
+  // Sin cobro previo es su primer QR.
+  if (!orden.paymentReference) return 0;
+  const { emitidos } = await d.commerce.cobrosAnotados(orden.ref);
+  // Dos solicitudes a la vez pueden anotar el mismo QR: cuenta una. Una nota que no se entiende, también.
+  const distintos = new Set(emitidos.flatMap((c, i) => (c.medio === "qr" ? [c.tx ? `${c.proveedor}:${c.tx}` : i] : [])));
+  if (distintos.size < MAX_QR_POR_PEDIDO) return distintos.size;
+  registrar("WARNING", "Tope de QR del pedido alcanzado", { ref: orden.ref });
+  throw new ErrorNegocio(`Este pedido ya usó todos sus códigos QR. ${d.tarjeta ? "Pague con tarjeta o contáctenos" : "Contáctenos"} para completarlo.`, 429);
+}
+
+/**
  * El QR vigente del pedido, si todavía se puede pagar por el monto de hoy. Volver a pedirlo no gasta el
  * cupo de emisiones, que es de todos los compradores. Ante cualquier duda devuelve `null` y se sigue el
  * camino completo, que verifica el cobro anterior antes de emitir otro.
@@ -258,22 +291,39 @@ export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: Exch
   const vigente = await recuperarQrVigente(d, orden);
   if (vigente) return vigente;
   const sinVerificar = await liberarCobroVigente(d, orden);
+  // Después de revisar el cobro anterior: un pago tardío se descubre aunque ya no queden QR.
+  const emitidos = await exigirCupoQr(d, orden);
   const tasa = tasaVigente ? exigirVigente(tasaVigente) : await tasaParaCobrar(d);
   const amountBob = montoACobrar(orden, tasa);
+  // Dos solicitudes a la vez comparten la clave y reciben un solo QR. Al volver de la tarjeta, cuya
+  // transacción puede ser siempre la misma, la cuenta evita repetir la clave de un QR ya anulado.
+  const anterior = orden.paymentReference;
+  const idempotencyKey = !anterior ? "inicial" : anterior.startsWith(`${d.payments.id}:`) ? anterior : `${anterior}:${emitidos}`;
   const qr = await d.payments.createQr({
     orderRef: orden.ref,
     amountBob,
     description: `Walisuma ${orden.ref}`,
     expiresInMinutes: d.minutosQr,
-    idempotencyKey: orden.paymentReference ?? "inicial",
+    idempotencyKey,
   });
-  await guardarCobro(d, orden, {
-    provider: d.payments.id,
-    transactionId: qr.transactionId,
-    amountBob,
-    rate: tasa.usdToBob,
-    rateDate: tasa.effectiveDate,
-  }, sinVerificar);
+  const guardado = await releerPedido(d, orden, `${d.payments.id}:${qr.transactionId}`).catch(async (e) => {
+    // Nadie vio este QR, pero se podría pagar. Si Odoo no respondió se conserva: el reintento recibe el mismo.
+    if (e instanceof ErrorNegocio) {
+      await d.payments.cancel?.(qr.transactionId).catch((falla: Error) =>
+        registrar("ERROR", "No se pudo anular un QR que no se entregó", { ref: orden.ref, tx: qr.transactionId, error: falla.message }),
+      );
+    }
+    throw e;
+  });
+  if (!guardado) {
+    await guardarCobro(d, orden, {
+      provider: d.payments.id,
+      transactionId: qr.transactionId,
+      amountBob,
+      rate: tasa.usdToBob,
+      rateDate: tasa.effectiveDate,
+    }, sinVerificar);
+  }
   return qrParaCliente(d, qr, amountBob, tasa);
 }
 
@@ -302,15 +352,7 @@ export async function iniciarTarjeta(d: Dependencias, orden: Order): Promise<{ u
     const r = await procesarEvento(d, { transactionId: e.transactionId, orderRef: orden.ref, status: "paid" }, proveedor);
     throw r?.orden.status === "paid" ? e : new ErrorNegocio(EN_REVISION, 409);
   }
-  // Crear el cobro tarda: mientras tanto el pedido pudo pagarse o cambiar de medio en otra ventana. Esto
-  // reduce el riesgo de cobrar dos veces; eliminarlo exige un candado (docs/PAGOS-TARJETA.md §8, C5).
-  const actual = await d.commerce.getOrder(orden.ref);
-  if (actual) exigirPendiente(actual);
-  const nueva = `${proveedor.id}:${cobro.transactionId}`;
-  if (actual?.paymentReference !== orden.paymentReference && actual?.paymentReference !== nueva) {
-    throw new ErrorNegocio("Este pedido cambió en otra ventana. Actualice la página antes de pagar.", 409);
-  }
-  if (actual?.paymentReference !== nueva) {
+  if (!(await releerPedido(d, orden, `${proveedor.id}:${cobro.transactionId}`))) {
     await guardarCobro(d, orden, {
       provider: proveedor.id,
       medio: proveedor.medio,
@@ -376,6 +418,22 @@ export interface EstadoOrden {
   enRevision?: boolean;
 }
 
+/**
+ * Por qué un pago que el proveedor da por bueno no puede confirmar la orden, según lo que consta en ella;
+ * `null` si puede. Sin la nota del monto se confirma y queda registro: decisión de Andres, 1/1/2027.
+ */
+async function impedimentoAnotado(d: Dependencias, orden: Order, proveedor: ProveedorPago, pago: EventoPago): Promise<MotivoRevision | null> {
+  const { emitidos, porRevisar } = await d.commerce.cobrosAnotados(orden.ref);
+  const cobro = `${proveedor.id}:${pago.transactionId}`;
+  // La pasarela de tarjeta informa el valor de la deuda, no lo abonado, y sigue diciendo «pagada» aunque se
+  // haya devuelto el dinero: con un pago por revisar decide una persona. Con QR no hace falta, y sería un
+  // error: ahí el proveedor solo lo da por bueno cuando una persona ya lo aceptó.
+  if (proveedor.medio === "card" && porRevisar.some((p) => p === cobro || p.startsWith(`${cobro}:pago-`))) return "monto_distinto";
+  const montos = emitidos.flatMap((e) => (e.proveedor === proveedor.id && e.tx === pago.transactionId && e.amountBob != null ? [e.amountBob] : []));
+  if (!montos.length) registrar("WARNING", "Pago confirmado sin una nota con el monto del cobro", { ref: orden.ref, proveedor: proveedor.id, tx: pago.transactionId });
+  return montos.every((m) => centavos(m) === centavos(pago.amountBob!)) ? null : "monto_distinto";
+}
+
 /** Consulta el cobro vigente de una orden pendiente y aplica el resultado. */
 async function revisarCobroVigente(d: Dependencias, orden: Order, proveedor: ProveedorPago, tx: string): Promise<EstadoOrden> {
   const pago = await proveedor.getStatus(tx);
@@ -385,6 +443,9 @@ async function revisarCobroVigente(d: Dependencias, orden: Order, proveedor: Pro
     return { orden: actual, pago, enRevision: true };
   };
   if (!montoCoincide(pago)) return sinAplicar("monto_distinto");
+  // Anotarlo otra vez no repite la nota ni la alerta; si solo constan otros pagos de este cobro, este se anota.
+  const impedimento = await impedimentoAnotado(d, orden, proveedor, pago);
+  if (impedimento) return sinAplicar(impedimento);
   const confirmada = await d.commerce.markPaid(orden.ref, {
     provider: proveedor.id,
     medio: proveedor.medio,
