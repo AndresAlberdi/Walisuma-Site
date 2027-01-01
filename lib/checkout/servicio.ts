@@ -4,7 +4,7 @@ import { cotizar } from "../commerce/catalog";
 import type { Catalog, CommerceProvider, ExchangeRate, MotivoRevision, Order } from "../commerce/types";
 import { MENSAJE_TASA_VENCIDA, usdABob } from "../currency";
 import { qrComoDataUrl } from "../qr";
-import type { CardPaymentProvider, EventoPago, ProveedorPago, QrPaymentProvider } from "../payments/types";
+import type { CardPaymentProvider, EventoPago, ProveedorPago, QrEmitido, QrPaymentProvider } from "../payments/types";
 
 /**
  * Flujo de compra con pago QR:
@@ -217,8 +217,43 @@ async function guardarCobro(d: Dependencias, orden: Order, cobro: Parameters<Com
   avisar();
 }
 
+/**
+ * El QR vigente del pedido, si todavía se puede pagar por el monto de hoy. Volver a pedirlo no gasta el
+ * cupo de emisiones, que es de todos los compradores. Ante cualquier duda devuelve `null` y se sigue el
+ * camino completo, que verifica el cobro anterior antes de emitir otro.
+ */
+async function recuperarQrVigente(d: Dependencias, orden: Order): Promise<QrParaCliente | null> {
+  const anterior = separarReferenciaPago(orden.paymentReference);
+  if (!d.payments.recuperarQr || anterior?.proveedor !== d.payments.id) return null;
+  try {
+    const tasa = await tasaParaCobrar(d);
+    const amountBob = montoACobrar(orden, tasa);
+    const qr = await d.payments.recuperarQr(anterior.tx, amountBob);
+    return qr && (await qrParaCliente(d, qr, amountBob, tasa));
+  } catch (e) {
+    registrar("WARNING", "No se pudo recuperar el QR vigente", { ref: orden.ref, error: (e as Error).message });
+    return null;
+  }
+}
+
+async function qrParaCliente(d: Dependencias, qr: QrEmitido, amountBob: number, tasa: ExchangeRate): Promise<QrParaCliente> {
+  return {
+    transactionId: qr.transactionId,
+    image: qr.qrImage ?? (await qrComoDataUrl(qr.qrPayload)),
+    amountBob,
+    rate: tasa.usdToBob,
+    rateSource: tasa.source,
+    rateDate: tasa.effectiveDate,
+    expiresAt: qr.expiresAt,
+    simulated: d.payments.id === "mock",
+  };
+}
+
+/** Entrega el QR vigente si aún sirve; si no, verifica y anula el anterior y emite uno nuevo. */
 export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: ExchangeRate): Promise<QrParaCliente> {
   exigirPendiente(orden);
+  const vigente = await recuperarQrVigente(d, orden);
+  if (vigente) return vigente;
   const sinVerificar = await liberarCobroVigente(d, orden);
   const tasa = tasaVigente ? exigirVigente(tasaVigente) : await tasaParaCobrar(d);
   const amountBob = montoACobrar(orden, tasa);
@@ -236,16 +271,7 @@ export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: Exch
     rate: tasa.usdToBob,
     rateDate: tasa.effectiveDate,
   }, sinVerificar);
-  return {
-    transactionId: qr.transactionId,
-    image: qr.qrImage ?? (await qrComoDataUrl(qr.qrPayload)),
-    amountBob,
-    rate: tasa.usdToBob,
-    rateSource: tasa.source,
-    rateDate: tasa.effectiveDate,
-    expiresAt: qr.expiresAt,
-    simulated: d.payments.id === "mock",
-  };
+  return qrParaCliente(d, qr, amountBob, tasa);
 }
 
 /**

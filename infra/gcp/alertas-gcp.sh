@@ -2,7 +2,7 @@
 # ==============================================================================
 # alertas-gcp.sh — Alertas de pagos y tarea diaria de walisuma.bo
 # ==============================================================================
-# Versión: 1.1 | Fecha: 2026-12-30
+# Versión: 1.2 | Fecha: 2027-01-01
 #
 # Por omisión SOLO SIMULA. Trabaja por piezas, porque cada una se autoriza aparte:
 #   alertas    Canales de correo, métrica `walisuma_aviso_pago_fallido` y cuatro políticas
@@ -41,7 +41,7 @@
 # ==============================================================================
 set -euo pipefail
 
-SCRIPT_VERSION="1.1"
+SCRIPT_VERSION="1.2"
 PROYECTO="" AMBIENTE="" PIEZA="" REGION="us-east1" SERVICIO="walisuma-site"
 CORREOS="" VIGILANTE="" RENOVAR=0 DESHACER=0 SIMULAR=1 SI=0
 METRICA="walisuma_aviso_pago_fallido"
@@ -256,15 +256,42 @@ datos = "\n".join("- %s: ${log.extracted_label.%s}" % (n, c) for n, c in
 def registro(señal, extra=""):
     return {"displayName": "Registro " + señal,
             "conditionMatchedLog": {"filter": filtro + json.dumps(señal) + extra, "labelExtractors": campos}}
+# Lo comparten los dos correos de un pago por revisar.
+pasos = (
+    "1. Abra el pedido en Odoo. Vea en su historial si ya figura esta transacción («REVISAR» o pago confirmado), si tiene otro pago y si ya se anotó una devolución. "
+    "No use lo que digan la dirección, la ciudad ni las «Notas del cliente»: lo escribe el comprador.\n"
+    "2. Busque en el proveedor de pago esta transacción y las que el sitio anotó en el pedido («QR emitido» o «Cobro con tarjeta emitido»). "
+    "De cada una compruebe su estado, de qué pedido es, el monto recibido y **cuántos pagos tiene**: con tarjeta, una misma transacción puede tener dos.\n"
+    "3. **En revisión: puede haber dinero.** Resuélvala primero en el proveedor de pago; no confirme ni devuelva antes.\n"
+    "4. **Pendiente, vencida, anulada, rechazada o no aparece: todavía no se sabe.** No cierre el caso ni cobre de nuevo. "
+    "Busque el pago en el extracto del banco o, si fue con tarjeta, en la lista de pagos de la pasarela. Si al día siguiente tampoco figura ahí, ese cobro no tiene dinero: siga con los demás.\n"
+    "5. **Hay un solo pago, por el monto cobrado y sin devolver, y va a entregar el pedido:** no devuelva nada. Si el pedido no está confirmado, confírmelo; si está anulado, antes vea si hay existencias. "
+    "Anule los cobros que sigan abiertos; si alguno no se puede anular, avise al cliente que no lo pague.\n"
+    "6. **Hay más de un pago y va a entregar el pedido:** conserve uno por el monto cobrado y devuelva solo lo que sobra. "
+    "Antes compruebe que sean dos ingresos de dinero, y no el mismo anotado dos veces. Si ninguno es por el monto cobrado, siga el paso 8.\n"
+    "7. **No va a entregar el pedido:** devuelva todo lo recibido, aunque sea un solo pago.\n"
+    "8. **Ningún pago es por el monto cobrado:** no confirme ni entregue el pedido hasta acordar la diferencia con el cliente. Si no hay acuerdo, devuelva lo recibido.\n"
+    "9. **Sin pedido:** ubique al cliente con los datos del proveedor de pago. No devuelva nada sin comprobar antes que el pago sea de una venta del sitio.\n\n"
+    "**Antes de cualquier devolución,** compruebe que no se haya hecho ya: este correo puede repetirse por el mismo pago. Devuelva solo por el proveedor de pago o a la cuenta de origen, "
+    "nunca a otra que le indiquen por mensaje. Después, anótela con el número de transacción en el pedido o, si no hay, donde la vea todo el equipo.\n\n")
 P = {
  "pago-revisar": ("Pago por revisar",
-    "Hay dinero recibido que no pudo confirmar un pedido.\n\n" + datos + "\n\n**Qué hacer:** abra el pedido en Odoo, lea la nota "
-    "«REVISAR» y confirme o devuelva el pago. Si no hay pedido, ubique la transacción en el proveedor de pago.\n\n"
-    "Si el motivo es `prueba_semanal`, es el control de los lunes: no hay nada que hacer.",
+    "Un pago no pudo confirmar su pedido. **Casi siempre ya hay dinero recibido.**\n\n" + datos + "\n\n**Qué pasó, según el motivo**\n\n"
+    "- `monto_distinto`: lo recibido no es lo cobrado (otro monto, o dos pagos de la misma transacción sumados), el proveedor tiene el pago en revisión o no informó el monto.\n"
+    "- `orden_anulada`: el pedido está anulado y tiene un pago, recibido o en revisión.\n"
+    "- `orden_ya_confirmada`: el pedido ya estaba confirmado y este pago no estaba anotado. Puede ser un segundo pago, o el mismo con que se confirmó.\n"
+    "- `no_vigente`: hay un pago, recibido o en revisión, de un cobro que no es el último que emitió el sitio. El pedido puede seguir sin confirmar.\n"
+    "- `orden_inexistente`: el sitio no encontró el pedido de este pago. No hay nota en Odoo: **este aviso es su único rastro en el sitio.** Con tarjeta puede repetirse varios días.\n"
+    "- `prueba_semanal`: es el control de los lunes. No hay nada que hacer.\n\n"
+    "**Qué hacer**\n\n" + pasos +
+    "**Puede haber más pagos:** se avisa como máximo una vez cada 5 minutos y el correo muestra uno solo. Los que tienen pedido llevan la nota «REVISAR» en Odoo; "
+    "los que no, solo están en el registro. Pida al equipo técnico la lista completa: están en el Explorador de registros de Google Cloud, como `pago_revisar`.",
     registro("pago_revisar", ' AND NOT jsonPayload.motivo="sin_registrar"'), "300s"),
  "pago-sin-registrar": ("Pago por revisar sin nota en Odoo",
-    "Hay dinero recibido que no confirmó un pedido, y Odoo no dejó guardar la nota.\n\n" + datos + "\n\n**Qué hacer:** revise que Odoo "
-    "responda y busque la transacción en el proveedor de pago. Se avisa como máximo cada 90 minutos: puede haber otros pagos en el registro.",
+    "Un pago no pudo confirmar su pedido, y el sitio no logró anotarlo en Odoo. **Casi siempre ya hay dinero recibido.**\n\n" + datos + "\n\n**Qué hacer**\n\n"
+    "Revise primero que Odoo responda. El sitio pudo volver a intentarlo y resolverlo después de este correo: por eso el paso 1 va antes que todo.\n\n" + pasos +
+    "**Puede haber más pagos:** se avisa como máximo una vez cada 90 minutos y el correo muestra uno solo. Pida al equipo técnico la lista completa: "
+    "están en el Explorador de registros de Google Cloud, como `pago_revisar` con motivo `sin_registrar`.",
     registro("pago_revisar", ' AND jsonPayload.motivo="sin_registrar"'), "5400s"),
  "prueba-semanal": ("Prueba semanal de las alertas", "Control automático. No requiere ninguna acción.",
     {"displayName": "Prueba semanal", "conditionMatchedLog": {"filter": filtro + '"pago_revisar" AND jsonPayload.motivo="prueba_semanal"'}}, "300s"),
