@@ -48,14 +48,22 @@
 #        --odoo-category-model product.public.category|product.category
 #        --odoo-shipping-product-id N (obligatorio en producción) --odoo-track-stock
 #        --odoo-protocol json2|jsonrpc (omisión json2) --odoo-login USUARIO (obligatorio con jsonrpc)
-#        --odoo-company-id N --odoo-published-field CAMPO --odoo-extra-images]
+#        --odoo-company-id N --odoo-published-field CAMPO --odoo-extra-images
+#        --sin-campo-publicado]
 #       [--turnstile-site-key CLAVE] [--manejoqr-url https://...]
+#       [--webhook-del-proveedor-cargado]
 #       [--organizacion ORG_ID --cuenta-facturacion XXXXXX-XXXXXX-XXXXXX]
 #       [--presupuesto USD] [--grupo-operadores GRUPO@DOMINIO]
 #       [--simular] [--si]
 #
 #   --simular  muestra los comandos sin ejecutar nada que escriba.
 #   --si       no pide confirmación.
+#   --odoo-published-field CAMPO  obligatorio en producción (is_published con website_sale): sin él
+#              el sitio vendería productos no publicados.
+#   --sin-campo-publicado  en su lugar, para un Odoo sin website_sale (docs/INTEGRACION-ODOO.md §1).
+#   --webhook-del-proveedor-cargado  solo con --manejoqr-url, en staging: declara que la versión
+#              vigente de walisuma-payment-webhook-secret es la del proveedor, y no un valor
+#              generado antes por este script. Sin ella, el script se detiene.
 #
 # Requisitos: gcloud autenticado con una cuenta que administre el proyecto
 # (Owner, o Editor + Security Admin + Secret Manager Admin), openssl. Con
@@ -63,6 +71,8 @@
 # Códigos de salida: 0 ok · 2 uso · 3 prerrequisito ausente o recurso que no se pudo consultar.
 # ==============================================================================
 set -euo pipefail
+# Sin traza, aunque se invoque con «bash -x»: mostraría los valores leídos.
+set +x
 
 SCRIPT_VERSION="1.6"
 PROYECTO="" AMBIENTE="" REGION="us-east1" SERVICIO="walisuma-site" SITE_URL=""
@@ -73,6 +83,7 @@ ODOO_SHIPPING_PRODUCT_ID="" ODOO_TRACK_STOCK=0
 ODOO_PROTOCOL="" ODOO_LOGIN="" ODOO_COMPANY_ID="" ODOO_PUBLISHED_FIELD="" ODOO_EXTRA_IMAGES=0
 MANEJOQR_URL=""
 TURNSTILE_SITE_KEY=""
+WEBHOOK_CARGADO=0 SIN_CAMPO_PUBLICADO=0
 REPO_AR="apps"
 SA_NOMBRE="walisuma-site-run"
 IMAGEN_PROVISIONAL="us-docker.pkg.dev/cloudrun/container/hello"
@@ -104,8 +115,10 @@ while [[ $# -gt 0 ]]; do
     --odoo-company-id) ODOO_COMPANY_ID="${2:?}"; shift 2 ;;
     --odoo-published-field) ODOO_PUBLISHED_FIELD="${2:?}"; shift 2 ;;
     --odoo-extra-images) ODOO_EXTRA_IMAGES=1; shift ;;
+    --sin-campo-publicado) SIN_CAMPO_PUBLICADO=1; shift ;;
     --turnstile-site-key) TURNSTILE_SITE_KEY="${2:?}"; shift 2 ;;
     --manejoqr-url) MANEJOQR_URL="${2:?}"; shift 2 ;;
+    --webhook-del-proveedor-cargado) WEBHOOK_CARGADO=1; shift ;;
     --organizacion) ORGANIZACION="${2:?}"; shift 2 ;;
     --cuenta-facturacion) CUENTA_FACT="${2^^}"; shift 2 ;;
     --presupuesto) PRESUPUESTO="${2:?}"; shift 2 ;;
@@ -131,6 +144,8 @@ fi
 if [[ "$CON_ODOO" -eq 0 && ( -n "$ODOO_PROTOCOL$ODOO_LOGIN$ODOO_COMPANY_ID$ODOO_PUBLISHED_FIELD" || "$ODOO_EXTRA_IMAGES" -eq 1 ) ]]; then
   die 2 "--odoo-protocol, --odoo-login, --odoo-company-id, --odoo-published-field y --odoo-extra-images requieren --con-odoo"
 fi
+[[ "$CON_ODOO" -eq 1 || "$SIN_CAMPO_PUBLICADO" -eq 0 ]] || die 2 "--sin-campo-publicado requiere --con-odoo"
+[[ -z "$ODOO_PUBLISHED_FIELD" || "$SIN_CAMPO_PUBLICADO" -eq 0 ]] || die 2 "Use --odoo-published-field o --sin-campo-publicado, no las dos"
 # Mismas reglas que lib/config.ts; además, sin comas ni espacios (van en la lista de --set-env-vars).
 ODOO_PROTOCOL="${ODOO_PROTOCOL:-json2}"
 [[ "$ODOO_PROTOCOL" == "json2" || "$ODOO_PROTOCOL" == "jsonrpc" ]] || die 2 "--odoo-protocol debe ser json2 o jsonrpc"
@@ -144,7 +159,9 @@ CLAVE_PRUEBA_TURNSTILE='^[123]x0{10,}'
 if [[ "$AMBIENTE" == "production" && "$TURNSTILE_SITE_KEY" =~ $CLAVE_PRUEBA_TURNSTILE ]]; then
   die 2 "--turnstile-site-key: las claves de prueba de Turnstile están prohibidas en producción"
 fi
-[[ -z "$MANEJOQR_URL" || "$MANEJOQR_URL" =~ ^https://[^[:space:],]+$ ]] || die 2 "--manejoqr-url debe empezar con https:// (sin espacios ni comas)"
+# Sin «@»: una dirección con usuario y contraseña dejaría un secreto en la línea de comandos y en las variables.
+[[ -z "$MANEJOQR_URL" || "$MANEJOQR_URL" =~ ^https://[^[:space:],@]+$ ]] || die 2 "--manejoqr-url debe empezar con https:// (sin espacios, comas ni «@»)"
+[[ "$WEBHOOK_CARGADO" -eq 0 || -n "$MANEJOQR_URL" ]] || die 2 "--webhook-del-proveedor-cargado requiere --manejoqr-url"
 # Sin comas ni espacios: el valor va dentro de la lista de --set-env-vars.
 [[ -z "$SITE_URL" || "$SITE_URL" =~ ^https://[^[:space:],]+$ ]] || die 2 "--site-url debe empezar con https:// (sin espacios ni comas)"
 # Staging corre con catálogo semilla y pago simulado, cuyo estado vive en memoria:
@@ -169,6 +186,9 @@ if [[ "$AMBIENTE" == "production" ]]; then
   [[ -n "$PRESUPUESTO" ]] || die 2 "Producción requiere --presupuesto (GCP-07)"
   # Sin él, la aplicación rechaza todo pedido con envío pagado (docs/INTEGRACION-ODOO.md).
   [[ -n "$ODOO_SHIPPING_PRODUCT_ID" ]] || die 2 "Producción requiere --odoo-shipping-product-id (producto de servicio «Envío» en Odoo)"
+  # Sin el campo, el catálogo incluye todo producto vendible, esté publicado o no (lib/odoo/provider.ts).
+  [[ -n "$ODOO_PUBLISHED_FIELD" || "$SIN_CAMPO_PUBLICADO" -eq 1 ]] \
+    || die 2 "Producción requiere --odoo-published-field (is_published con website_sale) o, en un Odoo sin website_sale, --sin-campo-publicado"
 fi
 if [[ "$SI" -eq 0 && "$SIMULAR" -eq 0 && ! -t 0 ]]; then
   die 2 "Sin terminal no se puede pedir la confirmación: use --simular para ver el plan o --si para aplicarlo"
@@ -236,7 +256,7 @@ if [[ "$CON_ODOO" -eq 1 ]]; then
   [[ -n "$ODOO_PRICELIST_ID" ]] || read -rp "Id de la lista de precios en USD: " ODOO_PRICELIST_ID || true
   [[ "$ODOO_URL" =~ ^https://[^[:space:],]+$ ]] || die 2 "ODOO_URL debe empezar con https:// (sin espacios ni comas)"
   [[ "$ODOO_DB" =~ ^[A-Za-z0-9_.-]+$ ]] || die 2 "Nombre de base de datos no válido"
-  [[ "$ODOO_PRICELIST_ID" =~ ^[0-9]+$ ]] || die 2 "ODOO_PRICELIST_ID debe ser numérico"
+  [[ "$ODOO_PRICELIST_ID" =~ ^[1-9][0-9]*$ ]] || die 2 "ODOO_PRICELIST_ID debe ser un número mayor que 0"
 fi
 
 cat <<RESUMEN
@@ -254,6 +274,9 @@ walisuma.bo · bootstrap de GCP v${SCRIPT_VERSION}
   Pago:       $([[ -n "$MANEJOQR_URL" ]] && echo "ManejoQRSimple (${MANEJOQR_URL})" || echo "no indicado")
   Modo:       $([[ "$SIMULAR" -eq 1 ]] && echo "SIMULACIÓN (no escribe)" || echo "APLICAR")
 RESUMEN
+if [[ "$AMBIENTE" == "staging" && "$CON_ODOO" -eq 1 && -z "$ODOO_PUBLISHED_FIELD" && "$SIN_CAMPO_PUBLICADO" -eq 0 ]]; then
+  echo "   ! Sin --odoo-published-field, el sitio muestra y vende también los productos no publicados."
+fi
 if [[ "$SI" -eq 0 && "$SIMULAR" -eq 0 ]]; then
   read -rp "¿Continuar? Escriba SI para aplicar: " r
   [[ "$r" == "SI" ]] || { echo "Cancelado."; exit 0; }
@@ -355,6 +378,8 @@ leer_secreto() { # $1 variable de la aplicación que recibirá el valor
     PAYMENT_WEBHOOK_SECRET) etiqueta="el secreto de los avisos de pago" minimo=32 ;;
     *) die 2 "Secreto sin reglas de lectura: $1" ;;
   esac
+  # Con «unset», una variable heredada del entorno deja de exportarse a los procesos hijos.
+  unset VALOR_LEIDO
   VALOR_LEIDO=""
   if [[ "$SIMULAR" -eq 1 ]]; then echo "   [simulación] se pediría ${etiqueta} (sin eco)"; return 0; fi
   read -rsp "${etiqueta^} (no se muestra): " VALOR_LEIDO || [[ -n "$VALOR_LEIDO" ]] \
@@ -369,13 +394,17 @@ leer_secreto() { # $1 variable de la aplicación que recibirá el valor
   fi
 }
 SECRETOS_SERVICIO=()
+# Orden para cargar a mano una versión: sin eco y sin el salto de línea final.
+consejo_rotacion() { # $1 nombre del secreto
+  echo "read -rs VALOR; printf '%s' \"\$VALOR\" | gcloud secrets versions add $1 --project $PROYECTO --data-file=-; unset VALOR"
+}
 # Secreto de un tercero: se pide solo si falta; uno vigente no se pide ni se rota.
 secreto_de_tercero() { # $1 variable de la aplicación
   local s
   s="$(nombre_secreto "$1")"
   revisar_secreto "$s"
   case "$ESTADO_SECRETO" in
-    vigente) ok "$s ya existía (no se rota; para cambiarlo: gcloud secrets versions add $s --data-file=-)" ;;
+    vigente) ok "$s ya existía (no se rota; para cambiarlo: $(consejo_rotacion "$s"))" ;;
     sin-versiones)
       leer_secreto "$1"
       printf '%s' "$VALOR_LEIDO" | agregar_version "$s"; unset VALOR_LEIDO
@@ -387,6 +416,15 @@ secreto_de_tercero() { # $1 variable de la aplicación
   esac
   SECRETOS_SERVICIO+=("$1=${s}:latest")
 }
+# En staging el secreto de avisos vigente pudo generarlo este script al azar: con él fallarían todos los
+# avisos del proveedor. Se comprueba antes de crear secretos y de activar ManejoQRSimple.
+if [[ -n "$MANEJOQR_URL" && "$AMBIENTE" == "staging" && "$WEBHOOK_CARGADO" -eq 0 ]]; then
+  s="$(nombre_secreto PAYMENT_WEBHOOK_SECRET)"
+  revisar_secreto "$s"
+  [[ "$ESTADO_SECRETO" != "vigente" ]] || die 2 "$s ya tiene un valor, que pudo generar este script: no se activa ManejoQRSimple.
+Cargue el del proveedor ($(consejo_rotacion "$s"))
+y repita con --webhook-del-proveedor-cargado"
+fi
 for var in "${SECRETOS_GENERADOS[@]}"; do
   s="$(nombre_secreto "$var")"
   revisar_secreto "$s"
@@ -407,8 +445,7 @@ if [[ -n "$MANEJOQR_URL" ]]; then
   secreto_de_tercero MANEJOQR_API_TOKEN
   secreto_de_tercero PAYMENT_WEBHOOK_SECRET
   [[ "$ESTADO_SECRETO" != "vigente" ]] || {
-    echo "   ! $(nombre_secreto PAYMENT_WEBHOOK_SECRET) debe ser igual al secreto de avisos del proveedor. Si su valor"
-    echo "     lo generó antes este script (staging), los avisos fallarán: agregue una versión con el del proveedor."
+    echo "   ! $(nombre_secreto PAYMENT_WEBHOOK_SECRET) debe ser igual al secreto de avisos del proveedor; si no, los avisos fallan."
   }
 fi
 for par in "${SECRETOS_SERVICIO[@]}"; do
@@ -513,14 +550,45 @@ $(for p in "${SECRETOS_SERVICIO[@]}"; do printf '     %s\n' "$p"; done)
 
    URL del servicio: ${URL}
 FIN
-# Lo que falta para vender se informa según las opciones de esta ejecución: el script no
-# lee la configuración vigente del servicio (lo que fijó una ejecución anterior se conserva).
-if [[ "$AMBIENTE" == "production" && -z "$TURNSTILE_SITE_KEY" ]]; then
-  echo "   ! FALTA PARA VENDER — anti-bot: no se indicó --turnstile-site-key (TURNSTILE_SITE_KEY y"
-  echo "     TURNSTILE_SECRET_KEY). Sin ellas la aplicación rechaza la configuración de producción."
-fi
-if [[ "$AMBIENTE" == "production" && -z "$MANEJOQR_URL" ]]; then
-  echo "   ! FALTA PARA VENDER — pago: no se indicó --manejoqr-url. PAYMENT_PROVIDER no está definido y la"
-  echo "     aplicación rechaza el pago simulado en producción (docs/PAGOS-QR.md)."
-  echo "   ! PAYMENT_WEBHOOK_SECRET no se creó: su valor lo define el proveedor de pago."
+# Lo que falta para vender: lo indicado en esta ejecución más lo que ya tenga el servicio, del que
+# se leen solo los NOMBRES de las variables, nunca sus valores. En simulación, o si no se pueden
+# leer, el aviso es condicional.
+if [[ "$AMBIENTE" == "production" ]]; then
+  NOMBRES_VARS="" LEIDAS=0
+  if [[ "$SIMULAR" -eq 0 ]] && NOMBRES_VARS="$(gcloud run services describe "$SERVICIO" --region "$REGION" --project "$PROYECTO" \
+      --format='value(spec.template.spec.containers[0].env[].name)' 2>/dev/null)"; then
+    NOMBRES_VARS="$(tr -c 'A-Za-z0-9_' '\n' <<<"$NOMBRES_VARS")"
+    # Todo servicio de este script tiene APP_ENV: sin ella, la lectura no sirve.
+    ! grep -qx APP_ENV <<<"$NOMBRES_VARS" || LEIDAS=1
+  fi
+  tiene() { # $@ variables que el servicio debe tener
+    local v
+    for v in "$@"; do grep -qx "$v" <<<"$NOMBRES_VARS" || return 1; done
+  }
+  falta() { # $1 qué  $2 opción  $3 consecuencia
+    if [[ "$LEIDAS" -eq 1 ]]; then
+      echo "   ! FALTA PARA VENDER — $1: el servicio no lo tiene configurado y no se indicó $2."
+    else
+      echo "   ! Revisar — $1: En esta ejecución no se indicó $2; si no se configuró antes, falta para vender."
+    fi
+    echo "     $3"
+  }
+  [[ -n "$TURNSTILE_SITE_KEY" ]] || tiene TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY \
+    || falta "anti-bot" "--turnstile-site-key" "Sin TURNSTILE_SITE_KEY y TURNSTILE_SECRET_KEY la aplicación rechaza la configuración de producción."
+  if [[ -z "$MANEJOQR_URL" ]] && ! tiene PAYMENT_PROVIDER MANEJOQR_API_URL MANEJOQR_API_TOKEN PAYMENT_WEBHOOK_SECRET; then
+    falta "pago" "--manejoqr-url" "Sin PAYMENT_PROVIDER la aplicación rechaza el pago simulado en producción (docs/PAGOS-QR.md)."
+    echo "   ! PAYMENT_WEBHOOK_SECRET no se creó en esta ejecución: su valor lo define el proveedor de pago."
+  fi
+  # Opciones que no impiden vender: se avisa sin detenerse.
+  revisar_opcion() { # $1 variable  $2 opción  $3 efecto de que falte
+    if [[ "$LEIDAS" -eq 1 ]]; then
+      echo "   ! El servicio no tiene $1 ($2): $3"
+    else
+      echo "   ! En esta ejecución no se indicó $2; si no se configuró antes: $3"
+    fi
+  }
+  [[ -n "$ODOO_COMPANY_ID" ]] || tiene ODOO_COMPANY_ID || revisar_opcion ODOO_COMPANY_ID --odoo-company-id \
+    "las consultas usan las compañías por omisión del usuario de integración, y la tasa de cambio puede ser la de otra compañía."
+  [[ "$ODOO_EXTRA_IMAGES" -eq 1 ]] || tiene ODOO_EXTRA_IMAGES || revisar_opcion ODOO_EXTRA_IMAGES --odoo-extra-images \
+    "la ficha de cada producto muestra solo la imagen principal, sin galería."
 fi
