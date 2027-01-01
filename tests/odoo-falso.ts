@@ -1,7 +1,8 @@
 /**
  * Odoo falso en memoria para pruebas: atiende /json/2/<modelo>/<método> y /jsonrpc
  * con un subconjunto de dominios (=, !=, in, <=, >=, like, =ilike, child_of), orden por un campo y métodos
- * (search_read, read, create, write, action_confirm, action_cancel, message_post).
+ * (search_read, search_count, read, fields_get, has_access, has_group, context_get, create, write, action_confirm,
+ * action_cancel, message_post).
  */
 
 type Registro = Record<string, unknown> & { id: number };
@@ -30,7 +31,7 @@ function patronLike(valor: string): string {
 const correoNormalizado = (v: unknown) => String(v || "").match(/[^\s<>,;"]+@[^\s<>,;"]+/)?.[0].toLowerCase() ?? false;
 
 const leerCampo = (modelo: string, r: Registro, campo: string) =>
-  modelo === "res.partner" && campo === "email_normalized" ? correoNormalizado(r.email) : r[campo];
+  modelo === "res.partner" && campo === "email_normalized" && !("email_normalized" in r) ? correoNormalizado(r.email) : r[campo];
 
 function ancestros(bd: Bd, modelo: string, id: number): number[] {
   const res: number[] = [];
@@ -73,7 +74,15 @@ function cumple(bd: Bd, modelo: string, r: Registro, dominio: unknown[]): boolea
   });
 }
 
-export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, method: string) => boolean } = {}) {
+export interface OpcionesOdooFalso {
+  fallar?: (model: string, method: string) => boolean;
+  /** Operaciones que `has_access` niega al usuario. Por omisión, ninguna. */
+  sinAcceso?: (model: string, operation: string, ids: number[]) => boolean;
+  /** Grupos del usuario de la clave, que es el 2. */
+  grupos?: string[];
+}
+
+export function crearOdooFalso(bd: Bd, opciones: OpcionesOdooFalso = {}) {
   const llamadas: Llamada[] = [];
   let secuencia = 1000;
 
@@ -97,6 +106,16 @@ export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, meth
         if (kw.limit) res = res.slice(0, kw.limit as number);
         return res.map((r) => proyectar(r, kw.fields as string[]));
       }
+      case "search_count":
+        return tabla.filter((r) => cumple(bd, model, r, (kw.domain as unknown[]) ?? [])).length;
+      case "fields_get":
+        return Object.fromEntries(((kw.allfields as string[]) ?? []).map((c) => [c, { type: "char" }]));
+      case "has_access":
+        return !opciones.sinAcceso?.(model, kw.operation as string, ids ?? []);
+      case "has_group":
+        return (opciones.grupos ?? []).includes(kw.group_ext_id as string);
+      case "context_get":
+        return { lang: "es_BO", tz: "America/La_Paz", uid: 2 };
       case "read":
         return tabla.filter((r) => ids!.includes(r.id)).map((r) => proyectar(r, kw.fields as string[]));
       case "create": {

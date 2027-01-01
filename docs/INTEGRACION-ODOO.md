@@ -4,6 +4,7 @@
 |---|---|---|
 | 1.0 | 2026-12-15 | Versión inicial: configuración de Odoo, usuario técnico, carga del catálogo y conexión del sitio |
 | 1.1 | 2026-12-29 | §2.2: tipo de cambio oficial (TCO) del BCB con el módulo `walisuma_bcb_rate`, vigencia y bloqueo del cobro con tasa vencida; §8: verificaciones pendientes contra el Odoo real |
+| 1.2 | 2027-01-01 | §2.4: permiso para crear fichas de clientes y vencimiento de la clave de `web@`; §8.1: guion de comprobación de solo lectura |
 
 El sitio trata a Odoo como **fuente de verdad** de catálogo, precios, stock, clientes y pedidos. Mientras Odoo no esté desplegado, el sitio funciona con el catálogo semilla (`COMMERCE_PROVIDER=seed`). Esta guía lleva de un Odoo recién instalado a un sitio conectado; los pasos marcados con ⚠️ requieren una decisión o un dato del propietario.
 
@@ -60,8 +61,8 @@ Solo cuentan los ítems vigentes (fechas) con cantidad mínima ≤ 1.
 
 | Pieza | Diseño |
 |---|---|
-| Cron | Dos veces al día (19:30 y 07:30, hora de La Paz). Pide la tabla de **mañana** y la de **hoy**, valida que la fecha de la tabla coincida con la pedida y escribe o actualiza `res.currency.rate` del USD con `name = fecha de vigencia` y `inverse_company_rate = TCO`. Idempotente |
-| Validación | TCO entre 1 y 100, variación diaria ≤ 10 % respecto de la última tasa (si no, no escribe y alerta), número de tabla registrado |
+| Cron | Dos veces al día (19:30 y 07:30, hora de La Paz). Pide la tabla de **hoy** y la de **mañana**, por separado (la falla de una no frena a la otra), valida que la fecha de la tabla coincida con la pedida y escribe o actualiza `res.currency.rate` del USD con `name = fecha de vigencia` y `rate = 1/TCO`. Idempotente |
+| Validación | TCO entre 1 y 100, variación ≤ 10 % respecto de la última tasa del BCB o de una manual posterior (si no, no escribe y alerta), número de tabla registrado |
 | Respaldo | Si el BCB no responde, **no inventa una tasa**: Odoo sigue con la última (rige fines de semana) y el sitio aplica su regla de vigencia. Carga manual posible desde *Monedas* |
 | Alerta | Desde el primer fallo: actividad para el grupo «Tipo de cambio BCB» y registro con nivel de error; el estado de la última sincronización queda visible en Ajustes |
 | Trazabilidad | En la tasa: origen (`bcb` / `manual`), número de tabla del BCB y momento de la descarga |
@@ -85,12 +86,16 @@ Se usan **dos** usuarios, con permisos distintos:
 
 | Usuario | Uso | Permisos | Vida de la clave |
 |---|---|---|---|
-| `web@walisuma.bo` (sitio) | Lo usa el sitio en producción | Ventas: *Usuario: todos los documentos*; CRM: *Usuario*; Inventario: *Usuario* (lectura de stock). Sin acceso a Ajustes ni Contabilidad | Larga, en Secret Manager; rotación periódica |
+| `web@walisuma.bo` (sitio) | Lo usa el sitio en producción | Ventas: *Usuario: todos los documentos*; CRM: *Usuario*; Inventario: *Usuario* (lectura de stock); si no se instala CRM, **Contactos: *Creación***. Sin acceso a Ajustes ni Contabilidad | **90 días como máximo** en Odoo 19 (ver abajo), en Secret Manager |
 | Su usuario administrador | Carga inicial del catálogo (sección 3) | Administrador (crea identificadores externos `ir.model.data`, que requieren *Ajustes*) | Temporal: revóquela al terminar |
 
 Para crear la clave: inicie sesión con el usuario → *Mis preferencias → Seguridad de la cuenta → Nueva clave API*. Odoo la muestra **una sola vez**.
 
 > 🔒 No pegue la clave en chats, correos ni tickets. Para la nube va directo a Secret Manager (`infra/gcp/bootstrap-gcp.sh --con-odoo` la pide sin eco). Para uso local, en `.env.local` (excluido de git).
+
+**Crear fichas de clientes.** En Odoo 19, con CRM instalado (§2.1) el permiso de Ventas ya deja crear fichas (`res.partner`), sin borrarlas. **Sin CRM, Ventas solo deja leerlas** y fallaría la compra de todo cliente nuevo: haría falta *Contactos: Creación* (`base.group_partner_manager`), que también permite **borrarlas**. Por eso conviene CRM. Fuente: los `ir.model.access.csv` de `base`, `sale` y `crm`, consultados el 2027-01-01. El guion del §8.1 indica si el permiso falta.
+
+⚠️ **La clave de `web@` vence.** Odoo 19 solo deja crear claves sin vencimiento a un administrador; a un usuario interno le admite 90 días como máximo (`odoo/addons/base/models/res_users.py`, `_check_expiration_date`, y `api_key_duration` del grupo *Role / User*). Al vencer, el sitio deja de leer el catálogo y de registrar pedidos. No lo resuelva haciendo administrador a `web@`. Falta decidir, antes de producción, quién la renueva y qué servicio externo lo recuerda con anticipación.
 
 ### 2.5 Red
 
@@ -195,3 +200,25 @@ El Odoo de Walisuma aún no está desplegado (29/12/2026): todo lo anterior est�
 | 6 | Pedido: total de Odoo igual a la cotización web (impuestos incluidos o no) | Compra de prueba; el registro avisa si difieren | Se cobra un monto distinto del mostrado |
 | 7 | Stock e imágenes | `ODOO_TRACK_STOCK=true`, `ODOO_EXTRA_IMAGES=true` y revisión visual de la tienda | Se venden productos agotados o faltan fotos |
 | 8 | `walisuma_bcb_rate` | Ejecutar el cron a mano y comparar con la tabla del día del BCB | Cobro con una tasa vencida o equivocada |
+
+### 8.1 Guion de comprobación (solo lectura)
+
+`scripts/comprobar-odoo.mts` cubre parte de las filas 3 y 4. **Conectarlo a un Odoo real requiere la autorización de Andres**; hasta ahora solo se probó con el Odoo simulado. Se ejecuta con la clave de `web@`, no con la del administrador, y con las variables del §4:
+
+```bash
+node scripts/comprobar-odoo.mts --pedido-de-otro S00012
+```
+
+`--pedido-de-otro` es opcional: el número de un pedido asignado a otro vendedor, tomado de la pantalla de Odoo. Así se detecta que Odoo oculte pedidos en silencio. No sirve uno del sitio sin vendedor propio: Odoo lo asigna a `web@`, y el guion lo rechaza.
+
+| Comprueba | Cómo |
+|---|---|
+| La clave es de un usuario interno, que no administra Ajustes, accesos ni Ventas, y que ve todos los documentos de Ventas | `context_get` y `has_group` |
+| Puede crear fichas, pedidos y contactos del formulario, y modificar pedidos (confirmar y anular) | `has_access`: pregunta por el permiso sin usarlo |
+| Lee y filtra `email_normalized`, y las fichas con correo lo tienen | `fields_get`, búsqueda y conteo |
+| Tiene permiso para modificar (el que exige anular) los pedidos del sitio y de otros vendedores, y lee sus notas | `has_access` sobre hasta 100 pedidos recientes de cada clase, y lectura de sus notas |
+| Odoo guardó las notas del sitio en un formato que la limpieza entiende, con las marcas `[pago:` y `[revisar:` | La misma función que usa la limpieza (`lib/odoo/notas.ts`) |
+
+El cliente rechaza, sin llamar a Odoo, todo método que no sea de lectura. El informe lleva cantidades y números de pedido o de ficha, sin nombres ni correos. Termina en 0 solo si todo está bien; **«SIN COMPROBAR» no equivale a «bien»**: con un Odoo sin pedidos, repítalo después de la compra de prueba. La última fila solo llega a «BIEN» cuando hay al menos un QR, un pago confirmado, un cobro con tarjeta y una nota «REVISAR»; hasta entonces enumera lo que falta y el guion termina en 1. Con `jsonrpc`, Odoo registra el acceso del usuario, como con el sitio.
+
+**No demuestra** que `action_confirm`, `action_cancel` o `message_post` funcionen: un módulo instalado puede agregar condiciones, y Odoo no deja anular un pedido bloqueado. Eso se ve en la compra de prueba. Necesita Odoo 18 o superior (`has_access`); en versiones anteriores esas filas quedan sin comprobar.

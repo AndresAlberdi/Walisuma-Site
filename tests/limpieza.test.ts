@@ -306,6 +306,8 @@ describe("otros QR del mismo pedido", () => {
   const conDosQr = async () => {
     const t = preparar();
     const { o, tx: anterior } = await t.conQr();
+    // Vencido, para que el segundo pedido de QR emita otro en vez de entregar el mismo.
+    t.mqs.cobros.get(anterior)!.estado = "VENCIDO";
     const { transactionId: vigente } = await emitirQr(t.d, (await t.commerce.getOrder(o.name))!);
     // Dos emisiones simultáneas pueden dejar vivo el que no quedó vigente.
     t.mqs.cobros.get(anterior)!.estado = "QR_ACTIVO";
@@ -528,7 +530,8 @@ describe("si algo cambia mientras anula", () => {
 
   it("el comprador pide otro QR entre la lista y la lectura del lote: ya no está vencido", async () => {
     const t = preparar();
-    const { o } = await t.conQr();
+    const { o, tx } = await t.conQr();
+    t.mqs.cobros.get(tx)!.estado = "VENCIDO";
     let listas = 0;
     let nuevo = "";
     t.despues.push(async (m) => {
@@ -540,6 +543,7 @@ describe("si algo cambia mientras anula", () => {
     expect(r).toMatchObject({ severity: "INFO", pendientes: 0 });
     expect(r).not.toHaveProperty("anulados");
     expect(o.state).toBe("draft");
+    expect(nuevo).not.toBe(tx);
     expect(t.mqs.cobros.get(nuevo)!.estado).toBe("QR_ACTIVO");
   });
 

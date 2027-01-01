@@ -5,6 +5,7 @@
 | 1.0 | 2026-12-15 | Versión inicial: contrato del proveedor, proveedor simulado y criterios para integrar uno real |
 | 1.1 | 2026-12-29 | Proveedor real elegido: QR del Banco BISA a través de ManejoQRSimple (`PAYMENT_PROVIDER=manejoqr`, §4); preguntas al banco (§5) |
 | 1.2 | 2026-12-30 | §1.1: las alertas ya existen en staging; faltan en producción |
+| 1.3 | 2027-01-01 | §1.2: la tarea diaria y el vigilante ya están activos en staging; faltan en producción |
 
 El sitio cobra en **bolivianos** con un **QR interoperable** que el cliente paga desde la aplicación de su banco. El banco de Walisuma es el **Banco BISA**, y el sitio llega a él a través de **ManejoQRSimple** (§4; decisión de Andres del 29/12/2026). El código depende de una interfaz: hay un proveedor simulado para desarrollo y staging y el adaptador de ManejoQRSimple.
 
@@ -46,7 +47,7 @@ Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas 
 2. Avisa a `VIGILANTE_URL` (Healthchecks.io): normal si no hay ninguna, `/fail` si hay alguna o no pudo leer.
 3. Los lunes emite `pago_revisar` con `motivo: "prueba_semanal"`, para probar la alerta de punta a punta.
 
-Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, para que Cloud Scheduler reintente. La llama Cloud Scheduler con un token OIDC de Google: se comprueban firma, emisor, vencimiento, audiencia (`TAREAS_AUDIENCIA`) y cuenta (`TAREAS_CUENTA`, con el correo verificado). Sin esas dos variables responde 404. **La tarea programada, la cuenta y el vigilante aún no están creados**, y no concilia los QR con el proveedor. Con la tarjeta encendida, sí concilia sus pagos (`docs/PAGOS-TARJETA.md` §5.2).
+Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, para que Cloud Scheduler reintente. La llama Cloud Scheduler con un token OIDC de Google: se comprueban firma, emisor, vencimiento, audiencia (`TAREAS_AUDIENCIA`) y cuenta (`TAREAS_CUENTA`, con el correo verificado). Sin esas dos variables responde 404. **La tarea programada, la cuenta y el vigilante están activos en staging y faltan en producción** (`DESPLIEGUE-GCP.md` §10). La tarea no concilia los QR con el proveedor. Con la tarjeta encendida, sí concilia sus pagos (`docs/PAGOS-TARJETA.md` §5.2).
 
 ### 1.3 Limpieza de pedidos sin pagar
 

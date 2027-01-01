@@ -11,21 +11,36 @@ interface Ventana {
   cuenta: number;
 }
 
-/** Tope de entradas en memoria: acota el consumo aunque lleguen claves inventadas sin fin. */
+/** Tope de entradas de cada memoria: acota el consumo aunque lleguen claves inventadas sin fin. */
 export const MAX_VENTANAS = 10_000;
 const PAUSA_BARRIDO_MS = 5_000;
 
-const g = globalThis as unknown as { __walisumaLimites?: Map<string, Ventana> };
-const ventanas = (g.__walisumaLimites ??= new Map());
-let ultimoBarrido = 0;
+/**
+ * Cada uso tiene su propia memoria y su propio tope de entradas: llenar una, por ejemplo con tokens
+ * inventados, no expulsa los cupos por IP ni reinicia el tope de emisiones de QR.
+ */
+export type UsoLimite = "cupos" | "tokens" | "emisiones";
 
-export function permitir(clave: string, maximo: number, ventanaMs: number, ahora = Date.now()): boolean {
+const g = globalThis as unknown as {
+  __walisumaLimites?: Map<string, Ventana>;
+  __walisumaTokens?: Map<string, Ventana>;
+  __walisumaEmisiones?: Map<string, Ventana>;
+};
+const memorias: Record<UsoLimite, Map<string, Ventana>> = {
+  cupos: (g.__walisumaLimites ??= new Map()),
+  tokens: (g.__walisumaTokens ??= new Map()),
+  emisiones: (g.__walisumaEmisiones ??= new Map()),
+};
+const ultimoBarrido: Record<UsoLimite, number> = { cupos: 0, tokens: 0, emisiones: 0 };
+
+export function permitir(clave: string, maximo: number, ventanaMs: number, ahora = Date.now(), uso: UsoLimite = "cupos"): boolean {
+  const ventanas = memorias[uso];
   const v = ventanas.get(clave);
   if (!v || ahora >= v.vence) {
     // Se borra antes de insertar para que quede al final: el mapa va de la más antigua a la más nueva.
     ventanas.delete(clave);
     ventanas.set(clave, { vence: ahora + ventanaMs, cuenta: 1 });
-    if (ventanas.size > MAX_VENTANAS) liberar(ahora);
+    if (ventanas.size > MAX_VENTANAS) liberar(uso, ahora);
     return true;
   }
   v.cuenta += 1;
@@ -37,9 +52,10 @@ export function permitir(clave: string, maximo: number, ventanaMs: number, ahora
  * las más antiguas. El recorrido completo se hace como máximo una vez cada PAUSA_BARRIDO_MS.
  * Expulsar puede reiniciar un cupo ajeno: es el costo de no agotar la memoria de la instancia.
  */
-function liberar(ahora: number) {
-  if (Math.abs(ahora - ultimoBarrido) >= PAUSA_BARRIDO_MS) {
-    ultimoBarrido = ahora;
+function liberar(uso: UsoLimite, ahora: number) {
+  const ventanas = memorias[uso];
+  if (Math.abs(ahora - ultimoBarrido[uso]) >= PAUSA_BARRIDO_MS) {
+    ultimoBarrido[uso] = ahora;
     for (const [k, x] of ventanas) if (ahora >= x.vence) ventanas.delete(k);
   }
   for (const k of ventanas.keys()) {
