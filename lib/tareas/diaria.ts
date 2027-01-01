@@ -64,12 +64,14 @@ export async function ejecutarTareaDiaria(
   }
   const quedan = (fin: number) => () => fin - (performance.now() - inicio);
   const c = porRevisar === null ? undefined : await conciliar?.(quedan(LECTURA_MS));
-  const avisado = await avisarVigilante(vigilante, porRevisar === 0 && (!c || (c.bien && !c.porRevisar && !c.sinOrden.length)));
+  const avisado = await avisarVigilante(vigilante, porRevisar === 0 && (!c || (c.bien && !c.porRevisar && !c.sinOrden.some((p) => p.reciente))));
   // También si la tarea va a fallar: Cloud Scheduler no dice si queda otro intento, y es mejor repetirla que perderla.
-  for (const p of c?.sinOrden ?? []) registrarAlerta("pago_revisar", { ...p, motivo: "orden_inexistente" });
+  // Los que no son recientes ya se avisaron: se recuerdan una vez por semana.
+  const lunes = esLunesEnLaPaz();
+  for (const { reciente, ...p } of c?.sinOrden ?? []) if (reciente || lunes) registrarAlerta("pago_revisar", { ...p, motivo: "orden_inexistente" });
   if (porRevisar === null || !avisado || c?.bien === false) return false;
   // Recorre la misma alerta que un pago real. Va al final para no repetirse en los reintentos.
-  if (esLunesEnLaPaz()) registrarAlerta("pago_revisar", { motivo: "prueba_semanal" });
+  if (lunes) registrarAlerta("pago_revisar", { motivo: "prueba_semanal" });
   const conciliacion = c && { conciliadosPorRevisar: c.porRevisar, sinOrden: c.sinOrden.length };
   registrar(porRevisar || c?.porRevisar || c?.sinOrden.length ? "WARNING" : "INFO", "Tarea diaria terminada", { porRevisar, ...conciliacion });
   await limpiar?.(quedan(FIN_LIMPIEZA_MS));

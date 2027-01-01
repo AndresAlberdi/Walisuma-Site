@@ -1,5 +1,5 @@
 import "server-only";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { CobroYaPagado, ErrorNegocio } from "../checkout/servicio";
 import { fechaBolivia } from "../currency";
@@ -315,8 +315,7 @@ export class LibelulaClient implements CardPaymentProvider {
   }
 
   /**
-   * Pagos recibidos, uno por intento, según CONSULTAR PAGOS (p. 19 a 22). Dos pagos de un mismo intento se
-   * suman: así no coinciden con lo solicitado y los ve una persona. La guía no dice en qué zona horaria
+   * Pagos recibidos, agrupados por intento, según CONSULTAR PAGOS (p. 19 a 22). La guía no dice en qué zona horaria
    * van las fechas: se piden días enteros de Bolivia y uno más al final, y por eso pueden venir pagos de más.
    */
   async pagosRecibidos(desde: Date, hasta: Date, plazo?: AbortSignal): Promise<PagoRecibido[]> {
@@ -339,18 +338,19 @@ export class LibelulaClient implements CardPaymentProvider {
       throw this.falla("La lista de pagos de Libélula está incompleta", "PAGOS_INCOMPLETOS", { anunciados: Number(anunciados), recibidos: lista.length });
     }
 
-    const vistos = new Set<string>();
+    const vistos = new Map<string, number>();
     const pagos = new Map<string, PagoRecibido>();
     let deOtroAmbiente = 0;
     let repetidas = 0;
     for (const [n, p] of lista.entries()) {
       // Solo se descarta una fila idéntica: `id_transaccion` podría ser de la deuda y no de cada pago.
       const fila = JSON.stringify([p.id_transaccion, p.identificador, p.fecha_pago, p.monto_pagado, p.moneda]);
-      if (p.id_transaccion && vistos.has(fila)) {
+      const veces = vistos.get(fila) ?? 0;
+      if (p.id_transaccion && veces) {
         repetidas++;
         continue;
       }
-      vistos.add(fila);
+      vistos.set(fila, veces + 1);
       const intento = String(p.identificador ?? "");
       const i = leerIntento(this.o.ambiente, intento);
       // Los ambientes de prueba comparten llave. En producción no debe haber ninguno: se avisa.
@@ -359,20 +359,19 @@ export class LibelulaClient implements CardPaymentProvider {
         continue;
       }
       const amountBob = p.moneda && p.moneda !== "BOB" ? undefined : p.monto_pagado / 100;
-      const paidAt = fechaPagoIso(p.fecha_pago);
+      const huella = createHash("sha256").update(`${fila}${veces}`).digest("hex").slice(0, 12);
+      const abono = { huella, amountBob, paidAt: fechaPagoIso(p.fecha_pago) };
       if (!i) {
         // El identificador es de otro sistema y podría ser un dato personal: se informa el de Libélula.
-        pagos.set(`ajeno ${n}`, { transactionId: p.id_transaccion == null ? undefined : String(p.id_transaccion), amountBob, cantidad: 1, paidAt });
+        pagos.set(`ajeno ${n}`, { transactionId: p.id_transaccion == null ? undefined : String(p.id_transaccion), abonos: [abono] });
         continue;
       }
       const previo = pagos.get(intento);
-      if (!previo) {
-        pagos.set(intento, { transactionId: intento, orderRef: i.orderRef, amountBob, requestedBob: i.centavos / 100, cantidad: 1, paidAt });
-        continue;
-      }
-      previo.cantidad++;
-      previo.amountBob = amountBob == null || previo.amountBob == null ? undefined : Math.round((previo.amountBob + amountBob) * 100) / 100;
+      if (previo) previo.abonos.push(abono);
+      else pagos.set(intento, { transactionId: intento, orderRef: i.orderRef, requestedBob: i.centavos / 100, abonos: [abono] });
     }
+    // La guía no promete un orden.
+    for (const { abonos } of pagos.values()) abonos.sort((a, b) => (a.paidAt ?? "").localeCompare(b.paidAt ?? ""));
     if (repetidas) this.registrar("WARNING", "Libélula repitió filas idénticas en la lista de pagos", { cantidad: repetidas });
     if (deOtroAmbiente) console.log(JSON.stringify({ severity: "INFO", message: "Pagos de otro ambiente de prueba, sin revisar", proveedor: this.id, cantidad: deOtroAmbiente }));
     return [...pagos.values()];

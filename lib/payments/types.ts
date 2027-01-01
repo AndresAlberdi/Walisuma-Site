@@ -81,18 +81,24 @@ export interface CobroTarjeta {
   expiresAt: string;
 }
 
-/** Un pago según la lista de la pasarela, que incluye los que el sitio no llegó a conocer. */
+/** Un pago de un cobro, según la lista de la pasarela. */
+export interface Abono {
+  /** Lo distingue de otros pagos del mismo cobro. No cambia entre una lectura y otra. */
+  huella: string;
+  /** Ausente si la lista dice que fue en otra moneda. */
+  amountBob?: number;
+  paidAt?: string;
+}
+
+/** Un cobro con pagos según la lista de la pasarela, que incluye los que el sitio no llegó a conocer. */
 export interface PagoRecibido {
   /** Identificador del intento. Si el pago no es de este sitio, el número que le dio la pasarela. */
   transactionId?: string;
   /** Ausente si el identificador no es de este sitio. */
   orderRef?: string;
-  /** Total abonado. Ausente si la lista dice que fue en otra moneda. */
-  amountBob?: number;
   requestedBob?: number;
-  /** Cuántos pagos suma `amountBob`. */
-  cantidad: number;
-  paidAt?: string;
+  /** Al menos uno, del más antiguo al más nuevo. */
+  abonos: Abono[];
 }
 
 /** Proveedor de cobro con tarjeta en su propia página: el sitio nunca recibe los datos de la tarjeta. */
