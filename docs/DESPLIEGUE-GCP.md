@@ -8,6 +8,7 @@
 | 1.3 | 2026-12-30 | Firebase Hosting delante de staging: rol necesario (§5) |
 | 1.4 | 2026-12-30 | §10: script de alertas de pagos y tarea diaria |
 | 1.5 | 2026-12-30 | §10: avisos que se pueden perder justo después de aplicar las alertas y cómo buscar registros por texto |
+| 1.6 | 2027-01-01 | Bootstrap v1.6 en producción (anti-bot y pago), `--firebase hosting`, secretos del Environment y orden de las alertas (§6, §8, §10) |
 
 Guía paso a paso para la cuenta del propietario. Los comandos se ejecutan en **Cloud Shell** (ya trae `gcloud`, `gh`, `git`, `openssl`), autenticado como el administrador del proyecto. Los pasos marcados con ⚠️ requieren una decisión.
 
@@ -91,7 +92,7 @@ Al final ofrece cargar los secretos de GitHub (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLO
 
 *Repositorio → Settings → Secrets and variables → Actions.*
 
-> ⚠️ La tabla vale para staging. Los valores de **producción** (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLOY_PROD`, `CLOUD_RUN_SA_PROD` y `CLOUD_RUN_SECRETS`) van en el **Environment `production`**, según `HOSTING-WALISUMA.md` §5. No sobrescriba el `GCP_WIF_PROVIDER` del repositorio: es el de staging.
+> ⚠️ La tabla vale para staging. Los valores de **producción** (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLOY_PROD`, `CLOUD_RUN_SA_PROD` y `CLOUD_RUN_SECRETS`) van en el **Environment `production`**, según `HOSTING-WALISUMA.md` §5, junto con `GCP_WIF_PROVIDER_STAGING` (secreto; Environment o repositorio). No sobrescriba el `GCP_WIF_PROVIDER` del repositorio: es el de staging.
 
 | Tipo | Nombre | Valor |
 |---|---|---|
@@ -137,10 +138,11 @@ El proyecto, la organización, la facturación y el acceso del operador se defin
 infra/gcp/bootstrap-gcp.sh --project walisuma-bo-prod --ambiente production \
   --organizacion <ID-ORG> --cuenta-facturacion <XXXXXX-XXXXXX-XXXXXX> --presupuesto 50 \
   --grupo-operadores operadores-walisuma@walisuma.bo \
-  --con-odoo --odoo-shipping-product-id <ID-ENVÍO> --site-url https://walisuma.bo --min-instancias 1 --simular
+  --con-odoo --odoo-shipping-product-id <ID-ENVÍO> --min-instancias 1 \
+  --turnstile-site-key <CLAVE-DEL-SITIO> --manejoqr-url <URL-MANEJOQRSIMPLE> --simular
 ```
 
-`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--odoo-shipping-product-id` es obligatorio (`INTEGRACION-ODOO.md`). El servicio se publica con `--no-invoker-iam-check`, sin `allUsers`. `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). Después: añadir Firebase al proyecto, `setup-oidc-gcp.sh --ambiente prod --modo A …` (sin `--sin-firebase`) y el pase con la skill `pase-a-produccion` (el tag `vX.Y.Z` lo crea Claude solo con el «sí» explícito de Andres, según `CLAUDE.md`).
+`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--odoo-shipping-product-id` es obligatorio (`INTEGRACION-ODOO.md`). El servicio se publica con `--no-invoker-iam-check`, sin `allUsers`. `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). `--turnstile-site-key` y `--manejoqr-url` configuran el anti-bot y el cobro, sin los cuales no se vende. El primer pase usa la dirección `*.run.app` como `production.url`, no `walisuma.bo` (`HOSTING-WALISUMA.md` §9). Después: añadir Firebase al proyecto, `setup-oidc-gcp.sh --ambiente prod --modo A --firebase hosting …` y el pase con la skill `pase-a-produccion` (el tag `vX.Y.Z` lo crea Claude solo con el «sí» explícito de Andres, según `CLAUDE.md`).
 
 ## 9. Dominio walisuma.bo ⚠️
 
@@ -167,6 +169,8 @@ Las URL del sitio nuevo son las mismas que las de WordPress (`/product/<slug>/`,
 ### Alertas de pagos y tarea diaria
 
 `infra/gcp/alertas-gcp.sh` las configura por piezas, en este orden, y **solo simula** si no se indica `--aplicar`. Cada pieza se aplica con su propio botón de Andres.
+
+En producción, las tres piezas son un paso propio: después del primer pase y **antes** de retirar el owner (`HOSTING-WALISUMA.md` §9, paso 6 bis).
 
 | Pieza | Qué crea | Antes hace falta |
 |---|---|---|

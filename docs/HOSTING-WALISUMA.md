@@ -11,6 +11,7 @@
 | 1.6 | 2026-12-30 | Firebase Hosting delante de staging: `infra/firebase/`, `hosting_entrada` y requisitos (§6.2, §9, §10); `mismoOrigen` ya no usa `X-Forwarded-Host` (§6.3); el estándar publicó los puntos del §10 |
 | 1.7 | 2026-12-30 | D6: la limpieza de pedidos sin pagar la hace el sitio, no Odoo, y no al vencer el QR (Andres, por botón). §6.2 y §6.3: caché, límite por IP y saltos, medidos en staging detrás de Firebase |
 | 1.8 | 2026-12-30 | §10: firebase-tools con lockfile desde el estándar 2.35 |
+| 1.9 | 2027-01-01 | Primer pase: dos etapas de `production.url`, riesgo del primer canary, alertas antes de retirar el owner y secretos del Environment (§5, §9); bootstrap v1.6 (§7, §12); quién rota los HMAC (§13) |
 
 Plan para que walisuma.bo funcione en **infraestructura de Walisuma**, es decir, en su organización de Google Cloud y con su facturación, y no en la cuenta de NovuChat. Complementa a `DESPLIEGUE-GCP.md`, que sigue siendo la guía de comandos. Aquí se fija **dónde** vive cada cosa, **quién** tiene acceso y **en qué orden** se ejecuta.
 
@@ -88,6 +89,7 @@ Lo concede `bootstrap-gcp.sh --grupo-operadores` y **solo acepta grupos**, nunca
 | `roles/secretmanager.secretVersionAdder` | Solo `walisuma-odoo-api-key` y, cuando existan, las credenciales del proveedor de pago | Rotar credenciales de terceros sin leer el valor vigente |
 
 - **Los secretos HMAC no son escribibles por el operador** (`walisuma-order-token-secret`, `walisuma-revalidate-secret`), y tampoco el del webhook de pago (`walisuma-payment-webhook-secret`), aunque su valor venga del proveedor (§7). Quien agrega una versión conoce el valor, y con él podría fabricar tokens de cualquier pedido (que exponen el nombre del cliente) o firmar un webhook de «pagado». Los rota Walisuma, con PAM: agrega una versión (`DESPLIEGUE-GCP.md` §10) y despliega de nuevo. El bootstrap **no** rota secretos vigentes.
+- El bootstrap v1.6 concede `secretVersionAdder` **solo sobre la clave de Odoo**. Sobre las credenciales del proveedor de pago que prevé D3 no concede nada todavía (pendiente de decisión).
 - El grupo lo crea Walisuma en su Google Workspace y le agrega como miembros las cuentas de NovuChat. Hay que permitir **miembros externos** en el grupo **(verificar)** en la consola de administración.
 - **Solo Walisuma es *owner* y *manager* del grupo.** NovuChat no puede agregar miembros.
 - NovuChat se compromete por escrito a exigir la verificación en dos pasos en su dominio, porque Walisuma no puede imponerla a cuentas externas.
@@ -100,7 +102,7 @@ Lo concede `bootstrap-gcp.sh --grupo-operadores` y **solo acepta grupos**, nunca
 - **Sin `actAs` sobre la SA de runtime.** Según la referencia de roles de Cloud Run (consultada el 2026-12-29), desplegar una revisión exige `iam.serviceAccounts.actAs` sobre la identidad del servicio, y el operador no lo tiene. Por eso solo el pipeline crea revisiones. Que `update-traffic` (volver a una revisión anterior) no exija `actAs` está **(por verificar)** en staging con una cuenta de prueba antes del pase.
 - **`run.admin` incluye `run.services.setIamPolicy`.** El operador podría cambiar quién invoca el servicio. El sitio ya es público (`acceso: publico`), así que el riesgo es de disponibilidad (volver a activar la comprobación de IAM con `--invoker-iam-check`, y el sitio respondería 403) y no de exposición. Lo registran los Admin Activity logs, que son gratuitos y siempre están activos.
 - La SA de runtime no tiene roles de proyecto. Aunque alguien obtuviera `actAs`, no escalaría a nada más que leer sus secretos (§7).
-- `run.admin` también permite `services.delete`. Lo detecta la alerta del §4.2 y lo revierte el pipeline con un nuevo despliegue del último tag. Las variables y los secretos del servicio se restauran volviendo a correr el bootstrap, salvo la configuración del proveedor de pago, que se repone a mano (§7).
+- `run.admin` también permite `services.delete`. Lo detecta la alerta del §4.2 y lo revierte el pipeline con un nuevo despliegue del último tag. Las variables y los secretos del servicio se restauran volviendo a correr el bootstrap **con las mismas opciones** que la primera vez (§12).
 
 ### 4.4 Políticas de organización
 
@@ -141,10 +143,15 @@ En el proyecto de producción, con `gh` autenticado como titular del repositorio
 - Revisor obligatorio: Andres. El modo A es válido porque el repositorio es público.
 - Política de despliegue: solo tags `v[0-9]*.[0-9]*.[0-9]*`.
 
-Falta cargar, con botón de Andres:
+Falta cargar, con botón de Andres (tipos según `ci-multicloud.yml`):
 
-- Los secretos de la federación (arriba).
-- Las variables `CLOUD_RUN_SA_PROD` y **`CLOUD_RUN_SECRETS`**. La del repositorio es la de staging e incluye `PAYMENT_WEBHOOK_SECRET`; sin una propia del Environment, el despliegue de producción pediría un secreto que no existe.
+| Nombre | Tipo | Dónde | Valor |
+|---|---|---|---|
+| `GCP_WIF_PROVIDER` | Secreto | Environment `production` | Provider de producción, que imprime `setup-oidc-gcp.sh` |
+| `GCP_SA_DEPLOY_PROD` | Secreto | Environment `production` | `deploy-production@`, idem |
+| `GCP_WIF_PROVIDER_STAGING` | Secreto | Environment `production` o repositorio | El mismo valor que el `GCP_WIF_PROVIDER` del repositorio (provider de staging). Lo exige `copiar_imagen` (§10): dentro del Environment, `GCP_WIF_PROVIDER` es el de producción. `GCP_SA_DEPLOY_STAGING` ya es secreto del repositorio y también debe ser visible |
+| `CLOUD_RUN_SA_PROD` | Variable | Environment `production` | La imprime el bootstrap |
+| `CLOUD_RUN_SECRETS` | Variable | Environment `production` | La imprime el bootstrap. La del repositorio es la de staging; sin una propia del Environment, producción pediría secretos que no existen |
 
 El ID del proyecto va en `.devsecops.yml`, no en el Environment.
 
@@ -227,11 +234,12 @@ Rechazar por `Host` no sirve como control: Firebase reenvía con el `Host` de `*
 |---|---|---|
 | `walisuma-order-token-secret`, `walisuma-revalidate-secret` | Aleatorios de 48 bytes que genera el bootstrap. Nadie los ve | El bootstrap, y solo Walisuma para rotarlos, a mano (§4.2) |
 | `walisuma-odoo-api-key` | La clave API del Odoo de Walisuma, leída sin eco | El administrador de Walisuma al correr el bootstrap, o NovuChat después con `secretVersionAdder` |
-| `walisuma-payment-webhook-secret` | **El proveedor de pago**, no el bootstrap: con ManejoQRSimple debe ser igual a su `CONSUMIDOR_AVISO_SECRETO_<ID>` (PR 31). Un valor aleatorio haría fallar la firma de todos los avisos | Walisuma, al integrar el proveedor (§4.2) |
-| `walisuma-turnstile-secret-key` (`TURNSTILE_SECRET_KEY`, D6) | Cloudflare, al crear el widget con los dominios del sitio. La clave del sitio (`TURNSTILE_SITE_KEY`) es pública y va como variable. Se cargan juntas: con una sola, la aplicación rechaza la configuración. Un widget para staging y otro para producción, cada uno con su host exacto: nunca `run.app` ni `web.app` a secas, porque un dominio autoriza todos sus subdominios, también los ajenos | Walisuma o NovuChat |
+| `walisuma-payment-webhook-secret` | **El proveedor de pago**, no el bootstrap: con ManejoQRSimple debe ser igual a su `CONSUMIDOR_AVISO_SECRETO_<ID>` (PR 31). Un valor aleatorio haría fallar la firma de todos los avisos | Walisuma, al integrar el proveedor (§4.2): con `--manejoqr-url`, el bootstrap lo pide sin eco |
+| `walisuma-manejoqr-api-token` (`MANEJOQR_API_TOKEN`) | ManejoQRSimple: su `CONSUMIDOR_TOKEN_<ID>` | Igual que la anterior |
+| `walisuma-turnstile-secret-key` (`TURNSTILE_SECRET_KEY`, D6) | Cloudflare, al crear el widget con los dominios del sitio. La clave del sitio (`TURNSTILE_SITE_KEY`) es pública y va como variable. Se cargan juntas: con una sola, la aplicación rechaza la configuración. Un widget para staging y otro para producción, cada uno con su host exacto: nunca `run.app` ni `web.app` a secas, porque un dominio autoriza todos sus subdominios, también los ajenos | Walisuma o NovuChat: con `--turnstile-site-key`, el bootstrap la pide sin eco |
 | Credenciales del proveedor de pago (frentes 1 y 2) | Libélula o BISA | Igual que la anterior, cuando esos frentes definan los nombres |
 
-- **Alta del secreto del webhook**, al integrar el proveedor de pago: Walisuma lo crea leyendo el valor sin eco; se da `secretAccessor` solo sobre ese secreto a `walisuma-site-run@` y a `deploy-production@` (`--secretos` de `setup-oidc-gcp.sh`), y se agrega su línea a `CLOUD_RUN_SECRETS` del Environment `production`. Hasta entonces la aplicación falla cerrada: sin un proveedor real rechaza la configuración de producción y no atiende avisos.
+- **Alta de los secretos de terceros** (Turnstile y pago): el bootstrap v1.6 los crea leyendo cada valor sin eco y da `secretAccessor` solo sobre cada uno a `walisuma-site-run@`. Además hay que dárselo a `deploy-production@` (`--secretos` de `setup-oidc-gcp.sh`) y agregar sus líneas a `CLOUD_RUN_SECRETS` del Environment `production`. Sin un proveedor de pago real, la aplicación falla cerrada: rechaza la configuración de producción y no atiende avisos.
 - Los secretos **no se copian** desde el proyecto de staging de NovuChat. Producción genera los suyos.
 - Recomendado (GCP-06): habilitar los Data Access logs `DATA_READ` de Secret Manager en producción (03-hardening-por-nube.md §1.1).
 - El inventario de secretos y accesos (checklist 05, SEC-01) registra quién puede escribir cada secreto.
@@ -268,16 +276,39 @@ Tarifas oficiales consultadas el 2026-12-29 (las cifras en USD son de las págin
 | 2 | `bootstrap-gcp.sh --ambiente production --simular` (§12) y revisión del plan | Administrador de Walisuma (con Andres) | — |
 | 3 | `bootstrap-gcp.sh` aplicado | Administrador de Walisuma | Sí |
 | 3 bis | Añadir Firebase al proyecto (§5) | Administrador de Walisuma | Sí |
-| 4 | `setup-oidc-gcp.sh --ambiente prod --modo A --firebase hosting` y carga en el Environment | Andres o su sesión local | Sí (IAM) |
-| 4 bis | PAM (§4.1), retiro del owner del creador, alertas del §4.2 y verificación de GCP-02 con la herencia incluida | Administrador de Walisuma | Sí (IAM) |
-| 5 | Environment `production`: ya existe con revisor; cargar `CLOUD_RUN_SA_PROD` y `CLOUD_RUN_SECRETS` (§5) | Andres o su sesión local | Sí |
+| 4 | `setup-oidc-gcp.sh --ambiente prod --modo A --firebase hosting` | Andres o su sesión local | Sí (IAM) |
+| 4 bis | Medir que la imagen provisional responde 200 en `/health/` (abajo, «Primer canary») | Sesión local | — |
+| 5 | Environment `production` (ya existe con revisor): cargar los secretos y variables del §5 | Andres o su sesión local | Sí |
+| 5 bis | PR de `.devsecops.yml`: **etapa 1** de `production.url`, la dirección `*.run.app` (abajo) | Sesión del sitio | Fusión |
 | 6 | Pase (`/pase-a-produccion`): acta, tag `vX.Y.Z` y aprobación del Environment | Andres | Sí (producción) |
+| 6 bis | Alertas de pagos, vigilante y tarea diaria de producción (`alertas-gcp.sh`, en ese orden; `DESPLIEGUE-GCP.md` §10). Van **antes** de retirar el owner; la tarea exige que su ruta ya esté desplegada (paso 6) | Administrador de Walisuma (con Andres) | Sí, cada pieza |
+| 6 ter | PAM (§4.1), retiro del owner del creador, alertas de seguridad del §4.2 y verificación de GCP-02 con la herencia incluida | Administrador de Walisuma | Sí (IAM) |
 | 7 | Firebase Hosting: la entrada se publica **en el mismo pase del paso 6**. Aquí se comprueba que la reescritura llega al servicio con `--no-invoker-iam-check`, y que el ajuste sigue tras otro despliegue, en `walisuma-bo-prod.web.app` | Sesión local | — |
 | 8 | Dominio (solo con D6 en producción y verificado): TTL a 300 s un día antes; agregar en Firebase Hosting `walisuma.bo` y `www`, este último **como redirección** a `walisuma.bo` (§6.3); cargar los TXT y A del asistente; esperar el certificado | Walisuma (DNS) y Andres | Sí |
+| 8 bis | **Etapa 2**: `SITE_URL=https://walisuma.bo` en el servicio y PR de `.devsecops.yml` con `production.url: https://walisuma.bo`, solo cuando `https://walisuma.bo/health/` ya responde este sitio (abajo) | Sesión del sitio y Walisuma | Sí |
 | 9 | Search Console: enviar `https://walisuma.bo/sitemap.xml` | Walisuma | — |
 | 10 | Fase 2 (D2): staging en `walisuma-bo-staging`, WIF de staging, variables, y apagado y borrado de `walisuma-site-staging` y del proyecto `walisuma-site` de NovuChat | Andres | Sí, en cada paso |
 
 Requisitos del relevo que siguen vigentes: el proveedor de QR o de tarjeta real y el Odoo real conectados antes del paso 6. La aplicación rechaza el pago simulado en producción.
+
+### Dos etapas de `production.url`
+
+El canary del pipeline y la verificación posterior consultan `production.url` + `/health/`. Hoy `.devsecops.yml` dice `https://walisuma.bo`, que sigue siendo el WordPress y responde 404: con más de 2 fallos el canary devuelve el tráfico a la revisión anterior y el pase termina antes de publicar Firebase Hosting. La dirección `web.app` tampoco sirve la primera vez, porque Hosting se publica después del canary.
+
+1. **Etapa 1 (paso 5 bis), antes del primer tag:** la dirección `*.run.app` que imprime el bootstrap al terminar. El bootstrap se corre sin `--site-url`, así que `SITE_URL` queda en esa misma dirección; el widget de Turnstile debe autorizar ese host exacto.
+2. **Etapa 2 (paso 8 bis), solo después del DNS:** `https://walisuma.bo`, en `.devsecops.yml` (rige desde el siguiente tag) y en `SITE_URL` (§6.3). El widget de Turnstile debe autorizar `walisuma.bo`.
+
+**Pendiente de decisión:** cambiar `SITE_URL` crea una revisión, y eso exige `actAs` sobre la SA de runtime (§4.3). La lista de roles de PAM del §4.1 no lo incluye, así que después del paso 6 ter hay que resolver quién lo hace y con qué permiso.
+
+### Primer canary (riesgo NO verificado)
+
+En el primer pase, la revisión anterior es la imagen provisional `hello` que dejó el bootstrap, y el canary reparte 10 % a la nueva y 90 % a esa. **No está verificado que `hello` responda 200 en `/health/`.** Si no responde, fallarán casi todas las 12 comprobaciones, el tráfico volverá a `hello` y no se publicará Hosting. Se mide en el paso 4 bis, sin escribir nada:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' <dirección run.app>/health/
+```
+
+Si no da 200, no se crea el tag hasta decidir cómo se hace el primer pase.
 
 ## 10. Avisos a SeguridadGeneral
 
@@ -320,14 +351,24 @@ Para dejar de usarlo: PR que quite `hosting_entrada`, `infra/firebase/` y las pr
 8. **Odoo:** usuario de integración con clave API, id de la lista de precios en USD e id del producto de servicio «Envío» (`INTEGRACION-ODOO.md`), para que el administrador la cargue sin eco en el paso 3.
 9. **Ventana para el cambio de DNS:** fecha y hora de bajo tráfico, con el TTL bajado un día antes.
 
-## 12. Bootstrap de producción (`infra/gcp/bootstrap-gcp.sh` v1.5)
+## 12. Bootstrap de producción (`infra/gcp/bootstrap-gcp.sh` v1.6)
 
 ```bash
 infra/gcp/bootstrap-gcp.sh --project walisuma-bo-prod --ambiente production \
   --organizacion <ID-ORG> --cuenta-facturacion <XXXXXX-XXXXXX-XXXXXX> --presupuesto 50 \
   --grupo-operadores operadores-walisuma@walisuma.bo \
-  --con-odoo --odoo-shipping-product-id <ID-ENVÍO> --site-url https://walisuma.bo --min-instancias 1 --simular
+  --con-odoo --odoo-shipping-product-id <ID-ENVÍO> --min-instancias 1 \
+  --turnstile-site-key <CLAVE-DEL-SITIO> --manejoqr-url <URL-MANEJOQRSIMPLE> --simular
 ```
+
+Novedades de la v1.6:
+
+- `--odoo-protocol json2|jsonrpc` (omisión `json2`), `--odoo-login` (obligatorio con `jsonrpc`), `--odoo-company-id`, `--odoo-published-field` y `--odoo-extra-images`. Todas exigen `--con-odoo`.
+- `--turnstile-site-key` y `--manejoqr-url` piden sin eco, en este orden y después de la clave de Odoo, la clave secreta de Turnstile, el token de ManejoQRSimple y el secreto de avisos. Un secreto vigente no se pide ni se rota. En producción se rechazan las claves de prueba de Turnstile.
+- Las dos son opcionales: el servicio se puede crear antes de tener las claves, y el aviso final dice qué falta para vender. El aviso se basa en las opciones de esa ejecución, no en lo que ya tenga el servicio.
+- `gcloud` corre sin preguntas (`CLOUDSDK_CORE_DISABLE_PROMPTS=1`).
+
+**Al repetirlo sobre un servicio existente**, se dan las mismas opciones que antes: sin `--site-url`, `SITE_URL` vuelve a la dirección `*.run.app`; sin `--odoo-protocol`, el protocolo vuelve a `json2`; y la lista `CLOUD_RUN_SECRETS` que imprime solo incluye los secretos de esa ejecución, así que no se reemplaza la de GitHub por una más corta.
 
 Novedades de la v1.4, solo en producción (staging no cambia), con las mismas pruebas simuladas:
 
@@ -352,7 +393,7 @@ Novedades de la v1.3, probadas con el gcloud simulado (`tests/bootstrap-gcp.test
 |---|---|---|
 | Una versión nueva | `gcloud run services update-traffic walisuma-site --to-revisions <anterior>=100 --region us-east1 --project walisuma-bo-prod` (06-rollback-e-incidentes.md). Si la verificación del §4.3 muestra que exige `actAs`, la reversión la hace el pipeline, desplegando el tag anterior | Operador (NovuChat) o pipeline |
 | Firebase Hosting (configuración) | `firebase hosting:rollback` o la versión anterior desde la consola. Requiere `firebasehosting.admin`, que el operador no tiene | Walisuma con PAM, o el pipeline |
-| Un secreto alterado | `gcloud secrets versions disable <nueva>` y `enable <anterior>`, y una revisión nueva desde el pipeline para que las instancias lo vuelvan a leer. Si fue un secreto HMAC, rotarlo con el bootstrap | Walisuma con PAM |
+| Un secreto alterado | `gcloud secrets versions disable <nueva>` y `enable <anterior>`, y una revisión nueva desde el pipeline para que las instancias lo vuelvan a leer. Si fue un secreto HMAC, Walisuma lo rota a mano (§4.2): el bootstrap no rota | Walisuma con PAM |
 | El dominio | Restaurar los registros DNS anteriores, que apuntan al WordPress encendido. Con TTL de 300 s, la propagación tarda minutos | Walisuma (DNS) |
 | El bootstrap a medias | Es idempotente: se repite. No rota secretos vigentes ni reemplaza la imagen de un servicio existente | Administrador de Walisuma |
 | Toda la mudanza | Staging en NovuChat sigue intacto hasta la fase 2, y el DNS no cambia hasta el paso 8. Antes de ese paso, revertir es no publicar el dominio | Andres |
