@@ -10,6 +10,7 @@
 | 0.6 | 2026-12-30 | Conciliación diaria construida, apagada con la tarjeta (§5.2). Preguntas 11 a 14 para Libélula |
 | 0.7 | 2027-01-01 | §8: texto del correo «Pago por revisar» escrito, sin aplicar todavía |
 | 0.8 | 2027-01-01 | Conciliación: ventana de 30 días y una nota por cada pago (§5.2) |
+| 0.9 | 2027-01-01 | §8: el correo «Pago por revisar» ya describe la conciliación de 30 días; falta aplicarlo |
 
 > **Estado:** la compra con tarjeta está escrita y probada contra un simulador, y
 > **apagada**: sin `CARD_PAYMENT_PROVIDER` el sitio cobra solo con QR. No debe
@@ -474,7 +475,7 @@ comodines (PR 52).
 2. Hecha en código: la ventana es de 30 días (§5.2). Falta confirmar que Libélula la acepte (pregunta 11). Tras un
    corte de más de tres días se revisa a mano el panel de Libélula: un pago sin orden se avisaría recién el martes.
 3. Que el correo de «Pago por revisar» diga que puede haber más pagos y dónde verlos: con varios sin orden
-   llega uno solo, y la alerta es su único rastro en el sitio. **Escrito** (`infra/gcp/alertas-gcp.sh` 1.2);
+   llega uno solo, y la alerta es su único rastro en el sitio. **Escrito** (`infra/gcp/alertas-gcp.sh` 1.3, al día con §5.2);
    falta volver a aplicar las alertas en cada ambiente.
 4. Alertas, vigilante y tarea programada creados en producción, y un `orden_inexistente` probado de punta a punta.
 5. La limpieza sigue saltando los pedidos que tuvieron tarjeta. Si eso cambia, se revisa de nuevo.
