@@ -110,6 +110,10 @@ describe("qué hace con cada pago", () => {
 
   const sobrantes: [string, string, (t: ReturnType<typeof preparar>) => Promise<unknown> | void][] = [
     ["la orden pasó a QR", "no_vigente", async (t) => emitirQr(t.d, (await t.d.commerce.getOrder(REF))!)],
+    ["la orden pasó a QR y se confirmó", "no_vigente", async (t) => {
+      await emitirQr(t.d, (await t.d.commerce.getOrder(REF))!);
+      t.so.state = "sale";
+    }],
     ["la orden se anuló", "orden_anulada", (t) => void (t.so.state = "cancel")],
     ["la orden perdió su referencia", "no_vigente", (t) => void (t.so.reference = false)],
     ["una persona confirmó la orden", "orden_ya_confirmada", (t) => void (t.so.state = "sale")],
@@ -140,7 +144,6 @@ describe("qué hace con cada pago", () => {
   it.each([
     ["otro monto", (p: Record<string, unknown>[]) => p.map((x) => ({ ...x, monto_pagado: 1 }))],
     ["otra moneda", (p: Record<string, unknown>[]) => p.map((x) => ({ ...x, moneda: "USD" }))],
-    ["dos pagos del mismo cobro", (p: Record<string, unknown>[]) => [...p, { ...p[0], id_transaccion: "lib-2" }]],
   ])("con %s no confirma: anota y alerta una vez", async (_, alListar) => {
     const t = preparar();
     await t.pagada();
@@ -158,19 +161,186 @@ describe("qué hace con cada pago", () => {
     await t.correr();
     t.falso.alListar = (p) => [...p, { ...p[0], id_transaccion: "lib-2" }];
     await t.correr();
-    expect(t.revisar()).toEqual([expect.stringContaining("Bs 139.20 (solicitado: Bs 69.60)")]);
+    await t.correr();
+    expect(t.revisar()).toEqual([expect.stringMatching(/orden ya confirmada.*Bs 69\.60 por tarjeta.*:pago-[0-9a-f]{12}\]$/)]);
+    expect(alertas()).toEqual([{ alerta: "pago_revisar", ref: REF, tx: INTENTO, motivo: "orden_ya_confirmada" }]);
   });
 
+  /** Lo que una persona devolvería si suma las notas. */
+  const sumaNotas = (t: ReturnType<typeof preparar>) => t.revisar().reduce((s, n) => s + Number(/\. Bs ([\d.]+) /.exec(n)![1]), 0);
+
   it.each([
-    ["otra fecha", { fecha_pago: "2026-12-30 11:00:00" }, "139.20"],
-    ["otro monto", { monto_pagado: 50 }, "119.60"],
+    ["otra fecha", { fecha_pago: "2026-12-30 11:00:00" }, 139.2],
+    ["otro monto", { monto_pagado: 50 }, 119.6],
   ])("un segundo pago con el mismo número de Libélula y %s no se pierde", async (_, cambio, total) => {
     const t = preparar();
     await t.pagada();
     t.falso.alListar = (p) => [...p, { ...p[0], ...cambio }];
     await t.correr();
-    expect(t.revisar()).toEqual([expect.stringContaining(`Bs ${total} (solicitado: Bs 69.60)`)]);
+    await t.correr();
+    expect(t.revisar()).toHaveLength(2);
+    expect(sumaNotas(t)).toBeCloseTo(total);
+    expect(t.so.state).toBe("draft");
     expect(alertas()).toHaveLength(1);
+  });
+
+  it.each([
+    ["el primero", 1],
+    ["el segundo", 0],
+  ])("con dos pagos anotados, el pedido no se confirma cuando %s sale de la ventana", async (_, queda) => {
+    const t = preparar();
+    await t.pagada();
+    const dos = (p: Record<string, unknown>[]) => [p[0], { ...p[0], id_transaccion: "lib-2", fecha_pago: "2026-12-31 09:00:00" }];
+    t.falso.alListar = dos;
+    await t.correr();
+    t.falso.alListar = (p) => [dos(p)[queda]];
+    expect(await t.correr()).toBe(true);
+    expect(t.so.state).toBe("draft");
+    expect(t.revisar()).toHaveLength(2);
+    expect(alertas()).toHaveLength(1);
+  });
+
+  it("dos abonos que suman lo solicitado los revisa una persona, y no se repiten al quedar uno", async () => {
+    const t = preparar();
+    await t.pagada();
+    const partes = (p: Record<string, unknown>[]) => [{ ...p[0], monto_pagado: 30 }, { ...p[0], monto_pagado: 39.6 }];
+    t.falso.alListar = partes;
+    await t.correr();
+    t.falso.alListar = (p) => partes(p).slice(1);
+    await t.correr();
+    expect(t.so.state).toBe("draft");
+    expect(sumaNotas(t)).toBeCloseTo(69.6);
+    expect(alertas()).toHaveLength(1);
+  });
+
+  it("un abono por otro monto se anota aunque el cobro ya tenga una nota por lo solicitado", async () => {
+    const t = preparar();
+    await t.pagada();
+    t.so.state = "cancel";
+    await t.correr();
+    t.falso.alListar = (p) => p.map((x) => ({ ...x, monto_pagado: 1 }));
+    await t.correr();
+    await t.correr();
+    expect(t.revisar()).toEqual([expect.stringContaining("Bs 69.60 por"), expect.stringContaining("Bs 1.00 (solicitado: Bs 69.60)")]);
+    expect(alertas().map((a) => a.motivo)).toEqual(["orden_anulada", "monto_distinto"]);
+  });
+
+  it("si la orden confirmada con un pago doble se anula, también hay que devolver el primero", async () => {
+    const t = preparar();
+    await t.pagada();
+    await t.correr();
+    t.falso.alListar = (p) => [...p, { ...p[0], id_transaccion: "lib-2" }];
+    await t.correr();
+    t.so.state = "cancel";
+    await t.correr();
+    await t.correr();
+    expect(t.revisar()).toHaveLength(2);
+    expect(sumaNotas(t)).toBeCloseTo(139.2);
+    expect(alertas().map((a) => a.motivo)).toEqual(["orden_ya_confirmada", "orden_anulada"]);
+  });
+
+  it("si solo se guarda la primera de dos notas, falla, y el reintento escribe la que falta", async () => {
+    const t = preparar();
+    await t.pagada();
+    t.falso.alListar = (p) => [...p, { ...p[0], id_transaccion: "lib-2" }];
+    const e = t.nuevas();
+    const guardar = e.commerce.recordUnmatchedPayment.bind(e.commerce);
+    let veces = 0;
+    e.commerce.recordUnmatchedPayment = async (...a) => {
+      if (++veces === 2) throw new Error("caído");
+      return guardar(...a);
+    };
+    expect(await t.correr(e)).toBe(false);
+    expect(t.revisar()).toHaveLength(1);
+    expect(await t.correr()).toBe(true);
+    expect(t.revisar()).toHaveLength(2);
+    expect(sumaNotas(t)).toBeCloseTo(139.2);
+  });
+
+  it.each([69.6, 50])("dos filas iguales de Bs %d sin número de Libélula son dos pagos", async (monto_pagado) => {
+    const t = preparar();
+    await t.pagada();
+    t.falso.alListar = (p) => [p[0], p[0]].map((x) => ({ ...x, id_transaccion: null, monto_pagado }));
+    await t.correr();
+    await t.correr();
+    expect(t.revisar()).toHaveLength(2);
+    expect(sumaNotas(t)).toBeCloseTo(monto_pagado * 2);
+  });
+
+  it("anota el segundo pago con su fecha aunque la lista lo traiga primero, y no lo repite si la orden se anula", async () => {
+    const t = preparar();
+    await t.pagada();
+    await t.correr();
+    const segundo = (p: Record<string, unknown>[]) => ({ ...p[0], id_transaccion: "lib-2", fecha_pago: "2026-12-31 09:00:00" });
+    t.falso.alListar = (p) => [segundo(p), p[0]];
+    await t.correr();
+    expect(t.revisar()).toEqual([expect.stringContaining("2026-12-31T13:00:00.000Z")]);
+    t.so.state = "cancel";
+    // El primero ya salió de la ventana.
+    t.falso.alListar = (p) => [segundo(p)];
+    await t.correr();
+    expect(t.revisar()).toHaveLength(1);
+  });
+
+  it("un abono por otro monto y después uno exacto no confirman la orden", async () => {
+    const t = preparar();
+    await t.pagada();
+    const parcial = (p: Record<string, unknown>[]) => ({ ...p[0], monto_pagado: 50 });
+    t.falso.alListar = (p) => [parcial(p)];
+    await t.correr();
+    t.falso.alListar = (p) => [parcial(p), { ...p[0], id_transaccion: "lib-2" }];
+    await t.correr();
+    expect(t.so.state).toBe("draft");
+    expect(sumaNotas(t)).toBeCloseTo(119.6);
+    expect(alertas()).toHaveLength(2);
+  });
+
+  it("el mismo pago no se repite si la lista empieza a informar la moneda", async () => {
+    const t = preparar();
+    await t.pagada();
+    t.falso.alListar = (p) => p.map((x) => ({ ...x, monto_pagado: 50 }));
+    await t.correr();
+    t.falso.alListar = (p) => p.map((x) => ({ ...x, monto_pagado: 50, moneda: "BOB" }));
+    await t.correr();
+    expect(t.revisar()).toHaveLength(1);
+  });
+
+  it.each([
+    ["anularla", "cancel", "orden_anulada"],
+    ["confirmarla", "sale", "orden_ya_confirmada"],
+  ])("si la lista y la consulta no coinciden, %s en Odoo destraba la tarea", async (_, state, motivo) => {
+    const t = preparar();
+    await t.iniciar();
+    t.falso.pagosExtra.push({ identificador: INTENTO, id_transaccion: "lib-1", monto_pagado: 69.6 });
+    expect(await t.correr()).toBe(false);
+    expect(t.revisar()).toEqual([]);
+    t.so.state = state;
+    expect(await t.correr()).toBe(true);
+    expect(await t.correr()).toBe(true);
+    expect(t.revisar()).toHaveLength(1);
+    expect(alertas().map((a) => a.motivo)).toEqual(["sin_registrar", motivo]);
+  });
+
+  it("los pagos ya anotados no cuestan una lectura cada uno", async () => {
+    const t = preparar();
+    await t.pagada();
+    t.falso.alListar = (p) => p.map((x) => ({ ...x, monto_pagado: 1 }));
+    await t.correr();
+    const antes = t.odoo.llamadas.length;
+    await t.correr();
+    // La del control y las dos de `pagosAnotados`.
+    expect(t.odoo.llamadas.length - antes).toBe(3);
+  });
+
+  it("si otra corrida anotó el pago entretanto, no cuenta como nuevo", async () => {
+    const t = preparar();
+    await t.pagada();
+    t.falso.alListar = (p) => p.map((x) => ({ ...x, monto_pagado: 1 }));
+    const e = t.nuevas();
+    e.commerce.recordUnmatchedPayment = async () => false;
+    expect(await t.correr(e)).toBe(true);
+    expect(t.resumen()).toMatchObject({ por_revisar: 0, anotados: 1 });
+    expect(alertas()).toEqual([]);
   });
 
   it("dos órdenes con el mismo número de Libélula se confirman las dos", async () => {
@@ -192,8 +362,8 @@ describe("qué hace con cada pago", () => {
     t.falso.alListar = (p) => [...p, { ...p[0], id_transaccion: "lib-2" }];
     await t.correr();
     await t.correr();
-    expect(t.revisar()).toEqual([expect.stringContaining("Bs 69.60 por"), expect.stringContaining("Bs 139.20 (solicitado: Bs 69.60)")]);
-    expect(alertas().map((a) => a.motivo)).toEqual(["orden_anulada", "monto_distinto"]);
+    expect(t.revisar()).toEqual([expect.stringContaining("Bs 69.60 por"), expect.stringMatching(/está anulada.*Bs 69\.60 por/)]);
+    expect(alertas().map((a) => a.motivo)).toEqual(["orden_anulada", "orden_anulada"]);
   });
 
   it("si el aviso confirma la orden durante la corrida, no hay nada que revisar", async () => {
@@ -298,6 +468,61 @@ describe("pagos sin una orden", () => {
     expect(await t.correr()).toBe(false);
     expect(leer).toHaveBeenCalled();
     expect(alertas()).toEqual([{ alerta: "pago_revisar", ref: undefined, tx: "lib-2", motivo: "orden_inexistente" }]);
+  });
+});
+
+describe("ventana de 30 días", () => {
+  const el = (fecha: string) => vi.setSystemTime(new Date(`${fecha}T10:30:00Z`)); // 06:30 en La Paz
+
+  it("sigue buscando el pago que Odoo no deja aplicar, y lo confirma cuando se arregla", async () => {
+    const t = preparar();
+    await t.pagada();
+    t.fallas.add("sale.order.action_confirm");
+    el("2027-01-09");
+    expect(await t.correr()).toBe(false);
+    expect(alertas()).toEqual([{ alerta: "pago_revisar", ref: REF, tx: INTENTO, motivo: "sin_registrar" }]);
+    t.fallas.clear();
+    el("2027-01-29");
+    expect(await t.correr()).toBe(true);
+    expect(t.so.state).toBe("sale");
+  });
+
+  it("no pide pagos más antiguos", async () => {
+    const t = preparar();
+    await t.pagada();
+    el("2027-01-30");
+    expect(await t.correr()).toBe(true);
+    expect(t.resumen()).toMatchObject({ pagos: 0 });
+  });
+
+  it("avisa un pago sin orden a diario solo tres días; después, los martes, igual que al vigilante", async () => {
+    const t = preparar();
+    t.falso.pagosExtra.push({ identificador: idIntento("staging", "S00099", 69.6, "2026-12-30"), id_transaccion: "lib-1", monto_pagado: 69.6, fecha_pago: "2026-12-30 10:00:00" });
+    const resultado: [string, number, boolean][] = [];
+    for (const dia of ["2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04", "2027-01-05", "2027-01-06"]) {
+      el(dia);
+      lineas.length = pings.length = 0;
+      expect(await t.correr()).toBe(true);
+      resultado.push([dia, alertas().filter((a) => a.motivo === "orden_inexistente").length, pings[0].endsWith("/fail")]);
+    }
+    expect(resultado).toEqual([
+      ["2026-12-31", 1, true],
+      ["2027-01-01", 1, true],
+      ["2027-01-02", 1, true],
+      ["2027-01-03", 0, false],
+      ["2027-01-04", 0, false],
+      ["2027-01-05", 1, true], // martes
+      ["2027-01-06", 0, false],
+    ]);
+  });
+
+  it("sin fecha, un pago sin orden se avisa siempre", async () => {
+    const t = preparar();
+    t.falso.pagosExtra.push({ identificador: "x", id_transaccion: "lib-1", monto_pagado: 1 });
+    el("2027-01-20");
+    await t.correr();
+    expect(alertas()).toHaveLength(1);
+    expect(pings).toEqual(["/ping/secreto/fail"]);
   });
 });
 
@@ -411,7 +636,7 @@ describe("lista de pagos de Libélula", () => {
     expect(t.falso.llamadas.at(-1)).toMatchObject({
       url: "https://api.libelula.bo/rest/deuda/consultar_pagos",
       init: { method: "POST", redirect: "error" },
-      cuerpo: { fecha_inicial: "2026-12-27 00:00:00", fecha_final: "2026-12-31 23:59:59" },
+      cuerpo: { fecha_inicial: "2026-11-30 00:00:00", fecha_final: "2026-12-31 23:59:59" },
     });
   });
 

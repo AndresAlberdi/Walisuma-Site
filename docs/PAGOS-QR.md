@@ -5,6 +5,9 @@
 | 1.0 | 2026-12-15 | Versión inicial: contrato del proveedor, proveedor simulado y criterios para integrar uno real |
 | 1.1 | 2026-12-29 | Proveedor real elegido: QR del Banco BISA a través de ManejoQRSimple (`PAYMENT_PROVIDER=manejoqr`, §4); preguntas al banco (§5) |
 | 1.2 | 2026-12-30 | §1.1: las alertas ya existen en staging; faltan en producción |
+| 1.3 | 2027-01-01 | §1.2: la tarea diaria y el vigilante ya están activos en staging; faltan en producción |
+| 1.4 | 2027-01-01 | §1 y §4: se entrega el mismo QR mientras siga vigente (PR 60); §1.1: señal `tope_pedidos` (PR 62) |
+| 1.5 | 2027-01-01 | §1, §1.1 y §4.4: tope de 5 QR por pedido, comparación con el monto registrado y relectura antes de guardar (PR 70) |
 
 El sitio cobra en **bolivianos** con un **QR interoperable** que el cliente paga desde la aplicación de su banco. El banco de Walisuma es el **Banco BISA**, y el sitio llega a él a través de **ManejoQRSimple** (§4; decisión de Andres del 29/12/2026). El código depende de una interfaz: hay un proveedor simulado para desarrollo y staging y el adaptador de ManejoQRSimple.
 
@@ -16,27 +19,31 @@ El sitio cobra en **bolivianos** con un **QR interoperable** que el cliente paga
 |---|---|
 | `createQr({ orderRef, amountBob, description, expiresInMinutes })` | Emite el QR y devuelve `transactionId`, el contenido a codificar (`qrPayload`) o la imagen (`qrImage`) y el vencimiento |
 | `getStatus(transactionId)` | Consulta el estado: `pending`, `paid`, `expired` o `failed` |
-| `cancel?(transactionId)` | Anula un QR pendiente al regenerarlo (si el proveedor lo permite) |
+| `cancel?(transactionId)` | Anula un QR pendiente antes de emitir otro (si el proveedor lo permite) |
+| `recuperarQr?(transactionId, amountBob)` | Devuelve el QR ya emitido si todavía se puede pagar por ese monto; si no, `null`. No emite ni anula nada |
 | `parseWebhook(rawBody, headers)` | **Verifica la autenticidad** de la notificación y la interpreta; debe lanzar error si la firma no es válida |
 
 El caso de uso (`lib/checkout/servicio.ts`) ya resuelve lo que es común a cualquier proveedor:
 
 - Monto en BOB calculado en centavos enteros con la tasa vigente; la tasa queda anotada en el pedido.
-- Un solo QR vigente por pedido; regenerar anula el anterior; un pedido pagado no admite otro QR.
+- Un solo QR vigente por pedido y **5 por pedido como máximo**, contando el primero (`MAX_QR_POR_PEDIDO`). Se cuentan en las notas del pedido (un QR anterior cuya nota no se guardó puede no contarse), así que el tope sobrevive a reinicios y vale para todas las instancias; si Odoo no deja contarlos, no se emite. Agotados, el último se conserva mientras se pueda pagar y la respuesta es un 429 que ofrece la tarjeta, si está encendida, o el contacto.
+- Volver a entregar el QR vigente no suma. Pedirlo otra vez entrega **el mismo** si sigue activo, le quedan al menos 5 minutos de vigencia y cobra el monto de hoy. Si no, si el proveedor no responde a tiempo o si no implementa `recuperarQr` (el simulado), se verifica y se anula el anterior antes de emitir otro. Un pedido pagado no admite otro QR.
 - Solo la **transacción vigente** puede confirmar el pedido; el pago de una transacción anterior se comprueba con el proveedor y queda como nota «REVISAR» en la orden.
 - Confirmación idempotente en Odoo (`action_confirm` una sola vez) con nota del monto cobrado.
-- El pago solo confirma si el monto cobrado (`amountBob`) es igual al solicitado (`requestedBob`): todo proveedor debe informar ambos.
+- El pago solo confirma si el monto cobrado (`amountBob`) es igual al solicitado (`requestedBob`): todo proveedor debe informar ambos. Además se compara con el **monto registrado** en la nota al emitir; si difiere, queda por revisar. Sin esa nota se confirma y queda un WARNING (decisión de Andres, 1/1/2027).
+- Antes de guardar un QR nuevo se relee el pedido: si se pagó, se anuló o cambió de cobro, el QR se anula y no se entrega.
 - Sondeo del navegador cada 4 s (`GET /api/pedidos/<ref>/`) **y** webhook (`POST /api/pagos/webhook/<proveedor>/`): basta con que llegue uno.
 
 ### 1.1 Señales para las alertas
 
-Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas de Cloud Monitoring filtran por ese campo, no por el texto: renombrarlo apaga la alerta. Solo llevan `ref`, `proveedor`, `tx` y `motivo`. **Las políticas están creadas en staging desde el 2026-12-30; faltan en producción** (`DESPLIEGUE-GCP.md` §10).
+Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas de Cloud Monitoring filtran por ese campo, no por el texto: renombrarlo apaga la alerta. Solo llevan `ref`, `proveedor`, `tx` y `motivo`. **Las políticas están creadas en staging desde el 2026-12-30, salvo la de `tope_pedidos`; faltan en producción** (`DESPLIEGUE-GCP.md` §10).
 
 | `alerta` | Cuándo | `motivo` |
 |---|---|---|
 | `pago_revisar` | Hay dinero sin aplicar a una orden. Una vez por pago, salvo consultas simultáneas; `sin_registrar` y `orden_inexistente` pueden repetirse | `orden_anulada`, `orden_ya_confirmada`, `no_vigente`, `monto_distinto`, `orden_inexistente`, `sin_registrar`; `prueba_semanal` no es un pago (§1.2) |
 | `aviso_pago_fallido` | Un aviso con firma válida terminó en error. Un fallo aislado se resuelve con el reintento | `error_al_procesar`, `aviso_no_reconocido` |
-| `cobro_por_verificar` | El cliente pide otro cobro y el anterior es de un proveedor no configurado; o recibió otro cobro con el QR anterior vencido y sin que el banco respondiera al verificarlo (`tx` es el anterior: revise siempre en ManejoQRSimple si se pagó; dos solicitudes simultáneas pueden repetirla); o la limpieza (§1.3) no pudo comprobar un pedido que anuló. No prueba que haya dinero | `proveedor_no_configurado`, `vencido_sin_verificar`, `anulacion_sin_comprobar` |
+| `cobro_por_verificar` | El cliente pide otro cobro y el anterior es de un proveedor no configurado; o recibió otro cobro con el QR anterior vencido y sin que el banco respondiera al verificarlo (`tx` es el anterior: revise siempre en ManejoQRSimple si se pagó; dos solicitudes simultáneas pueden repetirla); o la limpieza (§1.3) no pudo comprobar un pedido que anuló; o no se pudo anular un QR que no se entregó, porque el pedido cambió mientras se emitía (`tx` es ese QR, que normalmente no figura en las notas; si dos solicitudes lo compartieron, puede ser el que pagó el pedido). No prueba que haya dinero | `proveedor_no_configurado`, `vencido_sin_verificar`, `anulacion_sin_comprobar` |
+| `tope_pedidos` | El sitio rechaza pedidos nuevos: llegó a `MAX_PEDIDOS_PENDIENTES_POR_HORA` pedidos sin pagar en 60 minutos (`HOSTING-WALISUMA.md` §6.3). No hay dinero en juego. Una vez cada 10 minutos por instancia, mientras siga rechazando; no lleva `ref`, `proveedor` ni `tx` | `pendientes_por_hora` |
 
 ### 1.2 Tarea diaria de control
 
@@ -46,7 +53,7 @@ Registros `ERROR` con el campo fijo `alerta` (`lib/alertas.ts`). Las políticas 
 2. Avisa a `VIGILANTE_URL` (Healthchecks.io): normal si no hay ninguna, `/fail` si hay alguna o no pudo leer.
 3. Los lunes emite `pago_revisar` con `motivo: "prueba_semanal"`, para probar la alerta de punta a punta.
 
-Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, para que Cloud Scheduler reintente. La llama Cloud Scheduler con un token OIDC de Google: se comprueban firma, emisor, vencimiento, audiencia (`TAREAS_AUDIENCIA`) y cuenta (`TAREAS_CUENTA`, con el correo verificado). Sin esas dos variables responde 404. **La tarea programada, la cuenta y el vigilante aún no están creados**, y no concilia los QR con el proveedor. Con la tarjeta encendida, sí concilia sus pagos (`docs/PAGOS-TARJETA.md` §5.2).
+Responde 200 si pudo leer y avisar, aunque haya pagos por revisar; 503 si no, para que Cloud Scheduler reintente. La llama Cloud Scheduler con un token OIDC de Google: se comprueban firma, emisor, vencimiento, audiencia (`TAREAS_AUDIENCIA`) y cuenta (`TAREAS_CUENTA`, con el correo verificado). Sin esas dos variables responde 404. **La tarea programada, la cuenta y el vigilante están activos en staging y faltan en producción** (`DESPLIEGUE-GCP.md` §10). La tarea no concilia los QR con el proveedor. Con la tarjeta encendida, sí concilia sus pagos (`docs/PAGOS-TARJETA.md` §5.2).
 
 ### 1.3 Limpieza de pedidos sin pagar
 
@@ -132,7 +139,7 @@ Navegador ──► walisuma.bo (Cloud Run) ──Bearer──► ManejoQRSimple
 
 | Sitio (`QrPaymentProvider`) | ManejoQRSimple | Notas |
 |---|---|---|
-| `createQr` | `POST /api/v1/cobros` | `referenciaExterna` = referencia del pedido + `.` + sufijo derivado de `idempotencyKey` (la transacción anterior de la orden, o `inicial`). Dos emisiones simultáneas de la misma orden comparten referencia y ManejoQRSimple devuelve **un solo QR**. Si esa referencia ya terminó sin pago (`ANULADO`, `VENCIDO`, `RECHAZADO`), se emite con otra también determinista (derivada de ese cobro) y no hay un tercer intento. Si tiene un pago, no se emite (409). Si se usó con otro monto (`409 IMPORTE_DISTINTO`, por un cambio de tasa), se emite con una referencia propia del monto; el QR anterior vence solo. `monto` en texto decimal desde centavos. `horasDeVigencia` = minutos del sitio redondeados hacia arriba a horas (mínimo 1). Si la creación no trae la imagen, se pide a `GET /cobros/:id/qr`. Si el sitio no puede usar el QR emitido (monto distinto, sin QR), lo **anula**. |
+| `createQr` | `POST /api/v1/cobros` | `referenciaExterna` = referencia del pedido + `.` + sufijo derivado de `idempotencyKey` (la transacción anterior de la orden, o `inicial`; si el cobro anterior era con tarjeta, se le agrega cuántos QR se emitieron). Dos emisiones simultáneas de la misma orden comparten referencia y ManejoQRSimple devuelve **un solo QR**. Si esa referencia ya terminó sin pago (`ANULADO`, `VENCIDO`, `RECHAZADO`), se emite con otra también determinista (derivada de ese cobro) y no hay un tercer intento. Si tiene un pago, no se emite (409). Si se usó con otro monto (`409 IMPORTE_DISTINTO`, por un cambio de tasa), se emite con una referencia propia del monto; el QR anterior vence solo. `monto` en texto decimal desde centavos. `horasDeVigencia` = minutos del sitio redondeados hacia arriba a horas (mínimo 1). Si la creación no trae la imagen, se pide a `GET /cobros/:id/qr`. Si el sitio no puede usar el QR emitido (monto distinto, sin QR), lo **anula**. |
 | `getStatus` | `GET /api/v1/cobros/:id` | **Fuente de verdad.** No toca al banco: lee el estado que mantiene el satélite. |
 | `cancel` | `GET` y `POST /api/v1/cobros/:id/anular` | Un `VENCIDO` también se anula: así ManejoQRSimple vuelve a consultar al banco y, si hubo un pago tardío, pasa el cobro a `EN_REVISION` y responde 409. Si el banco no responde (5xx o sin respuesta; un 400, 401 o 429 es un rechazo), `cancel` falla: la limpieza no anula el pedido, y el comprador recibe otro cobro solo si el anterior ya figuraba vencido y la relectura sigue sin mostrar dinero, con la señal `cobro_por_verificar`. `ANULADO` y `RECHAZADO` son definitivos y no se tocan. Cualquier 409 (`PAGADO_NO_SE_ANULA`, `PAGO_TARDIO_EN_REVISION`, `TRANSICION_*` en `PAGO_DETECTADO` o `EN_REVISION`) detiene al caso de uso, que **no emite otro QR**. |
 | `parseWebhook` | Aviso `cobro.confirmado` | Cabecera `X-MQS-Firma: t=<s>,v1=<hmac>`; HMAC-SHA256 sobre `<t>.<cuerpo crudo>`, comparación en tiempo constante, tolerancia de 300 s. Es un acelerador: el caso de uso vuelve a consultar `getStatus` antes de confirmar. URL a registrar: `https://walisuma.bo/api/pagos/webhook/manejoqr/`. |
@@ -154,7 +161,7 @@ Las credenciales de BISA viven **solo** en ManejoQRSimple (su archivo de cuenta,
 ### 4.3 Disponibilidad y conciliación
 
 - Si ManejoQRSimple no responde, responde 429 o 5xx, o el banco rechaza la emisión, el cliente recibe un 503 con «El cobro con QR no está disponible en este momento». Un 409 recibe un mensaje propio («La orden ya fue pagada» o «El pago anterior está en revisión»). El código del contrato queda en el registro, nunca el token ni la URL. El sitio no reintenta solo: cada intento gasta cupo.
-- **Cupo:** ManejoQRSimple limita las emisiones por hora del consumidor. Para que un visitante no lo agote regenerando QR, el sitio aplica antes un tope propio (`MANEJOQR_MAX_QR_POR_HORA`) en cada instancia. Es en memoria: con varias instancias se multiplica por su número.
+- **Cupo:** ManejoQRSimple limita las emisiones por hora del consumidor. Volver a pedir un QR vigente no gasta cupo si se puede recuperar (§1). Para que las emisiones nuevas no lo agoten, el sitio aplica antes un tope propio (`MANEJOQR_MAX_QR_POR_HORA`) en cada instancia. Es en memoria: con varias instancias se multiplica por su número.
 - Conciliación: el estado de cada transacción sale de `GET /api/v1/cobros/:id`. Para un cierre, `GET /api/v1/cobros?desde=&hasta=` (aún no lo usa el sitio). El cierre diario contra el banco y los abonos sin cobro los resuelve ManejoQRSimple.
 - La referencia del pedido viaja como glosa opaca. ManejoQRSimple no recibe datos de la clienta.
 
@@ -169,11 +176,10 @@ Las credenciales de BISA viven **solo** en ManejoQRSimple (su archivo de cuenta,
 3. Alta del consumidor `walisuma` (token, cuenta y URL/secreto del aviso) y secretos en el Secret Manager del sitio.
 4. Pruebas en staging del §3, paso 5: pago aprobado, vencido, regenerado, aviso duplicado y aviso con firma inválida (401 sin efectos).
 5. Pendientes de la revisión de seguridad del 29/12/2026, con compromiso a 30 días y antes del paso 4:
-   - **(MEDIUM)** un solo visitante puede agotar el tope local (unas 36 emisiones por hora en el checkout y 30 por orden al regenerar), y entonces la instancia deja de cobrar hasta el final de la hora; el tope tampoco se comparte entre instancias. Falta:
-     - un contador compartido;
-     - devolver el mismo QR mientras siga vigente, en vez de emitir otro al regenerar;
-     - un tope persistente de regeneraciones por orden.
-   - **(LOW)** al confirmar, comparar `pago.amountBob` con el monto registrado en `attachPayment` (`lib/checkout/servicio.ts`). Hoy se compara con el monto que ManejoQRSimple informa del cobro.
+   - **(MEDIUM)** un solo visitante puede agotar el tope local (unas 36 emisiones por hora en el checkout), y entonces la instancia deja de cobrar hasta el final de la hora; el tope tampoco se comparte entre instancias. Regenerar quedó limitado a 5 QR por pedido (§1). Falta un contador compartido.
+
+     Desde el PR 60 se devuelve el mismo QR mientras siga vigente, así que repetir la solicitud no gasta el tope si se puede recuperar (§1).
+   - ~~**(LOW)** al confirmar, comparar el monto con el registrado en `attachPayment`~~: hecho (PR 70, §1).
 
 ## 5. Preguntas para el Banco BISA
 

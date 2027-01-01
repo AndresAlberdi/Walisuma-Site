@@ -15,5 +15,6 @@ export function dependencias(): Dependencias {
     catalogo: catalogoCacheado,
     envios: c.SHIPPING_METHODS,
     minutosQr: c.PAYMENT_QR_EXPIRY_MINUTES,
+    maxPedidosPendientes: c.MAX_PEDIDOS_PENDIENTES_POR_HORA,
   };
 }

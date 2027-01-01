@@ -13,12 +13,15 @@ const SENALES = {
   aviso_pago_fallido: "Un aviso de pago auténtico no se pudo procesar",
   /** La orden tiene un cobro que el sitio no puede consultar. No prueba que haya dinero. */
   cobro_por_verificar: "La orden tiene un cobro que el sitio no pudo comprobar",
+  /** El sitio deja de vender hasta que baje la cuenta. No hay dinero en juego. */
+  tope_pedidos: "Tope de pedidos sin pagar alcanzado: se rechazan pedidos nuevos",
 } as const;
 
 interface Motivos {
   pago_revisar: MotivoRevision | "orden_inexistente" | "sin_registrar" | "prueba_semanal";
   aviso_pago_fallido: "error_al_procesar" | "aviso_no_reconocido";
   cobro_por_verificar: "proveedor_no_configurado" | "anulacion_sin_comprobar" | "vencido_sin_verificar";
+  tope_pedidos: "pendientes_por_hora";
 }
 
 const ID_VALIDO = /^[A-Za-z0-9._:-]{1,200}$/;

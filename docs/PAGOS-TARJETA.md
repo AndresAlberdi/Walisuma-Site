@@ -8,6 +8,10 @@
 | 0.4 | 2026-12-30 | Manual oficial v2.145 leído completo: §2 con páginas citadas, §4 ajustado a lo que la API permite, cliente y pruebas (§5), decisiones y preguntas nuevas (§6 y §7), condiciones para conectar según las revisiones de código y de seguridad (§8) |
 | 0.5 | 2026-12-30 | Compra con tarjeta construida y **apagada por omisión**: configuración, ruta de cobro, ruta del aviso y página (§5). Estado de cada condición en §8 |
 | 0.6 | 2026-12-30 | Conciliación diaria construida, apagada con la tarjeta (§5.2). Preguntas 11 a 14 para Libélula |
+| 0.7 | 2027-01-01 | §8: texto del correo «Pago por revisar» escrito, sin aplicar todavía |
+| 0.8 | 2027-01-01 | Conciliación: ventana de 30 días y una nota por cada pago (§5.2) |
+| 0.9 | 2027-01-01 | §8: el correo «Pago por revisar» ya describe la conciliación de 30 días; falta aplicarlo |
+| 0.10 | 2027-01-01 | §5.2 y §8: un pago por revisar impide confirmar el pedido desde la página y el aviso (PR 70) |
 
 > **Estado:** la compra con tarjeta está escrita y probada contra un simulador, y
 > **apagada**: sin `CARD_PAYMENT_PROVIDER` el sitio cobra solo con QR. No debe
@@ -182,7 +186,7 @@ aditivo** y se coordina con la sesión Principal antes de editarlos.
 - **Limpieza de órdenes sin pagar** (D6, `docs/HOSTING-WALISUMA.md` §6.3): con tarjeta
   no puede usar los minutos del QR. Debe esperar el fin del día de vencimiento de
   Libélula **y un margen de horas**, y consultar el cobro antes de cancelar (§8, C2).
-- Límite de intentos por orden (como hoy con el QR: 5 cada 10 minutos).
+- Límite de intentos por orden (como hoy con el QR: 5 cada 10 minutos, además del tope de 5 QR por pedido).
 
 ### 4.3 Idempotencia
 
@@ -321,32 +325,44 @@ El modo lo declara una persona: que la llave sea de verdad la real solo lo prueb
 compra mínima del §4.9.
 
 **Al apagar** con cobros en curso, el sitio deja de seguirlos: su aviso recibe 404 y esos
-pedidos no pueden pasar a QR (señal `cobro_por_verificar`), y la conciliación tampoco corre. Antes, espere el fin del día
+pedidos no pueden pasar a QR (señal `cobro_por_verificar`), y la conciliación tampoco corre. Antes de apagar, espere el fin del día
 de vencimiento o revise en el panel de Libélula los pagos de esos pedidos.
+
+**Antes de volver a
+encender**, anule en Odoo toda orden cuyo pago se haya devuelto: la conciliación mira 30 días atrás y podría
+confirmarla.
 
 ### 5.2 Conciliación diaria
 
 Parte de la tarea diaria (`docs/PAGOS-QR.md` §1.2). Solo corre con la tarjeta encendida, entre el
 control de pagos por revisar y la limpieza de pedidos. Código: `lib/tareas/conciliacion.ts`.
 
-1. Pide a `consultar_pagos` los últimos tres días. Repetir la ventana cubre demoras y corridas fallidas.
+1. Pide a `consultar_pagos` los últimos 30 días. Repetir la ventana cubre demoras, cortes y el pago que Odoo
+   no deja aplicar.
 2. El identificador de cada pago dice de qué orden es, aunque Odoo haya perdido el intento.
-3. Dos lecturas en Odoo descartan los pagos ya anotados en su propia orden. Los demás se consultan
-   uno por uno: confirman la orden pendiente o quedan anotados con la alerta `pago_revisar`.
+3. Dos lecturas en Odoo descartan los pagos ya anotados en su propia orden. Los demás se revisan
+   uno por uno: si la orden está pendiente y hay un solo pago exacto, se consulta el cobro y se confirma; si
+   no, quedan anotados con la alerta `pago_revisar`.
 4. Compara lo **abonado** con lo solicitado: es lo único que lo informa.
+5. Si un cobro tiene otro monto o más de un pago, no confirma la orden: deja **una nota por cada pago, con su
+   monto**, y una alerta. El pago que confirmó la orden no se anota. Un pago ya anotado no confirma la orden
+   aunque después quede solo en la lista.
 
 | Qué pasa | Qué hace la tarea |
 |---|---|
 | Libélula u Odoo no responden, una nota no se guarda, la lista viene incompleta o falta tiempo | Falla y avisa al vigilante. Cloud Scheduler reintenta y la limpieza no corre |
-| Pago sin orden, o con un identificador que no es del sitio | Alerta `pago_revisar` con motivo `orden_inexistente` y termina bien: reintentar no lo arregla. El vigilante recibe la falla, igual que con un pago por revisar |
+| Pago sin orden, o con un identificador que no es del sitio | Alerta `pago_revisar` con motivo `orden_inexistente` y termina bien: reintentar no lo arregla. El vigilante recibe la falla los días en que se avisa |
 
-Esa segunda alerta se repite en cada corrida, también en las que fallan, hasta que el pago sale de la
-ventana: no hay orden donde anotarlo y Cloud Scheduler no informa el número de intento.
-Por un solo pago son 3 corridas, o 4 si entró antes de las 06:30: 3 o 4 correos de «Pago por revisar». Si
-la tarea además falla por otra causa, la señal sale hasta 12 veces, y el límite de un correo cada
-5 minutos agrupa las seguidas. El vigilante recibe la falla en cada corrida. Si el
-identificador es ajeno, la alerta lleva el `id_transaccion` de Libélula, porque el otro podría ser un
-dato personal.
+Un pago sin orden no se puede anotar, así que su alerta se repite: en cada corrida mientras tenga menos de
+tres días y después solo los martes, hasta que sale de la ventana. Son 3 correos de «Pago por revisar» en los
+primeros días y hasta 4 recordatorios. Si la tarea además falla por otra causa, los reintentos repiten la
+señal, y el límite de un correo cada 5 minutos agrupa las seguidas. El vigilante recibe la falla
+esos mismos días. Sin fecha legible se trata siempre como reciente. Si el identificador es ajeno, la
+alerta lleva el `id_transaccion` de Libélula, porque el otro podría ser un dato personal.
+
+**Un pago que Odoo nunca deja aplicar** da un `sin_registrar` diario y la falla en el vigilante hasta que se
+resuelva, por 30 días como máximo. Mientras tanto la limpieza de pedidos no corre. Se resuelve confirmando o
+anulando la orden en Odoo: la corrida siguiente anota el pago.
 
 **Tiempo.** El control y la conciliación comparten 30 s; el peor caso de la tarea sigue en 51 de los
 60 s de Cloud Run. Capacidad, **supuesta y sin medir** en el Odoo real: a 0,4 s por llamada y tres
@@ -360,15 +376,30 @@ Si no alcanza, la corrida falla y el reintento sigue con los que faltan.
 | Sin pagos en el rango responde `error: 0` y una lista vacía | La tarea falla todos los días sin ventas |
 | Las fechas van en una zona cercana a la de Bolivia. Se piden días enteros y uno más al final | Con más de 6 h de diferencia faltarían los pagos más antiguos de la ventana, ya vistos el día anterior |
 | La lista llega entera. Si el mensaje anuncia otra cantidad, la tarea falla | Un recorte sin anuncio pasaría inadvertido |
-| Un pago aparece dentro de los tres días | Uno que aparezca más tarde con su fecha original no se vería |
-| `moneda` puede faltar, como en el ejemplo. Al revisar un pago, la moneda se comprueba con la consulta del cobro | — |
+| Acepta un rango de 30 días | La tarea falla todos los días |
+| Un pago aparece dentro de los 30 días | Uno que aparezca más tarde con su fecha original no se vería. Si aparece después de tres días y no tiene orden, se avisa el martes |
+| `moneda` puede faltar, como en el ejemplo. La moneda se comprueba con la consulta del cobro antes de confirmar una orden | La nota de un pago que no confirma diría «Bs» aunque fuera otra moneda |
 | Si `moneda` viene, es «BOB» | Con «Bs», ningún pago pendiente se confirmaría: quedarían por revisar |
 | Dos filas iguales en todo son el mismo pago | Dos pagos idénticos hasta en la hora y el número se contarían como uno. Se registra cuántas filas se descartan |
+| La fecha, el número, el monto y la moneda de un pago no cambian entre una lista y otra | El mismo pago se anotaría dos veces |
 | Acepta una fecha final futura | La tarea falla todos los días |
 | La cuenta de Libélula es solo del sitio | Cada cobro ajeno daría una alerta diaria |
 
-**Límites.** Una nota por monto distinto no impide que el pedido se confirme después: la página y el aviso
-solo ven el valor de la deuda, no lo abonado. Con la tarjeta apagada no concilia: vea «Al apagar» en §5.1. Si una persona confirma a mano
+**Límites.** La página y el aviso solo ven el valor de la deuda, no lo abonado. Si el pedido ya tiene anotado un
+pago de ese cobro por revisar, no lo confirman (§8, condición 7); si todavía no está anotado, sí podrían. Por eso,
+**al devolver el dinero hay que anular la orden**, antes de devolverlo. Por la misma razón, la página puede anotar el valor de la deuda y la conciliación, lo abonado: si un cobro tiene una nota
+por lo solicitado y otra por un monto distinto, compruebe en el panel de Libélula cuántos pagos hubo antes de
+devolver. Otros casos:
+
+- Dos abonos que juntos suman lo solicitado quedan por revisar.
+- Con dos pagos exactos y la orden pendiente, las dos notas dicen «el monto pagado no es el solicitado»: lo que
+  no coincide es el total.
+- Si el aviso confirma la orden justo mientras se anotan sus dos pagos, queda también una nota por el que la
+  confirmó: solo sobra uno.
+- Si el primer pago ya no está en la lista, un segundo por el mismo monto se toma por el primero y no se avisa.
+  Haría falta que llegara 30 días después o que Libélula quitara el primero.
+
+Con la tarjeta apagada no concilia: vea «Al apagar» en §5.1. Si una persona confirma a mano
 en Odoo una orden cuyo pago nadie anotó, sale un `pago_revisar` con motivo `orden_ya_confirmada`.
 
 ## 6. Decisiones
@@ -409,10 +440,12 @@ tarjeta, la decisión 4 vuelve a Andrés.
 8. ¿Qué dominio y protocolo usa hoy `url_pasarela_pagos`?
 9. ¿Las tarjetas emitidas en el exterior pagan en BOB sin una habilitación aparte?
 10. Comisión por medio, plazo de abono y procedimiento de reembolso y contracargo.
-11. `consultar_pagos`: ¿qué responde cuando no hay pagos? ¿Tiene un tope de resultados o páginas?
-12. ¿En qué zona horaria van `fecha_inicial`, `fecha_final` y `fecha_pago`? ¿Se filtra por la fecha de pago?
+11. `consultar_pagos`: ¿qué responde cuando no hay pagos? ¿Tiene un tope de resultados, páginas o un rango máximo de fechas?
+12. ¿En qué zona horaria van `fecha_inicial`, `fecha_final` y `fecha_pago`? ¿`fecha_pago` trae siempre la hora? ¿Se filtra por la fecha de pago?
 13. ¿Cuánto puede tardar un pago en aparecer en esa lista? ¿Trae `moneda`?
 14. ¿Un mismo identificador puede tener dos pagos? ¿Cada uno con su `id_transaccion`?
+15. ¿Un abono menor que la deuda la marca como pagada?
+16. Después de una devolución, ¿qué muestran `consultar_pagos` y la consulta de la deuda?
 
 Para Walisuma: ¿la cuenta de Libélula se usa también para cobros ajenos al sitio?
 
@@ -437,17 +470,20 @@ comodines (PR 52).
 
 **Condiciones de la revisión de seguridad sobre la conciliación (30/12/2026), antes de encender:**
 
-1. Respuesta escrita de Libélula a las preguntas 11 a 14, comprobada con la llave de pruebas. Si alguna no se
+1. Respuesta escrita de Libélula a las preguntas 11 a 16, comprobada con la llave de pruebas. Si alguna no se
    confirma, agregar el control inverso: consultar los cobros de las notas «Cobro con tarjeta emitido» de
    órdenes sin pago.
-2. Que un pago que Odoo nunca deja aplicar no se deje de buscar a los tres días: ampliar la ventana o permitir
-   una corrida con fecha inicial. Mientras tanto, tras un corte de más de tres días se revisa a mano el panel
-   de Libélula.
+2. Hecha en código: la ventana es de 30 días (§5.2). Falta confirmar que Libélula la acepte (pregunta 11). Tras un
+   corte de más de tres días se revisa a mano el panel de Libélula: un pago sin orden se avisaría recién el martes.
 3. Que el correo de «Pago por revisar» diga que puede haber más pagos y dónde verlos: con varios sin orden
-   llega uno solo, y la alerta es su único rastro en el sitio.
+   llega uno solo, y la alerta es su único rastro en el sitio. **Escrito** (`infra/gcp/alertas-gcp.sh` 1.3, al día con §5.2);
+   falta volver a aplicar las alertas en cada ambiente.
 4. Alertas, vigilante y tarea programada creados en producción, y un `orden_inexistente` probado de punta a punta.
 5. La limpieza sigue saltando los pedidos que tuvieron tarjeta. Si eso cambia, se revisa de nuevo.
 6. La cuenta de Libélula es solo del sitio.
+7. Agregada el 01/01/2027: que la página y el aviso no confirmen un pedido con pagos de ese cobro por revisar.
+   **Cumplida en código y con pruebas** (PR 70, `impedimentoAnotado` en `lib/checkout/servicio.ts`). Falta comprobarla
+   con Libélula real.
 
 **Falsa alarma conocida:** si Odoo confirma la orden pero se corta la respuesta, la orden queda pagada
 sin su nota, y después sale un `pago_revisar` con motivo `orden_ya_confirmada`. Quien lo revise debe comprobar

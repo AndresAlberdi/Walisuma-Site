@@ -42,6 +42,8 @@ export class ManejoQrFalso {
   readonly anulacionFalla = new Map<string, { status: number; codigo: string }>();
   /** Cobros vencidos que el banco ya informa pagados: solo se descubre al volver a consultarlo. */
   readonly pagosTardios = new Set<string>();
+  /** Próximas consultas de un cobro confirmado que no traen `pago`: ManejoQRSimple no pudo leer su evidencia. */
+  sinDatosDelPago = 0;
 
   constructor(private readonly reloj: () => number = Date.now) {}
 
@@ -124,7 +126,10 @@ export class ManejoQrFalso {
 
   private estado(id: string): Response {
     const c = this.cobros.get(id);
-    return c ? Response.json({ cobro: this.vista(c) }) : this.error(404, "NO_ENCONTRADO");
+    if (!c) return this.error(404, "NO_ENCONTRADO");
+    const sinPago = c.estado === "CONFIRMADO" && this.sinDatosDelPago > 0;
+    if (sinPago) this.sinDatosDelPago--;
+    return Response.json({ cobro: { ...this.vista(c), ...(sinPago ? { pago: null } : {}) } });
   }
 
   private anular(id: string): Response {
