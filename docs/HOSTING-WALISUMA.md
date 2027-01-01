@@ -11,7 +11,7 @@
 | 1.6 | 2026-12-30 | Firebase Hosting delante de staging: `infra/firebase/`, `hosting_entrada` y requisitos (§6.2, §9, §10); `mismoOrigen` ya no usa `X-Forwarded-Host` (§6.3); el estándar publicó los puntos del §10 |
 | 1.7 | 2026-12-30 | D6: la limpieza de pedidos sin pagar la hace el sitio, no Odoo, y no al vencer el QR (Andres, por botón). §6.2 y §6.3: caché, límite por IP y saltos, medidos en staging detrás de Firebase |
 | 1.8 | 2026-12-30 | §10: firebase-tools con lockfile desde el estándar 2.35 |
-| 1.9 | 2027-01-01 | Primer pase: dos etapas de `production.url`, riesgo del primer canary, alertas antes de retirar el owner y secretos del Environment (§5, §9); bootstrap v1.6 (§7, §12); quién rota los HMAC (§13) |
+| 1.10 | 2027-01-01 | Primer pase: dos etapas de `production.url`, riesgo del primer canary, alertas antes de retirar el owner y secretos del Environment (§5, §9); bootstrap v1.6 (§7, §12); quién rota los HMAC (§13) |
 
 Plan para que walisuma.bo funcione en **infraestructura de Walisuma**, es decir, en su organización de Google Cloud y con su facturación, y no en la cuenta de NovuChat. Complementa a `DESPLIEGUE-GCP.md`, que sigue siendo la guía de comandos. Aquí se fija **dónde** vive cada cosa, **quién** tiene acceso y **en qué orden** se ejecuta.
 
@@ -295,7 +295,7 @@ Tarifas oficiales consultadas el 2026-12-29 (las cifras en USD son de las págin
 | 9 | Search Console: enviar `https://walisuma.bo/sitemap.xml` | Walisuma | — |
 | 10 | Fase 2 (D2): staging en `walisuma-bo-staging`, WIF de staging, variables, y apagado y borrado de `walisuma-site-staging` y del proyecto `walisuma-site` de NovuChat | Andres | Sí, en cada paso |
 
-Requisitos del relevo que siguen vigentes: el proveedor de QR o de tarjeta real y el Odoo real conectados antes del paso 6. La aplicación rechaza el pago simulado en producción.
+Requisitos del relevo que siguen vigentes: el proveedor de QR real (la tarjeta no lo sustituye: `PAYMENT_PROVIDER` no la admite) y el Odoo real conectados antes del paso 6. La aplicación rechaza el pago simulado en producción.
 
 ### Prueba de identidad negativa
 
@@ -311,7 +311,7 @@ Requisitos del relevo que siguen vigentes: el proveedor de QR o de tarjeta real 
 Entre los pasos 3 y 6 ter, la cuenta del administrador de Walisuma que creó el proyecto conserva el `roles/owner` automático, y sigue activo **durante el pase**. Es una desviación de GCP-02 y de NUB-G02 (checklist 05):
 
 - **De quién:** esa sola cuenta.
-- **Plazo máximo propuesto:** hasta el mismo día del pase.
+- **Plazo máximo propuesto:** hasta el mismo día del pase, con una fecha tope que se fija al pedir la aceptación: si el pase se atrasa, el owner se retira igual.
 - **Se retira igual** si el pase se revierte o si la pieza `tarea` falla; lo que quede pendiente se hace después con acceso temporal (la lista de roles del §4.1 no alcanza para todo, y hay que completarla).
 - **Se registra en el acta** del pase, frente a NUB-G02, con la cuenta y las fechas.
 - **Aceptar este riesgo es una decisión de Andres, con botón. Todavía no está aceptado.**
@@ -331,6 +331,7 @@ Si `SITE_URL` se cambia después del DNS, entre uno y otro cambio comprar en `wa
 
 - **Compra por `*.run.app`:** debe seguir funcionando, porque su origen coincide con el `Host` (deducido; se prueba).
 - **Tarjeta:** el aviso y el retorno se arman con `SITE_URL` (`PAGOS-TARJETA.md`) y, hasta el DNS, irían al WordPress. Si está encendida, se comprueba el retorno y se decide si se apaga durante ese lapso.
+- **No repetir después el bootstrap sin `--site-url https://walisuma.bo`:** devolvería `SITE_URL` a `*.run.app` y comprar en `walisuma.bo` daría 403 (§12).
 - **Enlaces que salen de `SITE_URL`:** `sitemap.xml` y `robots.txt` apuntarán a `walisuma.bo`.
 
 **Pendiente de decisión, antes del paso 8:** cambiar `SITE_URL` crea una revisión, y eso exige `actAs` sobre la SA de runtime (§4.3). La lista de roles de PAM del §4.1 no lo incluye: hay que resolver quién lo hace y con qué permiso.
