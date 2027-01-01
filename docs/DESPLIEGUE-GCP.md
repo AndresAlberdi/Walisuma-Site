@@ -177,7 +177,7 @@ En producción, `alertas` y `vigilante` se aplican antes del primer pase, con lo
 
 | Pieza | Qué crea | Antes hace falta |
 |---|---|---|
-| `alertas` | Canales de correo, una métrica y cuatro políticas sobre los registros `ERROR` con el campo `alerta` | Que el sitio escriba ese campo |
+| `alertas` | Canales de correo, una métrica y cinco políticas (una avisa que el sitio llegó al tope de pedidos) sobre los registros `ERROR` con el campo `alerta` | Que el sitio escriba ese campo |
 | `vigilante` | Política y canal hacia Healthchecks.io solo para la prueba semanal, sin datos de pagos, y el secreto `walisuma-vigilante-url` | La cuenta de Healthchecks.io con dos controles, y que la tarea diaria del sitio ya emita `prueba_semanal`: sin ella, el control semanal da falsa alarma |
 | `tarea` | Cuenta `tarea-diaria@` sin roles, variables del servicio y tarea de Cloud Scheduler a las 06:30 de La Paz | Que la ruta `/api/tareas/diaria/` esté desplegada: si no rechaza con 401 una llamada sin token, no se programa |
 | `seguridad` | Tres políticas sobre los registros de auditoría: permisos, secretos, y borrado o cambio del servicio fuera del pipeline (`HOSTING-WALISUMA.md` §4.2). Avisan a los correos de `alertas` | `alertas`. Para deshacer `alertas` se deshace antes `seguridad` |

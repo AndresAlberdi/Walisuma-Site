@@ -5,7 +5,7 @@
 # Versión: 1.3 | Fecha: 2027-01-01
 #
 # Por omisión SOLO SIMULA. Trabaja por piezas, porque cada una se autoriza aparte:
-#   alertas    Canales de correo, métrica `walisuma_aviso_pago_fallido` y cuatro políticas
+#   alertas    Canales de correo, métrica `walisuma_aviso_pago_fallido` y cinco políticas
 #              de Cloud Monitoring sobre los registros ERROR del sitio con el campo `alerta`:
 #                pago_revisar         dinero sin aplicar: avisa con el primero
 #                  · su motivo sin_registrar se repite en cada consulta mientras Odoo no
@@ -13,6 +13,7 @@
 #                    que no agote los 20 avisos diarios de la primera
 #                cobro_por_verificar  avisa como máximo una vez por hora
 #                aviso_pago_fallido   avisa con 4 o más en 30 minutos
+#                tope_pedidos         el sitio no recibe pedidos nuevos: una vez por hora como máximo
 #   vigilante  Vigilante externo (Healthchecks.io): una política propia que solo ve la
 #              prueba semanal y la envía por webhook, sin datos de pagos, y el secreto
 #              `walisuma-vigilante-url` que usa la tarea diaria.
@@ -356,6 +357,22 @@ P = {
     "**Puede haber más pedidos:** se avisa como máximo una vez por hora y el correo muestra uno solo. Pida al equipo técnico la lista completa: "
     "están en el Explorador de registros de Google Cloud, como `cobro_por_verificar`.",
     registro("cobro_por_verificar"), "3600s"),
+ # Sin `registro`: la señal no lleva pedido, proveedor ni transacción.
+ "tope-pedidos": ("El sitio no recibe pedidos nuevos",
+    "El sitio dejó de vender por el momento: llegó al máximo de pedidos sin pagar creados en la última hora. **No hay dinero en juego por este aviso.**\n\n"
+    "Quien intenta comprar ve un mensaje de que intente más tarde, y no se le cobra. Los pedidos que ya existen se pueden pagar. "
+    "**Se libera solo:** el sitio vuelve a vender cuando haya menos pedidos sin pagar creados en los últimos 60 minutos.\n\n"
+    "**Qué hacer**\n\n"
+    "1. En Odoo, abra las cotizaciones creadas en la última hora cuyo documento de origen es `walisuma.bo`. Vea si son pedidos reales o falsos.\n"
+    "2. **Parecen reales** (personas, teléfonos y productos distintos, por ejemplo en una promoción): si no pueden esperar a que se libere solo, pida al equipo técnico que suba el máximo. "
+    "Es la variable `MAX_PEDIDOS_PENDIENTES_POR_HORA` del servicio en Cloud Run (40 si nadie la cambió; admite de 1 a 500). "
+    "Antes debe revisar el máximo de QR por hora, que es otro límite: si no alcanza, los pedidos entrarían sin poder cobrarse.\n"
+    "3. **Parecen falsos** (datos repetidos o sin sentido, muchos en pocos minutos): **no suba el máximo**, porque entrarían más. "
+    "Avise al equipo técnico para que revise que el control anti-bot esté encendido y de dónde vienen.\n"
+    "4. **Hay pedidos pagados que siguen como cotización:** no es un problema de ventas. Revise que Odoo y el proveedor de pago respondan, y los correos «Pago por revisar».\n\n"
+    "**No anule pedidos para liberar el sitio** sin comprobar antes, en el proveedor de pago, que cada uno no tenga un pago.\n\n"
+    "Mientras el sitio siga rechazando pedidos, este correo se repite como máximo una vez por hora.",
+    {"displayName": "Registro tope_pedidos", "conditionMatchedLog": {"filter": filtro + '"tope_pedidos"'}}, "3600s"),
  "aviso-pago-fallido": ("Avisos de pago que fallan",
     "En 30 minutos fallaron 4 o más avisos de pago válidos. Suele ser Odoo o el proveedor caído.\n\n"
     "**Qué hacer:** revise que Odoo responda. El proveedor reintenta; si el corte dura, revise los pagos de ese lapso.",
@@ -434,6 +451,7 @@ PY
   guardar_politica pago-sin-registrar "${canales[@]}"
   guardar_politica cobro-por-verificar "${canales[@]}"
   guardar_politica aviso-pago-fallido "${canales[@]}"
+  guardar_politica tope-pedidos "${canales[@]}"
   # Las de `seguridad` usan los mismos canales: se ponen al día antes de borrar los retirados.
   for p in "${POLITICAS_SEGURIDAD[@]}"; do
     [[ -z "$(nombres policies "$p")" ]] || guardar_politica "$p" "${canales[@]}"
@@ -451,7 +469,7 @@ deshacer_alertas() {
   done
   if hay_metrica; then metrica=1; fi
   info "Retirar políticas, métrica y canales de correo"
-  for p in pago-revisar pago-sin-registrar cobro-por-verificar aviso-pago-fallido; do
+  for p in pago-revisar pago-sin-registrar cobro-por-verificar aviso-pago-fallido tope-pedidos; do
     for n in $(nombres policies "$p"); do ejecutar gcloud monitoring policies delete "$n" --project "$PROYECTO" --quiet; done
   done
   if [[ "$metrica" -eq 1 ]]; then

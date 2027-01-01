@@ -173,7 +173,7 @@ describe("alertas-gcp.sh: alertas", () => {
     const r = bien(correr("alertas", ["--correos-desde", archivo("c", "uno@example.com\n")], { aplicar: false }));
     expect(r.escrituras).toEqual([]);
     expect(r.stdout).toContain("SIMULACIÓN");
-    expect(r.stdout.match(/\[simulación\] gcloud monitoring policies create/g)).toHaveLength(4);
+    expect(r.stdout.match(/\[simulación\] gcloud monitoring policies create/g)).toHaveLength(5);
     expect(r.stdout + r.stderr).not.toContain("uno@example.com");
   });
 
@@ -270,6 +270,26 @@ describe("alertas-gcp.sh: alertas", () => {
     expect(texto).toMatch(/Puede haber más pagos:.*Explorador de registros de Google Cloud, como `pago_revisar`/);
   });
 
+  it("el correo del tope de pedidos dice que el sitio no vende, que no hay dinero en juego y cuándo no subir el máximo", () => {
+    bien(alertas());
+    const p = politica("tope-pedidos");
+    const texto = p.documentation.content;
+    const leer = (archivo: string) => readFileSync(path.join(RAIZ, archivo), "utf8");
+    expect(leer("lib/alertas.ts")).toMatch(/^ {2}tope_pedidos: "/m);
+    expect(p.conditions[0].conditionMatchedLog).toEqual({
+      filter: 'resource.type="cloud_run_revision" AND resource.labels.service_name="walisuma-site" AND severity=ERROR AND jsonPayload.alerta="tope_pedidos"',
+    });
+    expect(p.alertStrategy.notificationRateLimit?.period).toBe("3600s");
+    expect(texto).toContain("dejó de vender por el momento");
+    expect(texto).toContain("No hay dinero en juego");
+    expect(texto).toContain("Se libera solo");
+    expect(texto).toMatch(/Parecen falsos.*no suba el máximo/);
+    expect(texto).toMatch(/No anule pedidos para liberar el sitio\*\* sin comprobar antes/);
+    // El nombre, el valor y los límites que indica el correo son los del código.
+    const [, min, max, omision] = /MAX_PEDIDOS_PENDIENTES_POR_HORA: z\.coerce\.number\(\)\.int\(\)\.min\((\d+)\)\.max\((\d+)\)\.default\((\d+)\)/.exec(leer("lib/config.ts"))!;
+    expect(texto).toContain(`\`MAX_PEDIDOS_PENDIENTES_POR_HORA\` del servicio en Cloud Run (${omision} si nadie la cambió; admite de ${min} a ${max})`);
+  });
+
   it.each(["pago-revisar", "pago-sin-registrar"])("el correo de %s no lleva a devolver ni a confirmar de más", (pieza) => {
     bien(alertas());
     const texto = politica(pieza).documentation.content;
@@ -306,7 +326,7 @@ describe("alertas-gcp.sh: alertas", () => {
 
     const real = bien(correr("alertas"));
     expect(real.llamadas.filter((l) => l.includes("policies create"))).toEqual([]);
-    expect(guardados("politica")).toHaveLength(4);
+    expect(guardados("politica")).toHaveLength(5);
     expect(politica("cobro-por-verificar")).toEqual(nueva);
   });
 
@@ -351,7 +371,7 @@ describe("alertas-gcp.sh: alertas", () => {
     bien(alertas());
     const r = bien(correr("alertas", ["--deshacer"], { aplicar: false }));
     expect(r.escrituras).toEqual([]);
-    expect(guardados("politica")).toHaveLength(4);
+    expect(guardados("politica")).toHaveLength(5);
   });
 
   it("aunque Google repita un correo en el error, no se muestra", () => {
@@ -399,7 +419,7 @@ describe("alertas-gcp.sh: vigilante", () => {
     expect(JSON.stringify(p)).not.toContain("extracted_label");
     expect(p.conditions[0].conditionMatchedLog!.labelExtractors).toBeUndefined();
     const demas = guardados<Politica>("politica").filter((x) => x.name !== p.name);
-    expect(demas).toHaveLength(4);
+    expect(demas).toHaveLength(5);
     for (const x of demas) expect(x.notificationChannels, x.name).not.toContain(canal.name);
     expect(guardados<string>("version")).toEqual([DIARIA]);
     expect(r.llamadas.join("\n") + r.stdout + r.stderr).not.toContain("hc-ping.com");
@@ -460,7 +480,7 @@ describe("alertas-gcp.sh: vigilante", () => {
 
       it("deshacer exige el orden y después retira los dos canales", () => {
         expect(correr("alertas", ["--deshacer"]).status).toBe(2);
-        expect(guardados("politica")).toHaveLength(5);
+        expect(guardados("politica")).toHaveLength(6);
         bien(correr("vigilante", ["--deshacer"]));
         expect(webhooks()).toHaveLength(0);
       });
@@ -472,7 +492,7 @@ describe("alertas-gcp.sh: vigilante", () => {
     bien(alertas());
     bien(correr("vigilante", ["--vigilante-desde", vigilante()]));
     bien(correr("vigilante", ["--deshacer"]));
-    expect(guardados("politica")).toHaveLength(4);
+    expect(guardados("politica")).toHaveLength(5);
   });
 
   it.each(["versions list", "secrets describe"])("si no puede consultar (%s), se detiene sin escribir", (fallo) => {
@@ -630,7 +650,7 @@ describe("alertas-gcp.sh: seguridad", () => {
       expect(p.documentation.content).toContain("Puede haber más cambios");
     }
     bien(seguridad());
-    expect(guardados("politica")).toHaveLength(8);
+    expect(guardados("politica")).toHaveLength(9);
   });
 
   it("sin la pieza alertas se detiene sin escribir", () => {
@@ -647,7 +667,7 @@ describe("alertas-gcp.sh: seguridad", () => {
     expect(r.stdout.match(/\[simulación\] gcloud monitoring policies create/g)).toHaveLength(3);
     bien(seguridad());
     expect(bien(seguridad(["--deshacer"], { aplicar: false })).escrituras).toEqual([]);
-    expect(guardados("politica")).toHaveLength(7);
+    expect(guardados("politica")).toHaveLength(8);
   });
 
   it("alertas no se deshace antes que seguridad, y deshacer seguridad retira solo lo suyo", () => {
@@ -688,6 +708,6 @@ describe("alertas-gcp.sh: seguridad", () => {
   it("alertas no crea las de seguridad si nunca se aplicaron", () => {
     bien(alertas());
     bien(alertas());
-    expect(guardados("politica")).toHaveLength(4);
+    expect(guardados("politica")).toHaveLength(5);
   });
 });
