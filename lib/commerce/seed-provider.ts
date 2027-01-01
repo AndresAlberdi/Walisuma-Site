@@ -82,6 +82,10 @@ export class SeedCommerceProvider implements CommerceProvider {
     return copiar(orden);
   }
 
+  async contarPendientes(desde: Date, maximo: number): Promise<number> {
+    return Math.min(maximo, [...ordenes.values()].filter((o) => o.status === "pending_payment" && new Date(o.createdAt) >= desde).length);
+  }
+
   async getOrder(ref: string): Promise<Order | null> {
     const o = ordenes.get(ref);
     return o ? copiar(o) : null;

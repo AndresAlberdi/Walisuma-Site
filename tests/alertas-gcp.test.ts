@@ -255,6 +255,42 @@ describe("alertas-gcp.sh: alertas", () => {
     expect(texto).toMatch(/No use las que estén en «Notas del cliente»/);
   });
 
+  it("el correo de pago por revisar explica cada motivo, y dice que puede haber más pagos y dónde verlos", () => {
+    bien(alertas());
+    const texto = politica("pago-revisar").documentation.content;
+    const leer = (archivo: string, tipo: RegExp) => [...tipo.exec(readFileSync(path.join(RAIZ, archivo), "utf8"))![1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+    const motivos = [...leer("lib/commerce/types.ts", /type MotivoRevision = (.+);/), ...leer("lib/alertas.ts", /pago_revisar: MotivoRevision \| (.+);/)];
+    const explicados = [...texto.matchAll(/^- `(\w+)`:/gm)].map((m) => m[1]);
+    expect(motivos).toContain("monto_distinto");
+    expect(motivos).toContain("orden_inexistente");
+    // `sin_registrar` tiene su propio correo.
+    expect(explicados.sort()).toEqual(motivos.filter((m) => m !== "sin_registrar").sort());
+    // Un pago sin pedido no deja nota en Odoo: si llega un solo correo por varios, los demás solo están en el registro.
+    expect(texto).toMatch(/`orden_inexistente`.*único rastro/);
+    expect(texto).toMatch(/Puede haber más pagos:.*Explorador de registros de Google Cloud, como `pago_revisar`/);
+  });
+
+  it.each(["pago-revisar", "pago-sin-registrar"])("el correo de %s no lleva a devolver ni a confirmar de más", (pieza) => {
+    bien(alertas());
+    const texto = politica(pieza).documentation.content;
+    expect(texto).toMatch(/En revisión: puede haber dinero.*no confirme ni devuelva antes/);
+    expect(texto).toMatch(/Pendiente, vencida, anulada, rechazada o no aparece: todavía no se sabe\.\*\* No cierre el caso ni cobre de nuevo.*extracto del banco.*Si al día siguiente tampoco figura ahí/);
+    // «No tiene otro pago» no se comprueba solo en Odoo: puede faltar el aviso de un segundo cobro.
+    expect(texto).toMatch(/las que el sitio anotó en el pedido \(«QR emitido» o «Cobro con tarjeta emitido»\)/);
+    expect(texto).toMatch(/Anule los cobros que sigan abiertos.*avise al cliente que no lo pague/);
+    // La conciliación suma los pagos de una misma deuda de tarjeta y avisa una sola transacción.
+    expect(texto).toMatch(/cuántos pagos tiene.*una misma transacción puede tener dos/);
+    // Si Odoo confirmó el pedido pero se cortó la respuesta, el pago que falta anotar es el mismo.
+    expect(texto).toMatch(/Hay un solo pago, por el monto cobrado y sin devolver, y va a entregar el pedido:\*\* no devuelva nada/);
+    expect(texto).toMatch(/Hay más de un pago y va a entregar el pedido:\*\* conserve uno.*devuelva solo lo que sobra.*dos ingresos de dinero.*siga el paso 8/);
+    expect(texto).toMatch(/No va a entregar el pedido:\*\* devuelva todo lo recibido, aunque sea un solo pago/);
+    expect(texto).toMatch(/Ningún pago es por el monto cobrado:\*\* no confirme ni entregue/);
+    expect(texto).toMatch(/Sin pedido:\*\*.*No devuelva nada sin comprobar antes/);
+    expect(texto).toMatch(/Antes de cualquier devolución,\*\* compruebe que no se haya hecho ya.*cuenta de origen/);
+    expect(texto).toMatch(/No use lo que digan la dirección, la ciudad ni las «Notas del cliente»/);
+    expect(texto).toContain("Puede haber más pagos");
+  });
+
   it("actualiza el texto de una política que ya existe, sin crear otra ni cambiar sus destinatarios", () => {
     bien(alertas());
     const nueva = politica("cobro-por-verificar");

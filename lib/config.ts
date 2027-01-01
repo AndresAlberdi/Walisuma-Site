@@ -81,6 +81,8 @@ const esquema = z
     VIGILANTE_URL: z.url({ protocol: /^https$/ }).optional(),
     /** Anula cada día los pedidos web sin pagar (`lib/tareas/limpieza.ts`). Apagada por omisión. */
     LIMPIEZA_PEDIDOS: booleano,
+    /** Pedidos web sin pagar creados en la última hora; al alcanzarlos no se admiten más. No se puede apagar. */
+    MAX_PEDIDOS_PENDIENTES_POR_HORA: z.coerce.number().int().min(1).max(500).default(40),
     /** Proxies propios delante de Cloud Run (Firebase Hosting, balanceador) para el límite por IP. */
     TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(3).default(0),
     /** Cloudflare Turnstile (anti-bot en el pago): las dos claves o ninguna. */
