@@ -304,7 +304,9 @@ describe("alertas-gcp.sh: alertas", () => {
     bien(alertas());
     const texto = politica("pago-sin-registrar").documentation.content;
     expect(texto).toMatch(/la lista de pagos de Libélula y su consulta de ese cobro pueden contradecirse.*Pregunte a Libélula si el pago es válido/);
-    expect(texto).toMatch(/Si lo es y va a entregar el pedido, confírmelo en Odoo\. Si no lo es, o no lo va a entregar, anúlelo, y devuelva/);
+    expect(texto).toMatch(/Si no es válido, o no lo va a entregar, anule el pedido y devuelva solo lo que Libélula confirme como recibido y no devuelto/);
+    // Una transacción puede tener dos pagos: el correo siguiente no siempre es el mismo.
+    expect(texto).toMatch(/Suele ser este mismo pago: antes de descartarlo o de devolver, compruebe.*cuántos hay/);
   });
 
   it.each(["pago-revisar", "pago-sin-registrar"])("el correo de %s no lleva a devolver ni a confirmar de más", (pieza) => {
@@ -320,7 +322,7 @@ describe("alertas-gcp.sh: alertas", () => {
     // Si Odoo confirmó el pedido pero se cortó la respuesta, el pago que falta anotar es el mismo.
     expect(texto).toMatch(/Hay un solo pago, por el monto cobrado y sin devolver, y va a entregar el pedido:\*\* no devuelva nada/);
     expect(texto).toMatch(/Hay más de un pago y va a entregar el pedido:\*\* conserve uno.*devuelva solo lo que sobra.*dos ingresos de dinero.*siga el paso 8/);
-    expect(texto).toMatch(/No va a entregar el pedido:\*\* devuelva todo lo recibido, aunque sea un solo pago, y \*\*anule el pedido en Odoo/);
+    expect(texto).toMatch(/No va a entregar el pedido:\*\* \*\*anule primero el pedido en Odoo.*después devuelva todo lo recibido, aunque sea un solo pago/);
     expect(texto).toMatch(/Ningún pago es por el monto cobrado:\*\* no confirme ni entregue/);
     expect(texto).toMatch(/Sin pedido:\*\*.*No devuelva nada sin comprobar antes/);
     expect(texto).toMatch(/Antes de cualquier devolución,\*\* compruebe que no se haya hecho ya.*cuenta de origen/);
