@@ -109,6 +109,7 @@ export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, meth
             registro.name = `S${String(id).padStart(5, "0")}`;
             registro.state = "draft";
             registro.date_order = "2026-12-15 10:00:00";
+            registro.create_date = new Date().toISOString().slice(0, 19).replace("T", " ");
             registro.currency_id = [2, "USD"];
             registro.partner_id = [v.partner_id as number, (bd["res.partner"]?.find((p) => p.id === v.partner_id)?.name as string) ?? "Cliente"];
             let total = 0;
