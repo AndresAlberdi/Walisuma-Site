@@ -306,6 +306,8 @@ describe("otros QR del mismo pedido", () => {
   const conDosQr = async () => {
     const t = preparar();
     const { o, tx: anterior } = await t.conQr();
+    // Vencido, para que el segundo pedido de QR emita otro en vez de entregar el mismo.
+    t.mqs.cobros.get(anterior)!.estado = "VENCIDO";
     const { transactionId: vigente } = await emitirQr(t.d, (await t.commerce.getOrder(o.name))!);
     // Dos emisiones simultáneas pueden dejar vivo el que no quedó vigente.
     t.mqs.cobros.get(anterior)!.estado = "QR_ACTIVO";

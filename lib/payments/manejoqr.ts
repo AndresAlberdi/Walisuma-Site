@@ -26,6 +26,8 @@ export const CABECERA_FIRMA_MQS = "x-mqs-firma";
 export const TOLERANCIA_FIRMA_S = 300;
 /** Espera máxima al repetir una consulta: quien avisa un pago corta a los 10 segundos. */
 const REPETICION_MS = 3_000;
+/** Un QR al que le queda menos que esto no se vuelve a entregar: vencería mientras lo pagan. */
+const VIGENCIA_MINIMA_MS = 5 * 60_000;
 
 export interface OpcionesManejoQr {
   /** URL base del servicio, p. ej. `https://cobros.ejemplo.bo` (sin `/api/v1`). */
@@ -291,6 +293,14 @@ export class ManejoQrProvider implements QrPaymentProvider {
       });
       throw e;
     }
+  }
+
+  async recuperarQr(transactionId: string, amountBob: number): Promise<QrEmitido | null> {
+    const c = await this.leerCobro(transactionId);
+    if (c.estado !== "QR_ACTIVO" || !c.qr || centavosDesdeDecimal(c.monto) !== Math.round(amountBob * 100)) return null;
+    // Una fecha ilegible da NaN y tampoco pasa.
+    if (!(Date.parse(c.qr.venceEn) - this.reloj() >= VIGENCIA_MINIMA_MS)) return null;
+    return { transactionId: c.id, qrPayload: "", qrImage: `data:image/png;base64,${await this.imagen(c.id)}`, expiresAt: c.qr.venceEn };
   }
 
   private async crear(cuerpo: Record<string, unknown>): Promise<{ c: Cobro; imagen: string | null | undefined }> {
