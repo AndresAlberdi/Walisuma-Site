@@ -3,6 +3,7 @@ import { guardarYAvisar } from "../alertas";
 import type { Config } from "../config";
 import type {
   Catalog,
+  CobrosAnotados,
   CommerceProvider,
   CreateOrderInput,
   ExchangeRate,
@@ -32,7 +33,7 @@ import {
   type ValorAtributoOdoo,
   type VarianteOdoo,
 } from "./mapeo";
-import { leerRastro, MARCA_REVISION, NOTA_COMPRA, NOTA_QR, NOTA_TARJETA, ORIGEN } from "./notas";
+import { leerCobros, leerRastro, MARCA_REVISION, NOTA_COMPRA, NOTA_QR, NOTA_TARJETA, ORIGEN } from "./notas";
 import { imagenCategoriaLocal } from "../commerce/seed-provider";
 
 const MOTIVOS: Record<MotivoRevision, string> = {
@@ -418,6 +419,11 @@ export class OdooCommerceProvider implements CommerceProvider {
     if (this.revisiones.size >= MAX_REVISIONES_EN_MEMORIA) this.revisiones.clear();
     this.revisiones.add(clave);
     return true;
+  }
+
+  async cobrosAnotados(ref: string): Promise<CobrosAnotados> {
+    const { id } = await this.idOrden(ref);
+    return leerCobros((await this.notasDe([id])).map((n) => n.body));
   }
 
   async contarPagosPorRevisar(desde: Date): Promise<number> {

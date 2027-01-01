@@ -3,7 +3,7 @@
  * `scripts/comprobar-odoo.mts` lo lea igual que el sitio: Node lo ejecuta sin compilar,
  * así que aquí solo se importan tipos.
  */
-import type { PedidoSinPagar, RastroCobro } from "../commerce/types";
+import type { CobrosAnotados, PedidoSinPagar, RastroCobro } from "../commerce/types";
 
 /** `origin` de los pedidos que crea el sitio. */
 export const ORIGEN = "walisuma.bo";
@@ -15,6 +15,20 @@ export const NOTA_QR = "QR emitido";
 
 /** El primer texto de una nota, hasta la siguiente etiqueta HTML. Solo para compararlo, no para mostrarlo. */
 export const primerTexto = (nota: string) => /^(?:\s*<[^>]*>)*([^<]*)/.exec(nota)![1].trim();
+
+/** Los cobros emitidos y los pagos por revisar que constan en las notas de un pedido. */
+export function leerCobros(notas: (string | false)[]): CobrosAnotados {
+  const cuerpos = notas.map((n) => n || "");
+  const emitidos = cuerpos.map(primerTexto).flatMap((t): CobrosAnotados["emitidos"] => {
+    const medio = t.startsWith(NOTA_QR) ? "qr" : t.startsWith(NOTA_TARJETA) ? "card" : null;
+    if (!medio) return [];
+    const m = /^[^(]*\(([^)]+)\) por Bs (\d+\.\d{2}) .*transacción (\S+)$/.exec(t);
+    return [m ? { medio, proveedor: m[1], tx: m[3], amountBob: Number(m[2]) } : { medio }];
+  });
+  // Sin «[» adentro y con tope de largo: un texto hostil que repite la marca no debe congelar el servidor.
+  const porRevisar = cuerpos.flatMap((c) => [...c.matchAll(/\[revisar:([^[\]\s]{1,250})\]/g)].map((m) => m[1]));
+  return { emitidos, porRevisar };
+}
 
 /** Lee el rastro de las notas que escribe `provider.ts`: `NOTA_…`, `[pago:` y `[revisar:`. */
 export function leerRastro(referencia: string | null, notas: (string | false)[]): Pick<PedidoSinPagar, "rastro" | "cobrosQr"> {

@@ -124,7 +124,7 @@ describe("tope en la compra", () => {
     const { d } = preparar(1);
     const { orden } = await comprar(d);
     await expect(comprar(d)).rejects.toMatchObject(RECHAZO);
-    expect((await emitirQr(d, orden)).amountBob).toBeGreaterThan(0);
+    expect((await emitirQr(d, (await d.commerce.getOrder(orden.ref))!)).amountBob).toBeGreaterThan(0);
     await expect(consultarEstado(d, orden.ref)).resolves.toBeTruthy();
   });
 
