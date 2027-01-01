@@ -249,6 +249,7 @@ describe("alertas-gcp.sh: alertas", () => {
     expect(motivos).toContain("proveedor_no_configurado");
     expect(explicados.sort()).toEqual(motivos.sort());
     expect(texto).toContain("No prueba que haya dinero");
+    expect(texto).toMatch(/`anulacion_sin_comprobar`.*emitió un QR que no llegó a entregar/);
     // Un pago tardío figura «en revisión», o sigue «vencido» si el banco no respondió: no se cierra el caso.
     expect(texto).toMatch(/En revisión: puede haber dinero.*no confirme ni devuelva antes/);
     expect(texto).toMatch(/Vencida o pendiente: todavía no se sabe.*extracto del banco/);

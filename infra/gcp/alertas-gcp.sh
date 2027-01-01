@@ -345,7 +345,7 @@ P = {
     {"displayName": "Prueba semanal", "conditionMatchedLog": {"filter": filtro + '"pago_revisar" AND jsonPayload.motivo="prueba_semanal"'}}, "300s"),
  "cobro-por-verificar": ("Cobro por verificar",
     "El sitio no pudo comprobar si un pedido se pagó. **No prueba que haya dinero.**\n\n" + datos + "\n\n**Qué pasó, según el motivo**\n\n"
-    "- `anulacion_sin_comprobar`: la limpieza diaria anuló el pedido por falta de pago, o intentó anularlo, y después no pudo comprobar el pago.\n"
+    "- `anulacion_sin_comprobar`: la limpieza diaria anuló el pedido por falta de pago, o intentó anularlo, y después no pudo comprobar el pago. También sale si el sitio emitió un QR que no llegó a entregar, porque el pedido cambió en ese momento, y no pudo anularlo: ese QR no figura en el pedido.\n"
     "- `proveedor_no_configurado`: el cliente pidió otro cobro, pero el anterior es de un proveedor que el sitio ya no usa. El sitio no le deja pagar ese pedido.\n"
     "- `vencido_sin_verificar`: el QR del cliente venció, el banco no respondió al verificarlo y el sitio emitió otro cobro, por QR o con tarjeta. "
     "Si el cliente pagó tarde el primero, puede haber dos pagos del mismo pedido. La transacción de este correo es la anterior.\n\n"
