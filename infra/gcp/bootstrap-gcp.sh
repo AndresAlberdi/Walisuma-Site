@@ -2,7 +2,7 @@
 # ==============================================================================
 # bootstrap-gcp.sh — Infraestructura de walisuma.bo en un proyecto de GCP
 # ==============================================================================
-# Versión: 1.5 | Fecha: 2026-12-30
+# Versión: 1.6 | Fecha: 2027-01-01
 #
 # Complementa a setup-oidc-gcp.sh del estándar DevSecOps (que crea la federación
 # WIF y la SA de despliegue). Este script crea, de forma idempotente, lo que la
@@ -16,6 +16,13 @@
 #     secreto existente sin versiones recibe su primera versión; nunca se rota uno vigente.
 #     En producción no se genera PAYMENT_WEBHOOK_SECRET: su valor lo define el proveedor
 #     de pago, y uno aleatorio haría fallar la firma de todos los avisos.
+#   - Con --turnstile-site-key (anti-bot, obligatorio en producción para vender): fija
+#     TURNSTILE_SITE_KEY y pide sin eco TURNSTILE_SECRET_KEY.
+#   - Con --manejoqr-url (cobro con QR): fija PAYMENT_PROVIDER=manejoqr y MANEJOQR_API_URL,
+#     y pide sin eco MANEJOQR_API_TOKEN y PAYMENT_WEBHOOK_SECRET, que entrega el proveedor
+#     (en ningún ambiente se genera al azar con esta opción).
+#     Los valores leídos llegan a Secret Manager por la entrada estándar: nunca van en la
+#     línea de comandos, en la salida ni en disco. Un secreto vigente no se pide ni se rota.
 #   - Servicio de Cloud Run con una imagen provisional, variables no secretas,
 #     secretos, límites de escala (CR-08) y acceso público (sitio web). En producción el
 #     acceso público se da con --no-invoker-iam-check, que Google recomienda cuando la
@@ -39,7 +46,10 @@
 #       [--max-instancias N] [--min-instancias N] [--con-odoo]
 #       [--odoo-url URL --odoo-db DB --odoo-pricelist-id N
 #        --odoo-category-model product.public.category|product.category
-#        --odoo-shipping-product-id N (obligatorio en producción) --odoo-track-stock]
+#        --odoo-shipping-product-id N (obligatorio en producción) --odoo-track-stock
+#        --odoo-protocol json2|jsonrpc (omisión json2) --odoo-login USUARIO (obligatorio con jsonrpc)
+#        --odoo-company-id N --odoo-published-field CAMPO --odoo-extra-images]
+#       [--turnstile-site-key CLAVE] [--manejoqr-url https://...]
 #       [--organizacion ORG_ID --cuenta-facturacion XXXXXX-XXXXXX-XXXXXX]
 #       [--presupuesto USD] [--grupo-operadores GRUPO@DOMINIO]
 #       [--simular] [--si]
@@ -54,12 +64,15 @@
 # ==============================================================================
 set -euo pipefail
 
-SCRIPT_VERSION="1.5"
+SCRIPT_VERSION="1.6"
 PROYECTO="" AMBIENTE="" REGION="us-east1" SERVICIO="walisuma-site" SITE_URL=""
 MAX_INST="" MIN_INST="0" CON_ODOO=0 SIMULAR=0 SI=0
 ORGANIZACION="" CUENTA_FACT="" PRESUPUESTO="" GRUPO_OPERADORES=""
 ODOO_URL="" ODOO_DB="" ODOO_PRICELIST_ID="" ODOO_CATEGORY_MODEL="product.public.category"
 ODOO_SHIPPING_PRODUCT_ID="" ODOO_TRACK_STOCK=0
+ODOO_PROTOCOL="" ODOO_LOGIN="" ODOO_COMPANY_ID="" ODOO_PUBLISHED_FIELD="" ODOO_EXTRA_IMAGES=0
+MANEJOQR_URL=""
+TURNSTILE_SITE_KEY=""
 REPO_AR="apps"
 SA_NOMBRE="walisuma-site-run"
 IMAGEN_PROVISIONAL="us-docker.pkg.dev/cloudrun/container/hello"
@@ -86,6 +99,13 @@ while [[ $# -gt 0 ]]; do
     --odoo-category-model) ODOO_CATEGORY_MODEL="${2:?}"; shift 2 ;;
     --odoo-shipping-product-id) ODOO_SHIPPING_PRODUCT_ID="${2:?}"; shift 2 ;;
     --odoo-track-stock) ODOO_TRACK_STOCK=1; shift ;;
+    --odoo-protocol) ODOO_PROTOCOL="${2:?}"; shift 2 ;;
+    --odoo-login) ODOO_LOGIN="${2:?}"; shift 2 ;;
+    --odoo-company-id) ODOO_COMPANY_ID="${2:?}"; shift 2 ;;
+    --odoo-published-field) ODOO_PUBLISHED_FIELD="${2:?}"; shift 2 ;;
+    --odoo-extra-images) ODOO_EXTRA_IMAGES=1; shift ;;
+    --turnstile-site-key) TURNSTILE_SITE_KEY="${2:?}"; shift 2 ;;
+    --manejoqr-url) MANEJOQR_URL="${2:?}"; shift 2 ;;
     --organizacion) ORGANIZACION="${2:?}"; shift 2 ;;
     --cuenta-facturacion) CUENTA_FACT="${2^^}"; shift 2 ;;
     --presupuesto) PRESUPUESTO="${2:?}"; shift 2 ;;
@@ -108,6 +128,23 @@ done
 if [[ "$CON_ODOO" -eq 0 && ( -n "$ODOO_SHIPPING_PRODUCT_ID" || "$ODOO_TRACK_STOCK" -eq 1 ) ]]; then
   die 2 "--odoo-shipping-product-id y --odoo-track-stock requieren --con-odoo"
 fi
+if [[ "$CON_ODOO" -eq 0 && ( -n "$ODOO_PROTOCOL$ODOO_LOGIN$ODOO_COMPANY_ID$ODOO_PUBLISHED_FIELD" || "$ODOO_EXTRA_IMAGES" -eq 1 ) ]]; then
+  die 2 "--odoo-protocol, --odoo-login, --odoo-company-id, --odoo-published-field y --odoo-extra-images requieren --con-odoo"
+fi
+# Mismas reglas que lib/config.ts; además, sin comas ni espacios (van en la lista de --set-env-vars).
+ODOO_PROTOCOL="${ODOO_PROTOCOL:-json2}"
+[[ "$ODOO_PROTOCOL" == "json2" || "$ODOO_PROTOCOL" == "jsonrpc" ]] || die 2 "--odoo-protocol debe ser json2 o jsonrpc"
+[[ "$ODOO_PROTOCOL" != "jsonrpc" || -n "$ODOO_LOGIN" ]] || die 2 "--odoo-protocol jsonrpc requiere --odoo-login"
+[[ -z "$ODOO_LOGIN" || "$ODOO_LOGIN" =~ ^[^[:space:],]+$ ]] || die 2 "--odoo-login no admite espacios ni comas"
+[[ -z "$ODOO_COMPANY_ID" || "$ODOO_COMPANY_ID" =~ ^[1-9][0-9]*$ ]] || die 2 "--odoo-company-id debe ser un id numérico"
+[[ -z "$ODOO_PUBLISHED_FIELD" || "$ODOO_PUBLISHED_FIELD" =~ ^[a-z_]+$ ]] || die 2 "--odoo-published-field solo admite minúsculas y guion bajo"
+[[ -z "$TURNSTILE_SITE_KEY" || "$TURNSTILE_SITE_KEY" =~ ^[A-Za-z0-9_-]{10,100}$ ]] || die 2 "--turnstile-site-key no tiene el formato de una clave de Turnstile"
+# Las claves de prueba de Cloudflare aprueban a cualquiera (lib/config.ts).
+CLAVE_PRUEBA_TURNSTILE='^[123]x0{10,}'
+if [[ "$AMBIENTE" == "production" && "$TURNSTILE_SITE_KEY" =~ $CLAVE_PRUEBA_TURNSTILE ]]; then
+  die 2 "--turnstile-site-key: las claves de prueba de Turnstile están prohibidas en producción"
+fi
+[[ -z "$MANEJOQR_URL" || "$MANEJOQR_URL" =~ ^https://[^[:space:],]+$ ]] || die 2 "--manejoqr-url debe empezar con https:// (sin espacios ni comas)"
 # Sin comas ni espacios: el valor va dentro de la lista de --set-env-vars.
 [[ -z "$SITE_URL" || "$SITE_URL" =~ ^https://[^[:space:],]+$ ]] || die 2 "--site-url debe empezar con https:// (sin espacios ni comas)"
 # Staging corre con catálogo semilla y pago simulado, cuyo estado vive en memoria:
@@ -141,6 +178,9 @@ command -v gcloud >/dev/null || die 3 "No se encontró gcloud"
 command -v openssl >/dev/null || die 3 "No se encontró openssl"
 CUENTA="$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null | head -n1)"
 [[ -n "$CUENTA" ]] || die 3 "gcloud no tiene una cuenta activa: ejecute 'gcloud auth login'"
+# Sin preguntas de gcloud: con la salida descartada quedaría esperando una que no se ve.
+# La confirmación de este script y la lectura de valores usan «read» y no se ven afectadas.
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
 gcloud projects describe "$PROYECTO" --format='value(projectId)' >/dev/null 2>&1 \
   || die 3 "El proyecto $PROYECTO no existe o la cuenta $CUENTA no tiene acceso"
 
@@ -162,8 +202,9 @@ fi
 
 SA_EMAIL="${SA_NOMBRE}@${PROYECTO}.iam.gserviceaccount.com"
 SECRETOS_GENERADOS=(ORDER_TOKEN_SECRET REVALIDATE_SECRET)
-# Solo el proveedor simulado de staging firma con un valor propio; en producción lo define el proveedor real.
-[[ "$AMBIENTE" == "production" ]] || SECRETOS_GENERADOS+=(PAYMENT_WEBHOOK_SECRET)
+# Solo el proveedor simulado de staging firma con un valor propio; en producción, y con
+# --manejoqr-url en cualquier ambiente, lo define el proveedor real.
+[[ "$AMBIENTE" == "production" || -n "$MANEJOQR_URL" ]] || SECRETOS_GENERADOS+=(PAYMENT_WEBHOOK_SECRET)
 nombre_secreto() { echo "walisuma-$(echo "$1" | tr '[:upper:]_' '[:lower:]-')"; }
 
 # Indica si un recurso existe: 0 existe, 1 Google confirma que no existe. Cualquier
@@ -208,7 +249,9 @@ walisuma.bo · bootstrap de GCP v${SCRIPT_VERSION}
   Titular:    organización ${ORGANIZACION:-sin comprobar} · facturación ${CUENTA_FACT:-sin comprobar}
   Presupuesto:$([[ -n "$PRESUPUESTO" ]] && echo " ${PRESUPUESTO} USD/mes" || echo " no")
   Operadores: ${GRUPO_OPERADORES:-ninguno}
-  Odoo:       $([[ "$CON_ODOO" -eq 1 ]] && echo "${ODOO_URL} (${ODOO_DB})" || echo "no (catálogo semilla)")
+  Odoo:       $([[ "$CON_ODOO" -eq 1 ]] && echo "${ODOO_URL} (${ODOO_DB}), ${ODOO_PROTOCOL}" || echo "no (catálogo semilla)")
+  Anti-bot:   $([[ -n "$TURNSTILE_SITE_KEY" ]] && echo "Turnstile" || echo "no indicado")
+  Pago:       $([[ -n "$MANEJOQR_URL" ]] && echo "ManejoQRSimple (${MANEJOQR_URL})" || echo "no indicado")
   Modo:       $([[ "$SIMULAR" -eq 1 ]] && echo "SIMULACIÓN (no escribe)" || echo "APLICAR")
 RESUMEN
 if [[ "$SI" -eq 0 && "$SIMULAR" -eq 0 ]]; then
@@ -302,16 +345,48 @@ revisar_secreto() { # $1 nombre del secreto
     *) die 3 "La última versión de $1 está $ultima y Cloud Run no podría leerla: habilítela o agregue una versión a mano (el script no rota secretos)" ;;
   esac
 }
-# Deja en CLAVE_ODOO la clave leída sin eco; en simulación no la pide.
-leer_clave_odoo() {
-  CLAVE_ODOO=""
-  if [[ "$SIMULAR" -eq 1 ]]; then echo "   [simulación] se pediría la clave API de Odoo (sin eco)"; return 0; fi
-  read -rsp "Clave API de Odoo (no se muestra): " CLAVE_ODOO || [[ -n "$CLAVE_ODOO" ]] \
-    || die 2 "No se pudo leer la clave API de Odoo: ejecute el script en una terminal"
+# Deja en VALOR_LEIDO un valor entregado por un tercero, leído sin eco; en simulación no lo pide.
+leer_secreto() { # $1 variable de la aplicación que recibirá el valor
+  local etiqueta minimo
+  case "$1" in
+    ODOO_API_KEY) etiqueta="la clave API de Odoo" minimo=16 ;;
+    TURNSTILE_SECRET_KEY) etiqueta="la clave secreta de Turnstile" minimo=20 ;;
+    MANEJOQR_API_TOKEN) etiqueta="el token de ManejoQRSimple" minimo=32 ;;
+    PAYMENT_WEBHOOK_SECRET) etiqueta="el secreto de los avisos de pago" minimo=32 ;;
+    *) die 2 "Secreto sin reglas de lectura: $1" ;;
+  esac
+  VALOR_LEIDO=""
+  if [[ "$SIMULAR" -eq 1 ]]; then echo "   [simulación] se pediría ${etiqueta} (sin eco)"; return 0; fi
+  read -rsp "${etiqueta^} (no se muestra): " VALOR_LEIDO || [[ -n "$VALOR_LEIDO" ]] \
+    || die 2 "No se pudo leer ${etiqueta}: ejecute el script en una terminal"
   echo
-  [[ ${#CLAVE_ODOO} -ge 16 ]] || die 2 "La clave de Odoo parece incompleta (mínimo 16 caracteres)"
+  [[ ${#VALOR_LEIDO} -ge $minimo ]] || die 2 "Valor incompleto para ${etiqueta} (mínimo ${minimo} caracteres)"
+  if [[ "$1" == "TURNSTILE_SECRET_KEY" ]]; then
+    [[ "$VALOR_LEIDO" =~ ^[A-Za-z0-9_-]{20,200}$ ]] || die 2 "La clave secreta de Turnstile no tiene el formato esperado"
+    if [[ "$AMBIENTE" == "production" && "$VALOR_LEIDO" =~ $CLAVE_PRUEBA_TURNSTILE ]]; then
+      die 2 "Las claves de prueba de Turnstile están prohibidas en producción"
+    fi
+  fi
 }
 SECRETOS_SERVICIO=()
+# Secreto de un tercero: se pide solo si falta; uno vigente no se pide ni se rota.
+secreto_de_tercero() { # $1 variable de la aplicación
+  local s
+  s="$(nombre_secreto "$1")"
+  revisar_secreto "$s"
+  case "$ESTADO_SECRETO" in
+    vigente) ok "$s ya existía (no se rota; para cambiarlo: gcloud secrets versions add $s --data-file=-)" ;;
+    sin-versiones)
+      leer_secreto "$1"
+      printf '%s' "$VALOR_LEIDO" | agregar_version "$s"; unset VALOR_LEIDO
+      ok "$s existía sin versiones: se le agregó una con el valor leído" ;;
+    no-existe)
+      leer_secreto "$1"
+      printf '%s' "$VALOR_LEIDO" | crear_secreto "$s"; unset VALOR_LEIDO
+      ok "$s creado" ;;
+  esac
+  SECRETOS_SERVICIO+=("$1=${s}:latest")
+}
 for var in "${SECRETOS_GENERADOS[@]}"; do
   s="$(nombre_secreto "$var")"
   revisar_secreto "$s"
@@ -326,21 +401,15 @@ for var in "${SECRETOS_GENERADOS[@]}"; do
   esac
   SECRETOS_SERVICIO+=("${var}=${s}:latest")
 done
-if [[ "$CON_ODOO" -eq 1 ]]; then
-  s="$(nombre_secreto ODOO_API_KEY)"
-  revisar_secreto "$s"
-  case "$ESTADO_SECRETO" in
-    vigente) ok "$s ya existía (para rotarla: gcloud secrets versions add $s --data-file=-)" ;;
-    sin-versiones)
-      leer_clave_odoo
-      printf '%s' "$CLAVE_ODOO" | agregar_version "$s"; unset CLAVE_ODOO
-      ok "$s existía sin versiones: se le agregó una con la clave leída" ;;
-    no-existe)
-      leer_clave_odoo
-      printf '%s' "$CLAVE_ODOO" | crear_secreto "$s"; unset CLAVE_ODOO
-      ok "$s creado" ;;
-  esac
-  SECRETOS_SERVICIO+=("ODOO_API_KEY=${s}:latest")
+[[ "$CON_ODOO" -eq 0 ]] || secreto_de_tercero ODOO_API_KEY
+[[ -z "$TURNSTILE_SITE_KEY" ]] || secreto_de_tercero TURNSTILE_SECRET_KEY
+if [[ -n "$MANEJOQR_URL" ]]; then
+  secreto_de_tercero MANEJOQR_API_TOKEN
+  secreto_de_tercero PAYMENT_WEBHOOK_SECRET
+  [[ "$ESTADO_SECRETO" != "vigente" ]] || {
+    echo "   ! $(nombre_secreto PAYMENT_WEBHOOK_SECRET) debe ser igual al secreto de avisos del proveedor. Si su valor"
+    echo "     lo generó antes este script (staging), los avisos fallarán: agregue una versión con el del proveedor."
+  }
 fi
 for par in "${SECRETOS_SERVICIO[@]}"; do
   s="${par#*=}"; s="${s%:latest}"
@@ -372,13 +441,19 @@ VARS="APP_ENV=${AMBIENTE},PAYMENT_QR_EXPIRY_MINUTES=30"
 # En producción la tasa viene siempre de Odoo: no se deja una tasa fija configurada.
 [[ "$AMBIENTE" == "production" ]] || VARS+=",EXCHANGE_RATE_USD_BOB=6.96"
 if [[ "$CON_ODOO" -eq 1 ]]; then
-  VARS+=",COMMERCE_PROVIDER=odoo,ODOO_URL=${ODOO_URL},ODOO_DB=${ODOO_DB},ODOO_PROTOCOL=json2"
+  VARS+=",COMMERCE_PROVIDER=odoo,ODOO_URL=${ODOO_URL},ODOO_DB=${ODOO_DB},ODOO_PROTOCOL=${ODOO_PROTOCOL}"
   VARS+=",ODOO_PRICELIST_ID=${ODOO_PRICELIST_ID},ODOO_CATEGORY_MODEL=${ODOO_CATEGORY_MODEL},EXCHANGE_RATE_SOURCE=odoo"
   [[ -z "$ODOO_SHIPPING_PRODUCT_ID" ]] || VARS+=",ODOO_SHIPPING_PRODUCT_ID=${ODOO_SHIPPING_PRODUCT_ID}"
   [[ "$ODOO_TRACK_STOCK" -eq 0 ]] || VARS+=",ODOO_TRACK_STOCK=true"
+  [[ -z "$ODOO_LOGIN" ]] || VARS+=",ODOO_LOGIN=${ODOO_LOGIN}"
+  [[ -z "$ODOO_COMPANY_ID" ]] || VARS+=",ODOO_COMPANY_ID=${ODOO_COMPANY_ID}"
+  [[ -z "$ODOO_PUBLISHED_FIELD" ]] || VARS+=",ODOO_PUBLISHED_FIELD=${ODOO_PUBLISHED_FIELD}"
+  [[ "$ODOO_EXTRA_IMAGES" -eq 0 ]] || VARS+=",ODOO_EXTRA_IMAGES=true"
 else
   VARS+=",COMMERCE_PROVIDER=seed,EXCHANGE_RATE_SOURCE=fixed"
 fi
+[[ -z "$TURNSTILE_SITE_KEY" ]] || VARS+=",TURNSTILE_SITE_KEY=${TURNSTILE_SITE_KEY}"
+[[ -z "$MANEJOQR_URL" ]] || VARS+=",PAYMENT_PROVIDER=manejoqr,MANEJOQR_API_URL=${MANEJOQR_URL}"
 [[ -n "$SITE_URL" ]] && VARS+=",SITE_URL=${SITE_URL}"
 SECRETOS_CSV="$(IFS=,; echo "${SECRETOS_SERVICIO[*]}")"
 COMUNES=(--project "$PROYECTO" --region "$REGION" --service-account "$SA_EMAIL"
@@ -438,8 +513,14 @@ $(for p in "${SECRETOS_SERVICIO[@]}"; do printf '     %s\n' "$p"; done)
 
    URL del servicio: ${URL}
 FIN
-if [[ "$AMBIENTE" == "production" ]]; then
-  echo "   ! PAYMENT_PROVIDER no está definido: la aplicación rechaza el pago simulado en producción"
-  echo "     y no aceptará pedidos hasta integrar el proveedor de QR (docs/PAGOS-QR.md)."
+# Lo que falta para vender se informa según las opciones de esta ejecución: el script no
+# lee la configuración vigente del servicio (lo que fijó una ejecución anterior se conserva).
+if [[ "$AMBIENTE" == "production" && -z "$TURNSTILE_SITE_KEY" ]]; then
+  echo "   ! FALTA PARA VENDER — anti-bot: no se indicó --turnstile-site-key (TURNSTILE_SITE_KEY y"
+  echo "     TURNSTILE_SECRET_KEY). Sin ellas la aplicación rechaza la configuración de producción."
+fi
+if [[ "$AMBIENTE" == "production" && -z "$MANEJOQR_URL" ]]; then
+  echo "   ! FALTA PARA VENDER — pago: no se indicó --manejoqr-url. PAYMENT_PROVIDER no está definido y la"
+  echo "     aplicación rechaza el pago simulado en producción (docs/PAGOS-QR.md)."
   echo "   ! PAYMENT_WEBHOOK_SECRET no se creó: su valor lo define el proveedor de pago."
 fi
