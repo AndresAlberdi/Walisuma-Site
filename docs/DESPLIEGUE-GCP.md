@@ -113,7 +113,8 @@ Un push (o la fusión de un PR) a `main` despliega staging. Verifique:
 URL=$(gcloud run services describe walisuma-site --region us-east1 --project walisuma-site-staging --format 'value(status.url)')
 curl -fsS "$URL/health/"
 curl -sI "$URL/" | grep -iE 'strict-transport|content-security'
-curl -fsS "$URL/robots.txt"      # en staging: Disallow: /
+curl -fsS "$URL/robots.txt"      # Disallow: /api/; en staging la exclusión la da la cabecera
+curl -fsSI "$URL/" | grep -i x-robots-tag   # en staging: noindex; en producción, nada
 ```
 
 Prueba funcional: tienda → producto → carrito → pago → QR → «Simular pago aprobado» (solo existe fuera de producción).
