@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { BajoCabecera } from "@/components/Bloques";
+
+export const metadata: Metadata = { title: "Página no encontrada" };
 
 export default function NoEncontrado() {
   return (
