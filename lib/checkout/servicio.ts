@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { guardarYAvisar, registrarAlerta } from "../alertas";
 import { cotizar } from "../commerce/catalog";
-import type { Catalog, CommerceProvider, ExchangeRate, MotivoRevision, Order } from "../commerce/types";
+import type { Catalog, CommerceProvider, CreateOrderInput, ExchangeRate, MotivoRevision, Order } from "../commerce/types";
 import { MENSAJE_TASA_VENCIDA, usdABob } from "../currency";
 import { qrComoDataUrl } from "../qr";
-import type { CardPaymentProvider, EventoPago, ProveedorPago, QrPaymentProvider } from "../payments/types";
+import type { CardPaymentProvider, EventoPago, ProveedorPago, QrEmitido, QrPaymentProvider } from "../payments/types";
+import { permitir } from "../security/rate-limit";
 
 /**
  * Flujo de compra con pago QR:
@@ -50,6 +51,8 @@ export interface Dependencias {
   catalogo: () => Promise<Catalog>;
   envios: { id: string; label: string; priceUsd: number }[];
   minutosQr: number;
+  /** Pedidos sin pagar de la última hora con los que se deja de admitir otros. Sin indicar, 40. */
+  maxPedidosPendientes?: number;
 }
 
 const texto = (max: number) => z.string().trim().max(max);
@@ -217,8 +220,43 @@ async function guardarCobro(d: Dependencias, orden: Order, cobro: Parameters<Com
   avisar();
 }
 
+/**
+ * El QR vigente del pedido, si todavía se puede pagar por el monto de hoy. Volver a pedirlo no gasta el
+ * cupo de emisiones, que es de todos los compradores. Ante cualquier duda devuelve `null` y se sigue el
+ * camino completo, que verifica el cobro anterior antes de emitir otro.
+ */
+async function recuperarQrVigente(d: Dependencias, orden: Order): Promise<QrParaCliente | null> {
+  const anterior = separarReferenciaPago(orden.paymentReference);
+  if (!d.payments.recuperarQr || anterior?.proveedor !== d.payments.id) return null;
+  try {
+    const tasa = await tasaParaCobrar(d);
+    const amountBob = montoACobrar(orden, tasa);
+    const qr = await d.payments.recuperarQr(anterior.tx, amountBob);
+    return qr && (await qrParaCliente(d, qr, amountBob, tasa));
+  } catch (e) {
+    registrar("WARNING", "No se pudo recuperar el QR vigente", { ref: orden.ref, error: (e as Error).message });
+    return null;
+  }
+}
+
+async function qrParaCliente(d: Dependencias, qr: QrEmitido, amountBob: number, tasa: ExchangeRate): Promise<QrParaCliente> {
+  return {
+    transactionId: qr.transactionId,
+    image: qr.qrImage ?? (await qrComoDataUrl(qr.qrPayload)),
+    amountBob,
+    rate: tasa.usdToBob,
+    rateSource: tasa.source,
+    rateDate: tasa.effectiveDate,
+    expiresAt: qr.expiresAt,
+    simulated: d.payments.id === "mock",
+  };
+}
+
+/** Entrega el QR vigente si aún sirve; si no, verifica y anula el anterior y emite uno nuevo. */
 export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: ExchangeRate): Promise<QrParaCliente> {
   exigirPendiente(orden);
+  const vigente = await recuperarQrVigente(d, orden);
+  if (vigente) return vigente;
   const sinVerificar = await liberarCobroVigente(d, orden);
   const tasa = tasaVigente ? exigirVigente(tasaVigente) : await tasaParaCobrar(d);
   const amountBob = montoACobrar(orden, tasa);
@@ -236,16 +274,7 @@ export async function emitirQr(d: Dependencias, orden: Order, tasaVigente?: Exch
     rate: tasa.usdToBob,
     rateDate: tasa.effectiveDate,
   }, sinVerificar);
-  return {
-    transactionId: qr.transactionId,
-    image: qr.qrImage ?? (await qrComoDataUrl(qr.qrPayload)),
-    amountBob,
-    rate: tasa.usdToBob,
-    rateSource: tasa.source,
-    rateDate: tasa.effectiveDate,
-    expiresAt: qr.expiresAt,
-    simulated: d.payments.id === "mock",
-  };
+  return qrParaCliente(d, qr, amountBob, tasa);
 }
 
 /**
@@ -294,6 +323,35 @@ export async function iniciarTarjeta(d: Dependencias, orden: Order): Promise<{ u
   return { url: cobro.redirectUrl };
 }
 
+export const MENSAJE_TOPE_PEDIDOS =
+  "En este momento no podemos recibir más pedidos. No se le cobró nada y su carrito sigue guardado. Intente nuevamente más tarde o contáctenos.";
+const VENTANA_PENDIENTES_MS = 3_600_000;
+const PAUSA_AVISO_TOPE_MS = 10 * 60_000;
+/** Pedidos que esta instancia está creando: Odoo quizá aún no los cuenta. */
+let creando = 0;
+
+/**
+ * Crea el pedido si no se alcanzó el tope global (docs/HOSTING-WALISUMA.md §6.3). Si no se puede contar,
+ * no se crea. Es un tope aproximado: puede excederse en una ráfaga contra varias instancias (la reserva
+ * en memoria es de cada una) o si Odoo confirma un pedido después de agotarse el plazo. Cerca del tope
+ * también puede rechazar de más por segundos: un pedido recién creado se cuenta en Odoo y en la reserva.
+ */
+async function crearOrdenConTope(d: Dependencias, input: CreateOrderInput): Promise<Order> {
+  const maximo = d.maxPedidosPendientes ?? 40;
+  const delante = creando++;
+  try {
+    const pendientes = await d.commerce.contarPendientes(new Date(Date.now() - VENTANA_PENDIENTES_MS), maximo);
+    if (pendientes + delante >= maximo) {
+      // Un aviso por pausa: uno por rechazo dejaría que un atacante llene el registro.
+      if (permitir("checkout:aviso-tope", 1, PAUSA_AVISO_TOPE_MS)) registrarAlerta("tope_pedidos", { motivo: "pendientes_por_hora" });
+      throw new ErrorNegocio(MENSAJE_TOPE_PEDIDOS, 503);
+    }
+    return await d.commerce.createOrder(input);
+  } finally {
+    creando--;
+  }
+}
+
 export async function iniciarCheckout(d: Dependencias, entrada: EntradaCheckout) {
   const envio = d.envios.find((e) => e.id === entrada.shippingId);
   if (!envio) throw new ErrorNegocio("Método de envío inválido");
@@ -302,7 +360,7 @@ export async function iniciarCheckout(d: Dependencias, entrada: EntradaCheckout)
   if (!quote.lines.length) throw new ErrorNegocio("El carrito está vacío");
   // La tasa se valida antes de crear el pedido: con tasa vencida no queda un borrador huérfano en Odoo.
   const tasa = await tasaParaCobrar(d);
-  const orden = await d.commerce.createOrder({ quote, customer: entrada.customer });
+  const orden = await crearOrdenConTope(d, { quote, customer: entrada.customer });
   if (Math.abs(orden.currency === "USD" ? orden.total - quote.total : 0) > 0.01) {
     // El total autoritativo es el del origen (Odoo aplica su lista de precios e impuestos).
     console.warn(JSON.stringify({ severity: "WARNING", message: "Diferencia entre cotización web y orden", ref: orden.ref, web: quote.total, origen: orden.total }));

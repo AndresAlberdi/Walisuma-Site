@@ -145,6 +145,7 @@ describe.each([
 
   it("si el QR todavía no había vencido, una falla no deja seguir, aunque venza en ese momento", async () => {
     const t = await preparar("QR_ACTIVO");
+    t.cobro.venceEn = new Date(Date.now() + 60_000).toISOString(); // le queda muy poco: se reemplaza
     t.mqs.anulacionFalla.set(t.tx, BANCO_CAIDO);
     t.alAnular(() => (t.cobro.estado = "VENCIDO"));
     await expect(pedir(t)).rejects.toMatchObject({ status: 503 });

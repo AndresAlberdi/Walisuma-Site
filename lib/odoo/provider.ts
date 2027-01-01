@@ -13,8 +13,6 @@ import type {
   PaymentRecord,
   PagoConfirmado,
   PagoSinAplicar,
-  PedidoSinPagar,
-  RastroCobro,
 } from "../commerce/types";
 import { fechaBolivia, vigenciaTasa } from "../currency";
 import { registrar } from "../http";
@@ -34,9 +32,8 @@ import {
   type ValorAtributoOdoo,
   type VarianteOdoo,
 } from "./mapeo";
+import { leerRastro, MARCA_REVISION, NOTA_COMPRA, NOTA_QR, NOTA_TARJETA, ORIGEN } from "./notas";
 import { imagenCategoriaLocal } from "../commerce/seed-provider";
-
-const ORIGEN = "walisuma.bo";
 
 const MOTIVOS: Record<MotivoRevision, string> = {
   orden_anulada: "la orden está anulada y tiene un pago recibido",
@@ -48,7 +45,6 @@ const MOTIVOS: Record<MotivoRevision, string> = {
 type RefPago = { provider: string; transactionId: string };
 /** Marcas que identifican en las notas de la orden un pago aplicado y uno por revisar: evitan repetirlos. */
 const marcaPago = (p: RefPago) => `[pago:${p.provider}:${p.transactionId}]`;
-const MARCA_REVISION = "[revisar:";
 const marcaRevision = (p: RefPago) => `${MARCA_REVISION}${p.provider}:${p.transactionId}]`;
 
 /** Cuánto esperar a que otra solicitud termine de anotar el pago que acaba de confirmar la orden. */
@@ -74,33 +70,6 @@ const MAX_FICHAS_POR_CORREO = 200;
 
 /** Sin mayúsculas, tildes ni espacios repetidos. */
 const nombreComparable = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
-
-const NOTA_COMPRA = "Datos de esta compra";
-const NOTA_TARJETA = "Cobro con tarjeta emitido";
-const NOTA_QR = "QR emitido";
-
-/** El primer texto de una nota, hasta la siguiente etiqueta HTML. Solo para compararlo, no para mostrarlo. */
-const primerTexto = (nota: string) => /^(?:\s*<[^>]*>)*([^<]*)/.exec(nota)![1].trim();
-
-/** Lee el rastro de las notas que escribe este archivo: `NOTA_…`, `[pago:` y `[revisar:`. */
-function leerRastro(referencia: string | null, notas: (string | false)[]): Pick<PedidoSinPagar, "rastro" | "cobrosQr"> {
-  const cuerpos = notas.map((n) => n || "");
-  const textos = cuerpos.map(primerTexto);
-  const emitidos = textos.filter((t) => t.startsWith(NOTA_QR));
-  const cobrosQr = emitidos.flatMap((t) => {
-    const m = /^QR emitido \(([^)]+)\) .*transacción (\S+)$/.exec(t);
-    return m ? [{ proveedor: m[1], tx: m[2] }] : [];
-  });
-  const rastro = (): RastroCobro => {
-    // Las marcas van al final: se buscan en la nota entera.
-    if (cuerpos.some((c) => c.includes(MARCA_REVISION) || c.includes("[pago:")) || textos.some((t) => t.startsWith("Pago QR confirmado"))) return "revisar";
-    if (textos.some((t) => t.startsWith(NOTA_TARJETA))) return "tarjeta";
-    if (cobrosQr.length < emitidos.length) return "desconocido";
-    if (!referencia) return !emitidos.length && textos.some((t) => t.startsWith(NOTA_COMPRA)) ? "sin_cobro" : "desconocido";
-    return cobrosQr.some((c) => `${c.proveedor}:${c.tx}` === referencia) ? "qr" : "desconocido";
-  };
-  return { rastro: rastro(), cobrosQr };
-}
 
 /** Pedidos web sin confirmar y sin cambios desde `hasta`. */
 const vencidos = (hasta: Date) => [["origin", "=", ORIGEN], ["state", "in", ["draft", "sent"]], ["write_date", "<=", fechaOdoo(hasta)]];
@@ -306,6 +275,18 @@ export class OdooCommerceProvider implements CommerceProvider {
     const documento = customer.documentId?.replace(/[^\p{L}\p{N} ./-]/gu, "").trim();
     await this.nota(id, `${NOTA_COMPRA} — teléfono: ${customer.phone}${documento ? ` — documento: ${documento}` : ""}`, "WARNING", { ref: orden.ref });
     return orden;
+  }
+
+  async contarPendientes(desde: Date, maximo: number): Promise<number> {
+    const filas = await this.odoo.searchRead<{ id: number }>(
+      "sale.order",
+      // `write_date` no sirve: cambia con cada QR y el pedido seguiría contando.
+      [["origin", "=", ORIGEN], ["state", "in", ["draft", "sent"]], ["create_date", ">=", fechaOdoo(desde)]],
+      { fields: ["id"], limit: maximo },
+    );
+    // Una respuesta anómala no es «cero pedidos».
+    if (!Array.isArray(filas)) throw new OdooError("Odoo no devolvió la lista de pedidos");
+    return filas.length;
   }
 
   private async leerOrden(dominio: unknown[], email = ""): Promise<Order | null> {
