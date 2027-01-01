@@ -41,7 +41,7 @@ describe("X-Robots-Tag", () => {
 
   it("cubre páginas, fotos y archivos; no la API ni lo compilado", () => {
     const aplica = (url: string) => unstable_doesMiddlewareMatch({ config, nextConfig, url });
-    for (const url of ["/", "/tienda/", "/robots.txt", "/media/sitio/slider-1.jpg", "/api/media/producto/1/"]) expect(aplica(url), url).toBe(true);
-    for (const url of ["/api/checkout/", "/api/webhooks/pagos/", "/_next/static/chunks/a.js"]) expect(aplica(url), url).toBe(false);
+    for (const url of ["/", "/tienda/", "/robots.txt", "/media/sitio/slider-1.jpg", "/api/media/odoo/producto/1/2/"]) expect(aplica(url), url).toBe(true);
+    for (const url of ["/api/checkout/", "/api/pagos/webhook/libelula/i1/f1/", "/_next/static/chunks/a.js"]) expect(aplica(url), url).toBe(false);
   });
 });

@@ -115,6 +115,7 @@ curl -fsS "$URL/health/"
 curl -sI "$URL/" | grep -iE 'strict-transport|content-security'
 curl -fsS "$URL/robots.txt"      # Disallow: /api/; en staging la exclusión la da la cabecera
 curl -fsSI "$URL/" | grep -i x-robots-tag   # en staging: noindex; en producción, nada
+curl -s -o /dev/null -w "%{http_code}\n" "$URL/portfolio-item/no-existe/"   # 404
 ```
 
 Prueba funcional: tienda → producto → carrito → pago → QR → «Simular pago aprobado» (solo existe fuera de producción).
