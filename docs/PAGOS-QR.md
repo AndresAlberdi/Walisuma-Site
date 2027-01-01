@@ -158,7 +158,7 @@ Las credenciales de BISA viven **solo** en ManejoQRSimple (su archivo de cuenta,
 ### 4.3 Disponibilidad y conciliación
 
 - Si ManejoQRSimple no responde, responde 429 o 5xx, o el banco rechaza la emisión, el cliente recibe un 503 con «El cobro con QR no está disponible en este momento». Un 409 recibe un mensaje propio («La orden ya fue pagada» o «El pago anterior está en revisión»). El código del contrato queda en el registro, nunca el token ni la URL. El sitio no reintenta solo: cada intento gasta cupo.
-- **Cupo:** ManejoQRSimple limita las emisiones por hora del consumidor. Volver a pedir un QR vigente no gasta cupo. Para que las emisiones nuevas no lo agoten, el sitio aplica antes un tope propio (`MANEJOQR_MAX_QR_POR_HORA`) en cada instancia. Es en memoria: con varias instancias se multiplica por su número.
+- **Cupo:** ManejoQRSimple limita las emisiones por hora del consumidor. Volver a pedir un QR vigente no gasta cupo si se puede recuperar (§1). Para que las emisiones nuevas no lo agoten, el sitio aplica antes un tope propio (`MANEJOQR_MAX_QR_POR_HORA`) en cada instancia. Es en memoria: con varias instancias se multiplica por su número.
 - Conciliación: el estado de cada transacción sale de `GET /api/v1/cobros/:id`. Para un cierre, `GET /api/v1/cobros?desde=&hasta=` (aún no lo usa el sitio). El cierre diario contra el banco y los abonos sin cobro los resuelve ManejoQRSimple.
 - La referencia del pedido viaja como glosa opaca. ManejoQRSimple no recibe datos de la clienta.
 
@@ -177,7 +177,7 @@ Las credenciales de BISA viven **solo** en ManejoQRSimple (su archivo de cuenta,
      - un contador compartido;
      - un tope persistente de emisiones por orden.
 
-     Desde el PR 60 se devuelve el mismo QR mientras siga vigente, así que repetir la solicitud ya no gasta el tope.
+     Desde el PR 60 se devuelve el mismo QR mientras siga vigente, así que repetir la solicitud no gasta el tope si se puede recuperar (§1).
    - **(LOW)** al confirmar, comparar `pago.amountBob` con el monto registrado en `attachPayment` (`lib/checkout/servicio.ts`). Hoy se compara con el monto que ManejoQRSimple informa del cobro.
 
 ## 5. Preguntas para el Banco BISA
