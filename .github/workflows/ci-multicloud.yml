@@ -1,6 +1,6 @@
 # =============================================================================
 # ci-multicloud.yml — Pipeline dirigido por el manifiesto .devsecops.yml
-# Versión: 2.35 | Fecha: 2026-12-30
+# Versión: 2.36 | Fecha: 2026-12-30
 # -----------------------------------------------------------------------------
 # Para monorepos o proyectos con varios componentes en distintas nubes
 # (p. ej. web en Firebase + api en Cloud Run + infra en OCI). Lee el manifiesto
@@ -82,7 +82,7 @@ concurrency:
 
 env:
   # Debe coincidir con config/herramientas-node/firebase-tools/package.json.
-  FIREBASE_TOOLS_VERSION: '15.28.1'
+  FIREBASE_TOOLS_VERSION: '16.0.1'
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -404,6 +404,13 @@ jobs:
           set -euo pipefail
           # Fijado por integridad (lockfile del estándar) y sin scripts de instalación, ANTES
           # de cualquier credencial de nube. Ver 02-pipelines/README.md §8.2.
+          version_node="$(node --version 2>/dev/null || true)"
+          mayor_node="${version_node#v}"
+          mayor_node="${mayor_node%%.*}"
+          if [[ ! "$mayor_node" =~ ^[0-9]+$ ]] || (( mayor_node < 22 )); then
+            echo "::error::firebase-tools ${FIREBASE_TOOLS_VERSION} exige Node 22 o posterior y se encontró «${version_node:-ninguno}»: revise la variable NODE_VERSION del repositorio."
+            exit 1
+          fi
           fuente="$GITHUB_WORKSPACE/.github/herramientas-node"
           for f in firebase-tools.json firebase-tools.lock.json; do
             if [[ ! -f "$fuente/$f" ]]; then
@@ -429,6 +436,12 @@ jobs:
             exit 1
           fi
           echo "$base/bin" >> "$GITHUB_PATH"
+      - name: Java 25 (emulador de Firestore)
+        if: matrix.componente.stack == 'node' && steps.reglas.outputs.hay == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
       - name: Lint + pruebas (node)
         if: matrix.componente.stack == 'node'
         env:
@@ -854,6 +867,13 @@ jobs:
           set -euo pipefail
           # Fijado por integridad (lockfile del estándar) y sin scripts de instalación, ANTES
           # de cualquier credencial de nube. Ver 02-pipelines/README.md §8.2.
+          version_node="$(node --version 2>/dev/null || true)"
+          mayor_node="${version_node#v}"
+          mayor_node="${mayor_node%%.*}"
+          if [[ ! "$mayor_node" =~ ^[0-9]+$ ]] || (( mayor_node < 22 )); then
+            echo "::error::firebase-tools ${FIREBASE_TOOLS_VERSION} exige Node 22 o posterior y se encontró «${version_node:-ninguno}»: revise la variable NODE_VERSION del repositorio."
+            exit 1
+          fi
           fuente="$GITHUB_WORKSPACE/.github/herramientas-node"
           for f in firebase-tools.json firebase-tools.lock.json; do
             if [[ ! -f "$fuente/$f" ]]; then
@@ -1354,6 +1374,13 @@ jobs:
           set -euo pipefail
           # Fijado por integridad (lockfile del estándar) y sin scripts de instalación, ANTES
           # de cualquier credencial de nube. Ver 02-pipelines/README.md §8.2.
+          version_node="$(node --version 2>/dev/null || true)"
+          mayor_node="${version_node#v}"
+          mayor_node="${mayor_node%%.*}"
+          if [[ ! "$mayor_node" =~ ^[0-9]+$ ]] || (( mayor_node < 22 )); then
+            echo "::error::firebase-tools ${FIREBASE_TOOLS_VERSION} exige Node 22 o posterior y se encontró «${version_node:-ninguno}»: revise la variable NODE_VERSION del repositorio."
+            exit 1
+          fi
           fuente="$GITHUB_WORKSPACE/.github/herramientas-node"
           for f in firebase-tools.json firebase-tools.lock.json; do
             if [[ ! -f "$fuente/$f" ]]; then

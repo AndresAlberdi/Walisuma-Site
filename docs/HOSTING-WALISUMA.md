@@ -11,6 +11,7 @@
 | 1.6 | 2026-12-30 | Firebase Hosting delante de staging: `infra/firebase/`, `hosting_entrada` y requisitos (§6.2, §9, §10); `mismoOrigen` ya no usa `X-Forwarded-Host` (§6.3); el estándar publicó los puntos del §10 |
 | 1.7 | 2026-12-30 | D6: la limpieza de pedidos sin pagar la hace el sitio, no Odoo, y no al vencer el QR (Andres, por botón). §6.2 y §6.3: caché, límite por IP y saltos, medidos en staging detrás de Firebase |
 | 1.8 | 2026-12-30 | §10: firebase-tools con lockfile desde el estándar 2.35 |
+| 1.9 | 2027-01-01 | §10: firebase-tools 16.0.1, `ci-multicloud.yml` 2.36 |
 | 1.10 | 2027-01-01 | Primer pase: dos etapas de `production.url`, riesgo del primer canary, alertas antes de retirar el owner y secretos del Environment (§5, §9); bootstrap v1.6 (§7, §12); quién rota los HMAC (§13) |
 | 1.11 | 2027-01-01 | §4.2: alertas de seguridad; §6.3: tope de pedidos implementado y cómo subirlo |
 
@@ -368,7 +369,7 @@ Si no da 200, no se crea el tag hasta decidir cómo se hace el primer pase.
 - Punto 6: `ambientes.production.copiar_imagen: true`, que exige `production.repositorio` y el secreto `GCP_WIF_PROVIDER_STAGING`. Copia la imagen y su firma por digest, sin permisos entre organizaciones.
 - Punto 7: `hosting_entrada: { ruta: ./ }` en el componente `cloudrun`. No se declara un componente `firebase` ficticio ni se publica la entrada a mano.
 
-**Publicado el 2026-12-30** en el estándar (`427fde1`) y adoptado aquí: `ci-multicloud.yml` 2.33 y `setup-oidc-gcp.sh` 2.7. `hosting_entrada` ya está declarada, con `ruta: ./infra/firebase/`. Desde la 2.35 (`b163da2`), firebase-tools se instala con el lockfile de `.github/herramientas-node/`, que se copia junto con el workflow. `copiar_imagen` espera el proyecto de producción.
+**Publicado el 2026-12-30** en el estándar (`427fde1`) y adoptado aquí: `ci-multicloud.yml` 2.33 y `setup-oidc-gcp.sh` 2.7. `hosting_entrada` ya está declarada, con `ruta: ./infra/firebase/`. Desde la 2.35 (`b163da2`), firebase-tools se instala con el lockfile de `.github/herramientas-node/`, que se copia junto con el workflow; hoy rige la 2.36 (`fc4eee3`), con firebase-tools 16.0.1 (`DESPLIEGUE-GCP.md` §7). `copiar_imagen` espera el proyecto de producción.
 
 ### Activación en staging
 

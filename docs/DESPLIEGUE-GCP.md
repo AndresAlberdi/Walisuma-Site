@@ -9,6 +9,7 @@
 | 1.4 | 2026-12-30 | §10: script de alertas de pagos y tarea diaria |
 | 1.5 | 2026-12-30 | §10: avisos que se pueden perder justo después de aplicar las alertas y cómo buscar registros por texto |
 | 1.6 | 2027-01-01 | Bootstrap v1.6 en producción (anti-bot y pago), `--firebase hosting`, secretos del Environment y orden de las alertas (§6, §8, §10) |
+| 1.7 | 2027-01-01 | §7: firebase-tools 16.0.1, el aviso de permisos que no se atiende y cómo volver a la versión anterior |
 
 Guía paso a paso para la cuenta del propietario. Los comandos se ejecutan en **Cloud Shell** (ya trae `gcloud`, `gh`, `git`, `openssl`), autenticado como el administrador del proyecto. Los pasos marcados con ⚠️ requieren una decisión.
 
@@ -129,6 +130,27 @@ gcloud run services describe walisuma-site --region us-east1 --project walisuma-
 gcloud artifacts repositories describe apps --location us-east1 --project walisuma-site-staging \
   --format 'value(dockerConfig.immutableTags)'   # AR-02: True
 ```
+
+### firebase-tools 16: aviso esperado y vuelta atrás
+
+Desde `ci-multicloud.yml` 2.36, Firebase Hosting se publica con firebase-tools 16.0.1. Exige Node 22 o posterior (`NODE_VERSION`). `deploy.sh` no publica Hosting en este repositorio: lo hace solo el pipeline.
+
+**Aviso esperado.** En el registro del paso de Hosting puede salir:
+
+```text
+Unable to check whether firebasehosting.googleapis.com is enabled on project <proyecto>. Grant the caller the roles/serviceusage.serviceUsageConsumer role to check API enablement, …
+```
+
+**No se concede `roles/serviceusage.serviceUsageConsumer`** ni ningún otro rol que sugiera el aviso. La cuenta de despliegue no puede consultar si la API está habilitada, pero no lo necesita para publicar: el aviso no corta el comando, y el rol ampliaría sus permisos sin necesidad. Si el paso falla, la causa es otro error del registro. Tampoco se define `GOOGLE_CLOUD_QUOTA_PROJECT`, que obliga a usar ese permiso. Fuente: SeguridadGeneral, `02-pipelines/README.md` §8.2.
+
+Sin verificar en un despliegue real: el primero con la 16.0.1 va a staging y se revisa su registro antes de crear un tag de producción.
+
+**Volver a la 2.35 (firebase-tools 15.28.1).** PR que revierta el commit de este cambio completo: el workflow, `deploy.sh` y los dos archivos de `.github/herramientas-node/` van juntos, porque el pipeline se detiene si las versiones no coinciden.
+
+- **La versión publicada en Hosting no cambia al revertir.** Sigue en línea hasta que el despliegue que dispara la fusión publique otra en staging, con el mismo contenido de `infra/firebase/`. Producción no cambia hasta el siguiente tag.
+- **Si lo que falla es lo publicado**, se recupera aparte y con el botón de Andres: `firebase hosting:clone <sitio>:previa <sitio>:live --project <proyecto>`. `previa` guarda la versión anterior al último despliegue y caduca 30 días después de crearse el canal, aunque se haya desplegado después: compruebe que existe antes de contar con ella. Si el registro dice «Sin copia previa», no se actualizó. Conviene hacerlo antes de fusionar la reversión, porque ese despliegue vuelve a escribir `previa`.
+- **No vuelve solo:** la revisión de Cloud Run (§10, «Volver a una revisión»); la aceptación de los 22 avisos HIGH de la 15.28.1, que Andres tiene que dar de nuevo (`ARQUITECTURA.md` §5), y su fila en el registro de vencimientos de SeguridadGeneral, si ya se retiró.
+- **Al revertir, en el mismo PR:** el revert restaura en `ARQUITECTURA.md` §5 la aceptación anterior, que ya no rige: sustitúyala por la nueva de Andres. Conserve esta sección y las líneas `*-debug.log` de `.gitignore`.
 
 ## 8. Producción ⚠️
 

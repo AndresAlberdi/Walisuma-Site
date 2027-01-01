@@ -29,6 +29,10 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+# firebase-tools los escribe con el entorno del proceso
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
 
 # variables de entorno: nunca se versionan (solo la plantilla)
 .env*
