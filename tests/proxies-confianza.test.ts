@@ -85,6 +85,18 @@ describe("memoria del límite de solicitudes", () => {
   const mapa = () => (globalThis as unknown as { __walisumaLimites: Map<string, unknown> }).__walisumaLimites;
   beforeEach(() => mapa().clear());
 
+  it("cada uso tiene su memoria: llenarla de tokens no reinicia un cupo por IP ni el tope de emisiones", () => {
+    const ahora = 3_000_000;
+    expect(permitir("qr:a", 1, 600_000, ahora)).toBe(true);
+    expect(permitir("misma", 1, 600_000, ahora, "emisiones")).toBe(true);
+    for (let i = 0; i < MAX_VENTANAS + 50; i++) permitir(`t${i}`, 1, 600_000, ahora, "tokens");
+    for (let i = 0; i < MAX_VENTANAS - 1; i++) permitir(`ip${i}`, 1, 600_000, ahora);
+    expect(permitir("qr:a", 1, 600_000, ahora)).toBe(false);
+    expect(permitir("misma", 1, 600_000, ahora, "emisiones")).toBe(false);
+    // La misma clave en otra memoria es otro contador.
+    expect(permitir("misma", 1, 600_000, ahora, "tokens")).toBe(true);
+  });
+
   it("nunca guarda más ventanas que el tope y expulsa primero las más antiguas", () => {
     const ahora = 1_000_000;
     permitir("renovada", 1, 1, ahora - 10);

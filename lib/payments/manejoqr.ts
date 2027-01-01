@@ -245,7 +245,7 @@ export class ManejoQrProvider implements QrPaymentProvider {
 
   async createQr(s: SolicitudQr): Promise<QrEmitido> {
     // Contra el agotamiento del cupo por hora de ManejoQRSimple (60 por consumidor).
-    if (!permitir("manejoqr:emisiones", this.o.maxEmisionesPorHora ?? 40, 3_600_000, this.reloj())) {
+    if (!permitir("manejoqr:emisiones", this.o.maxEmisionesPorHora ?? 40, 3_600_000, this.reloj(), "emisiones")) {
       registrar("WARNING", "Tope local de emisiones por hora alcanzado", {});
       throw new ErrorManejoQr(NO_DISPONIBLE, 503, "TOPE_LOCAL");
     }
