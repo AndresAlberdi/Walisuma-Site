@@ -578,3 +578,116 @@ describe("alertas-gcp.sh: tarea", () => {
     expect(r.stdout).not.toContain("La ruta rechaza");
   });
 });
+
+describe("alertas-gcp.sh: seguridad", () => {
+  const PIEZAS = ["permisos-cambiados", "secretos-cambiados", "servicio-cambiado"];
+  const seguridad = (extra: string[] = [], opciones: Parameters<typeof correr>[2] = {}) => correr("seguridad", extra, opciones);
+  const dePagos = () => guardados<Politica>("politica").filter((p) => !PIEZAS.some((x) => p.name.endsWith(`/${x}`)));
+  const filtro = (pieza: string) => politica(pieza).conditions[0].conditionMatchedLog!.filter;
+  const metodos = (...m: string[]) => `protoPayload.methodName=(${m.map((x) => `"${x}"`).join(" OR ")})`;
+  const canalesDeCorreo = () => guardados<Canal>("canal").filter((c) => c.type === "email").map((c) => c.name).sort();
+
+  it.each([
+    ["walisuma-site-staging", "staging", "deploy-staging@walisuma-site-staging.iam.gserviceaccount.com"],
+    ["walisuma-site", "production", "deploy-production@walisuma-site.iam.gserviceaccount.com"],
+  ])("en %s (%s) los filtros son exactos y solo se excluye a la cuenta del pipeline", (proyecto, ambiente, cuenta) => {
+    const destino = { proyecto, ambiente };
+    bien(correr("alertas", ["--correos-desde", archivo("c", "uno@example.com\n")], destino));
+    bien(seguridad([], destino));
+    const base = `logName="projects/${proyecto}/logs/cloudaudit.googleapis.com%2Factivity" AND `;
+    const sm = "google.cloud.secretmanager.v1.SecretManagerService.";
+    const wif = "google.iam.v1.WorkloadIdentityPools.";
+    expect(filtro("permisos-cambiados")).toBe(base + metodos(
+      "SetIamPolicy", "cloudresourcemanager.v1.projects.setIamPolicy", "cloudresourcemanager.v3.projects.setIamPolicy",
+      "google.cloud.run.v1.Services.SetIamPolicy", "google.cloud.run.v2.Services.SetIamPolicy", `${sm}SetIamPolicy`,
+      "google.iam.admin.v1.SetIAMPolicy", "google.iam.admin.v1.CreateServiceAccountKey",
+      `${wif}CreateWorkloadIdentityPoolProvider`, `${wif}UpdateWorkloadIdentityPoolProvider`,
+    ));
+    expect(filtro("secretos-cambiados")).toBe(base + metodos(`${sm}AddSecretVersion`, `${sm}DisableSecretVersion`, `${sm}DestroySecretVersion`, `${sm}DeleteSecret`));
+    const borrar = metodos("google.cloud.run.v1.Services.DeleteService", "google.cloud.run.v2.Services.DeleteService");
+    const cambiar = metodos("google.cloud.run.v1.Services.ReplaceService", "google.cloud.run.v2.Services.UpdateService");
+    expect(filtro("servicio-cambiado")).toBe(`${base}(${borrar} OR (${cambiar} AND NOT protoPayload.authenticationInfo.principalEmail="${cuenta}"))`);
+    expect(politica("permisos-cambiados").displayName.startsWith("[STAGING]")).toBe(ambiente === "staging");
+  });
+
+  it("crea tres políticas con los canales de correo, sin tocar las demás, y repetirlo no duplica", () => {
+    bien(alertas());
+    bien(correr("vigilante", ["--vigilante-desde", vigilante()]));
+    const antes = dePagos();
+    const r = bien(seguridad());
+    expect(r.llamadas.filter((l) => /channels (create|delete)/.test(l))).toEqual([]);
+    expect(dePagos()).toEqual(antes);
+    for (const pieza of PIEZAS) {
+      const p = politica(pieza) as Politica & { userLabels: Record<string, string>; alertStrategy: { autoClose: string } };
+      expect([...p.notificationChannels].sort()).toEqual(canalesDeCorreo());
+      expect(p.conditions).toHaveLength(1);
+      expect(p.alertStrategy).toEqual({ autoClose: "1800s", notificationRateLimit: { period: "300s" } });
+      expect(p.userLabels).toEqual({ origen: "walisuma-alertas", pieza });
+      expect(Object.keys(p.conditions[0].conditionMatchedLog!.labelExtractors).sort()).toEqual(["cuenta", "metodo", "recurso"]);
+      expect(filtro(pieza)).not.toContain("severity");
+      expect(p.documentation.content).toMatch(/Si alguien del equipo hizo este cambio,\*\* no hay que hacer nada/);
+      expect(p.documentation.content).toMatch(/Si nadie lo reconoce:\*\* no borre nada.*equipo técnico y al titular.*Explorador de registros/);
+      expect(p.documentation.content).toContain("Puede haber más cambios");
+    }
+    bien(seguridad());
+    expect(guardados("politica")).toHaveLength(8);
+  });
+
+  it("sin la pieza alertas se detiene sin escribir", () => {
+    const r = seguridad();
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("Primero aplique la pieza alertas");
+    expect(r.escrituras).toEqual([]);
+  });
+
+  it("en simulación no crea ni borra", () => {
+    bien(alertas());
+    const r = bien(seguridad([], { aplicar: false }));
+    expect(r.escrituras).toEqual([]);
+    expect(r.stdout.match(/\[simulación\] gcloud monitoring policies create/g)).toHaveLength(3);
+    bien(seguridad());
+    expect(bien(seguridad(["--deshacer"], { aplicar: false })).escrituras).toEqual([]);
+    expect(guardados("politica")).toHaveLength(7);
+  });
+
+  it("alertas no se deshace antes que seguridad, y deshacer seguridad retira solo lo suyo", () => {
+    bien(alertas());
+    const antes = dePagos();
+    bien(seguridad());
+    const r = correr("alertas", ["--deshacer"]);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("Primero deshaga la pieza seguridad");
+    expect(r.escrituras).toEqual([]);
+    bien(seguridad(["--deshacer"]));
+    expect(guardados("politica")).toEqual(antes);
+    expect(canalesDeCorreo()).toHaveLength(2);
+    bien(correr("alertas", ["--deshacer"]));
+    expect(guardados("canal")).toHaveLength(0);
+  });
+
+  it("con otra lista, alertas deja las de seguridad con los canales nuevos antes de borrar los viejos", () => {
+    bien(alertas());
+    bien(seguridad());
+    // El gcloud falso rechaza borrar un canal en uso.
+    bien(alertas("uno@example.com\ntres@example.com\n"));
+    expect(correos()).toEqual(["tres@example.com", "uno@example.com"]);
+    for (const pieza of PIEZAS) expect([...politica(pieza).notificationChannels].sort()).toEqual(canalesDeCorreo());
+  });
+
+  it("si el cambio de destinatarios se corta al actualizarlas, no se borra ningún canal y repetirlo lo termina", () => {
+    bien(alertas());
+    bien(seguridad());
+    const lista = "uno@example.com\ntres@example.com\n";
+    const r = correr("alertas", ["--correos-desde", archivo("c", lista)], { fallo: "alertPolicies/secretos-cambiados" });
+    expect(r.status).not.toBe(0);
+    expect(r.llamadas.filter((l) => l.includes("channels delete"))).toEqual([]);
+    bien(alertas(lista));
+    for (const pieza of PIEZAS) expect([...politica(pieza).notificationChannels].sort()).toEqual(canalesDeCorreo());
+  });
+
+  it("alertas no crea las de seguridad si nunca se aplicaron", () => {
+    bien(alertas());
+    bien(alertas());
+    expect(guardados("politica")).toHaveLength(4);
+  });
+});

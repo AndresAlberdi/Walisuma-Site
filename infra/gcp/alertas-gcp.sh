@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# alertas-gcp.sh — Alertas de pagos y tarea diaria de walisuma.bo
+# alertas-gcp.sh — Alertas de pagos y de seguridad, y tarea diaria de walisuma.bo
 # ==============================================================================
-# Versión: 1.2 | Fecha: 2027-01-01
+# Versión: 1.3 | Fecha: 2027-01-01
 #
 # Por omisión SOLO SIMULA. Trabaja por piezas, porque cada una se autoriza aparte:
 #   alertas    Canales de correo, métrica `walisuma_aviso_pago_fallido` y cuatro políticas
@@ -18,13 +18,20 @@
 #              `walisuma-vigilante-url` que usa la tarea diaria.
 #   tarea      Cuenta de servicio sin roles de proyecto, variables del servicio y
 #              tarea de Cloud Scheduler, todos los días a las 06:30 de La Paz.
+#   seguridad  Tres políticas sobre los registros de auditoría (Admin Activity) del proyecto,
+#              con los mismos canales de correo de `alertas`, que debe estar aplicada:
+#                permisos-cambiados  permisos, claves de cuentas de servicio y proveedores WIF
+#                secretos-cambiados  versiones y secretos de Secret Manager
+#                servicio-cambiado   borrado de un servicio de Cloud Run, o cambio que no hizo
+#                                    la cuenta del pipeline
+#              Volver a aplicar `alertas` pone al día sus destinatarios.
 #
 # Los correos y las direcciones de aviso se leen de archivos FUERA del repositorio (es
 # público) y nunca se muestran ni viajan en la línea de comandos.
 #
 # Uso:
 #   infra/gcp/alertas-gcp.sh --project ID --ambiente staging|production
-#       --pieza alertas|vigilante|tarea [--region us-east1] [--servicio walisuma-site]
+#       --pieza alertas|vigilante|tarea|seguridad [--region us-east1] [--servicio walisuma-site]
 #       [--correos-desde ARCHIVO] [--vigilante-desde ARCHIVO] [--renovar]
 #       [--deshacer] [--aplicar [--si]]
 #
@@ -41,7 +48,7 @@
 # ==============================================================================
 set -euo pipefail
 
-SCRIPT_VERSION="1.2"
+SCRIPT_VERSION="1.3"
 PROYECTO="" AMBIENTE="" PIEZA="" REGION="us-east1" SERVICIO="walisuma-site"
 CORREOS="" VIGILANTE="" RENOVAR=0 DESHACER=0 SIMULAR=1 SI=0
 METRICA="walisuma_aviso_pago_fallido"
@@ -49,6 +56,7 @@ SECRETO="walisuma-vigilante-url"
 TAREA="walisuma-tarea-diaria"
 SA_TAREA="tarea-diaria"
 RUTA="/api/tareas/diaria/"
+POLITICAS_SEGURIDAD=(permisos-cambiados secretos-cambiados servicio-cambiado)
 
 die() { echo "ERROR: $2" >&2; exit "$1"; }
 info() { printf '\n== %s\n' "$*"; }
@@ -76,7 +84,7 @@ done
 
 [[ "$PROYECTO" =~ ^[a-z][-a-z0-9]{4,28}[a-z0-9]$ ]] || die 2 "Falta --project o no es válido"
 [[ "$AMBIENTE" == "staging" || "$AMBIENTE" == "production" ]] || die 2 "--ambiente debe ser staging o production"
-[[ "$PIEZA" == "alertas" || "$PIEZA" == "vigilante" || "$PIEZA" == "tarea" ]] || die 2 "--pieza debe ser alertas, vigilante o tarea"
+[[ "$PIEZA" =~ ^(alertas|vigilante|tarea|seguridad)$ ]] || die 2 "--pieza debe ser alertas, vigilante, tarea o seguridad"
 [[ "$REGION" =~ ^[a-z]+-[a-z]+[0-9]$ ]] || die 2 "Región no válida: $REGION"
 [[ "$SERVICIO" =~ ^[a-z]([-a-z0-9]{0,47}[a-z0-9])?$ ]] || die 2 "Nombre de servicio no válido: $SERVICIO"
 [[ -z "$CORREOS" || "$PIEZA" == "alertas" ]] || die 2 "--correos-desde solo vale con --pieza alertas"
@@ -246,9 +254,9 @@ borrar_canal() { ejecutar gcloud beta monitoring channels delete "$1" --project 
 # Escribe la política en un archivo. $1 pieza  $2 archivo  $3.. canales
 escribir_politica() {
   local pieza="$1" archivo="$2"; shift 2
-  python3 -I -S - "$pieza" "$AMBIENTE" "$FILTRO_BASE" "$METRICA" "$SERVICIO" "$@" >"$archivo" <<'PY'
+  python3 -I -S - "$pieza" "$AMBIENTE" "$FILTRO_BASE" "$METRICA" "$SERVICIO" "$PROYECTO" "$@" >"$archivo" <<'PY'
 import json, sys
-pieza, ambiente, filtro, metrica, servicio, *canales = sys.argv[1:]
+pieza, ambiente, filtro, metrica, servicio, proyecto, *canales = sys.argv[1:]
 marca = "" if ambiente == "production" else "[%s] " % ambiente.upper()
 campos = {c: "EXTRACT(jsonPayload.%s)" % c for c in ("ref", "proveedor", "tx", "motivo")}
 datos = "\n".join("- %s: ${log.extracted_label.%s}" % (n, c) for n, c in
@@ -274,7 +282,42 @@ pasos = (
     "9. **Sin pedido:** ubique al cliente con los datos del proveedor de pago. No devuelva nada sin comprobar antes que el pago sea de una venta del sitio.\n\n"
     "**Antes de cualquier devolución,** compruebe que no se haya hecho ya: este correo puede repetirse por el mismo pago. Devuelva solo por el proveedor de pago o a la cuenta de origen, "
     "nunca a otra que le indiquen por mensaje. Después, anótela con el número de transacción en el pedido o, si no hay, donde la vea todo el equipo.\n\n")
+# Registros de auditoría. Los nombres de método se comparan exactos (`=`), nunca por fragmento.
+auditoria = 'logName="projects/%s/logs/cloudaudit.googleapis.com%%2Factivity" AND ' % proyecto
+def metodos(*nombres):
+    return "protoPayload.methodName=(%s)" % " OR ".join(json.dumps(n) for n in nombres)
+secretos = "google.cloud.secretmanager.v1.SecretManagerService."
+proveedores = "google.iam.v1.WorkloadIdentityPools."
+pipeline = "deploy-%s@%s.iam.gserviceaccount.com" % (ambiente, proyecto)
+def cambio(titulo, que_paso, filtro_cambio):
+    texto = (que_paso + "\n\n- Qué se hizo: ${log.extracted_label.metodo}\n- Sobre qué: ${log.extracted_label.recurso}\n"
+        "- Cuenta: ${log.extracted_label.cuenta}\n\n"
+        "El aviso llega también si alguien lo intentó y no lo logró.\n\n"
+        "**Si alguien del equipo hizo este cambio,** no hay que hacer nada.\n\n"
+        "**Si nadie lo reconoce:** no borre nada. Avise de inmediato al equipo técnico y al titular del proyecto, "
+        "y pídales que lo revisen en el Explorador de registros de Google Cloud.\n\n"
+        "**Puede haber más cambios que el de este correo:** se avisa como máximo una vez cada 5 minutos y el correo muestra uno solo. "
+        "El equipo técnico debe revisar en el Explorador de registros todos los de ese momento.")
+    extraer = {"metodo": "methodName", "recurso": "resourceName", "cuenta": "authenticationInfo.principalEmail"}
+    return (titulo, texto, {"displayName": titulo, "conditionMatchedLog": {"filter": auditoria + filtro_cambio,
+        "labelExtractors": {k: "EXTRACT(protoPayload.%s)" % v for k, v in extraer.items()}}}, "300s")
 P = {
+ "permisos-cambiados": cambio("Cambio de permisos o de accesos",
+    "Se cambió quién puede entrar o actuar en Google Cloud: permisos, una clave de una cuenta de servicio o el acceso desde GitHub.",
+    metodos("SetIamPolicy", "cloudresourcemanager.v1.projects.setIamPolicy", "cloudresourcemanager.v3.projects.setIamPolicy",
+        "google.cloud.run.v1.Services.SetIamPolicy", "google.cloud.run.v2.Services.SetIamPolicy", secretos + "SetIamPolicy",
+        "google.iam.admin.v1.SetIAMPolicy", "google.iam.admin.v1.CreateServiceAccountKey",
+        proveedores + "CreateWorkloadIdentityPoolProvider", proveedores + "UpdateWorkloadIdentityPoolProvider")),
+ "secretos-cambiados": cambio("Cambio en las claves guardadas",
+    "Se agregó, deshabilitó, destruyó o eliminó una clave guardada del sitio (Secret Manager).",
+    metodos(*(secretos + m for m in ("AddSecretVersion", "DisableSecretVersion", "DestroySecretVersion", "DeleteSecret")))),
+ # Sin restringir por servicio: el formato del recurso en la API v2 no se ha visto en los registros.
+ "servicio-cambiado": cambio("Sitio eliminado o cambiado a mano",
+    "Se eliminó el sitio en Google Cloud (Cloud Run), o se cambió su configuración sin pasar por la publicación automática.",
+    "(%s OR (%s AND NOT protoPayload.authenticationInfo.principalEmail=%s))" % (
+        metodos("google.cloud.run.v1.Services.DeleteService", "google.cloud.run.v2.Services.DeleteService"),
+        metodos("google.cloud.run.v1.Services.ReplaceService", "google.cloud.run.v2.Services.UpdateService"),
+        json.dumps(pipeline))),
  "pago-revisar": ("Pago por revisar",
     "Un pago no pudo confirmar su pedido. **Casi siempre ya hay dinero recibido.**\n\n" + datos + "\n\n**Qué pasó, según el motivo**\n\n"
     "- `monto_distinto`: lo recibido no es lo cobrado (otro monto, o dos pagos de la misma transacción sumados), el proveedor tiene el pago en revisión o no informó el monto.\n"
@@ -351,7 +394,7 @@ guardar_politica() { # $1 pieza  $2.. canales
 
 # ------------------------------------------------------------------ alertas ---
 aplicar_alertas() {
-  local correo nombre accion=create canales=() sobran=()
+  local correo nombre p accion=create canales=() sobran=()
   listar channels; listar policies
   if hay_metrica; then accion=update; fi
   info "Canales de correo"
@@ -391,6 +434,10 @@ PY
   guardar_politica pago-sin-registrar "${canales[@]}"
   guardar_politica cobro-por-verificar "${canales[@]}"
   guardar_politica aviso-pago-fallido "${canales[@]}"
+  # Las de `seguridad` usan los mismos canales: se ponen al día antes de borrar los retirados.
+  for p in "${POLITICAS_SEGURIDAD[@]}"; do
+    [[ -z "$(nombres policies "$p")" ]] || guardar_politica "$p" "${canales[@]}"
+  done
   # Al final: un canal en uso no se puede borrar.
   for nombre in ${sobran[@]+"${sobran[@]}"}; do borrar_canal "$nombre"; done
   [[ ${#sobran[@]} -eq 0 ]] || ok "${#sobran[@]} destinatarios retirados"
@@ -399,6 +446,9 @@ deshacer_alertas() {
   local p n metrica=0
   listar policies; listar channels
   [[ -z "$(nombres channels vigilante)$(nombres policies prueba-semanal)" ]] || die 2 "Primero deshaga la pieza vigilante"
+  for p in "${POLITICAS_SEGURIDAD[@]}"; do
+    [[ -z "$(nombres policies "$p")" ]] || die 2 "Primero deshaga la pieza seguridad"
+  done
   if hay_metrica; then metrica=1; fi
   info "Retirar políticas, métrica y canales de correo"
   for p in pago-revisar pago-sin-registrar cobro-por-verificar aviso-pago-fallido; do
@@ -544,6 +594,25 @@ deshacer_tarea() {
     --remove-env-vars TAREAS_AUDIENCIA,TAREAS_CUENTA --remove-secrets VIGILANTE_URL
   [[ "$cuenta" -eq 0 ]] || ejecutar gcloud iam service-accounts delete "$CUENTA_TAREA" --project "$PROYECTO" --quiet
   ok "Tarea, variables y cuenta retiradas"
+}
+
+# ---------------------------------------------------------------- seguridad ---
+aplicar_seguridad() {
+  local p canales=()
+  listar channels; listar policies
+  mapfile -t canales < <(nombres channels correo)
+  [[ -n "$(nombres policies pago-revisar)" && ${#canales[@]} -gt 0 ]] || die 2 "Primero aplique la pieza alertas"
+  info "Políticas sobre los registros de auditoría"
+  for p in "${POLITICAS_SEGURIDAD[@]}"; do guardar_politica "$p" "${canales[@]}"; done
+}
+deshacer_seguridad() {
+  local p n
+  listar policies
+  info "Retirar las políticas de seguridad"
+  for p in "${POLITICAS_SEGURIDAD[@]}"; do
+    for n in $(nombres policies "$p"); do ejecutar gcloud monitoring policies delete "$n" --project "$PROYECTO" --quiet; done
+  done
+  ok "Alertas de seguridad retiradas. Los canales de correo siguen: son de la pieza alertas"
 }
 
 if [[ "$DESHACER" -eq 1 ]]; then "deshacer_${PIEZA}"; else "aplicar_${PIEZA}"; fi
