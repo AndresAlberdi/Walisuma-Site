@@ -106,15 +106,39 @@ describe("lectura de las notas", () => {
   it("una nota que no se entiende cuenta como cobro, sin inventar sus datos", () => {
     expect(leerCobros(["QR emitido y editado a mano", "Hablé con el cliente: QR emitido ayer"])).toEqual({ emitidos: [{ medio: "qr" }], porRevisar: [] });
   });
+
+  it("un texto hostil no congela la lectura", () => {
+    const antes = performance.now();
+    for (const t of ["[revisar:", "QR emitido (", "[revisar:x", "<", "transacción "]) leerCobros([t.repeat(40_000), `QR emitido (a) por Bs 1.00 ${t.repeat(40_000)}`]);
+    expect(performance.now() - antes).toBeLessThan(2_000);
+  });
 });
 
 describe("tope de QR por pedido", () => {
+  it("sin cupo, el último QR se conserva si todavía se puede pagar, y su pago confirma", async () => {
+    const t = preparar();
+    await t.agotar();
+    const cobro = t.mqs.cobros.get(t.vigente())!;
+    Object.assign(cobro, { estado: "QR_ACTIVO", venceEn: new Date(Date.now() + 60_000).toISOString() });
+    await expect(t.pedirQr()).rejects.toMatchObject({ status: 429, message: expect.stringMatching(/sigue vigente/) });
+    expect(cobro.estado).toBe("QR_ACTIVO");
+    t.mqs.pagar(cobro.id);
+    expect((await consultarEstado(t.d, REF)).orden.status).toBe("paid");
+  });
+
+  it("cuenta el QR vigente aunque su nota no se haya guardado", async () => {
+    const t = preparar();
+    await t.agotar();
+    t.bd["mail.message"].pop();
+    await expect(t.pedirQr()).rejects.toMatchObject({ status: 429 });
+  });
+
   it("emite cinco, contando el primero, y el sexto no: ni llama al proveedor para crearlo", async () => {
     const t = preparar({ conTarjeta: false });
     await t.agotar();
     expect(t.mqs.cobros.size).toBe(5);
     t.mqs.pedidos.length = 0;
-    await expect(t.pedirQr()).rejects.toMatchObject({ status: 429, message: expect.stringMatching(/Contáctenos/) });
+    await expect(t.pedirQr()).rejects.toMatchObject({ status: 429, message: expect.stringMatching(/Si no, contáctenos/) });
     expect(t.mqs.pedidos.some((p) => p.metodo === "POST" && p.ruta.endsWith("/cobros"))).toBe(false);
   });
 
@@ -140,7 +164,7 @@ describe("tope de QR por pedido", () => {
     }
     // Una sola llamada por QR: cada una gasta el cupo por hora, que es de todos los compradores.
     expect(t.mqs.pedidos.filter((p) => p.metodo === "POST" && p.ruta.endsWith("/cobros"))).toHaveLength(MAX_QR_POR_PEDIDO);
-    await expect(t.pedirQr()).rejects.toMatchObject({ status: 429, message: expect.stringMatching(/Pague con tarjeta/) });
+    await expect(t.pedirQr()).rejects.toMatchObject({ status: 429, message: expect.stringMatching(/pague con tarjeta/) });
     expect((await iniciarTarjeta(t.d, await t.leer())).url).toMatch(/^https:/);
   });
 
@@ -190,7 +214,7 @@ describe("monto registrado al emitir", () => {
       const tx = await pagar(t);
       editar(t, (n) => n.replace("Bs 69.60", "Bs 69.61"));
       for (let i = 0; i < 3; i++) expect(await consultarEstado(t.instancia(), REF)).toMatchObject({ enRevision: true, orden: { status: "pending_payment" } });
-      expect(t.revisar()).toHaveLength(1);
+      expect(t.revisar()).toEqual([expect.stringContaining("Bs 69.60 (solicitado: Bs 69.61)")]);
       expect(alertas()).toMatchObject([{ alerta: "pago_revisar", motivo: "monto_distinto", ref: REF, tx }]);
     });
 
@@ -282,6 +306,26 @@ describe("el pedido cambia mientras se emite el QR", () => {
     expect(a.transactionId).toBe(b.transactionId);
     expect(t.mqs.cobros.get(a.transactionId)!.estado).toBe("QR_ACTIVO");
     expect(t.vigente()).toBe(a.transactionId);
+  });
+
+  it("si otra solicitud ya guardó este mismo QR, lo entrega sin anotarlo de nuevo ni anularlo", async () => {
+    const t = preparar();
+    const orden = await t.leer();
+    alCrear(t, () => emitirQr(t.instancia(), orden));
+    const { transactionId } = await emitirQr(t.d, orden);
+    expect(t.vigente()).toBe(transactionId);
+    expect(t.mqs.cobros.get(transactionId)!.estado).toBe("QR_ACTIVO");
+    expect(t.notas()).toHaveLength(1);
+  });
+
+  it("si no puede anular el QR que no entrega, avisa", async () => {
+    const t = preparar();
+    alCrear(t, () => {
+      t.so.state = "cancel";
+      t.mqs.anulacionFalla.set([...t.mqs.cobros.keys()][0], { status: 503, codigo: "SERVICIO_NO_DISPONIBLE" });
+    });
+    await expect(t.pedirQr()).rejects.toMatchObject({ status: 409 });
+    expect(alertas()).toMatchObject([{ alerta: "cobro_por_verificar", motivo: "anulacion_sin_comprobar", ref: REF, tx: [...t.mqs.cobros.keys()][0] }]);
   });
 
   it("si Odoo no responde al releer, conserva el QR y el reintento entrega el mismo", async () => {

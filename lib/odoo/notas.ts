@@ -25,7 +25,8 @@ export function leerCobros(notas: (string | false)[]): CobrosAnotados {
     const m = /^[^(]*\(([^)]+)\) por Bs (\d+\.\d{2}) .*transacción (\S+)$/.exec(t);
     return [m ? { medio, proveedor: m[1], tx: m[3], amountBob: Number(m[2]) } : { medio }];
   });
-  const porRevisar = cuerpos.flatMap((c) => [...c.matchAll(/\[revisar:([^\]\s]+)\]/g)].map((m) => m[1]));
+  // Sin «[» adentro y con tope de largo: un texto hostil que repite la marca no debe congelar el servidor.
+  const porRevisar = cuerpos.flatMap((c) => [...c.matchAll(/\[revisar:([^[\]\s]{1,250})\]/g)].map((m) => m[1]));
   return { emitidos, porRevisar };
 }
 
