@@ -75,6 +75,14 @@ const nextConfig: NextConfig = {
       { source: "/login-customizer", destination: "/", permanent: true },
       { source: "/cuidado-de-prendas-de-alpaca", destination: "/portfolio-item/camelidos/", permanent: true },
       { source: "/feed", destination: "/", permanent: true },
+      // Archivos de WordPress con contenido indexado: van directo a su equivalente, sin cadenas.
+      { source: "/product-category/carteras-billeteras/carteras", destination: "/product-category/carteras/", permanent: true },
+      { source: "/product-category/carteras-billeteras/billeteras", destination: "/product-category/billeteras/", permanent: true },
+      { source: "/product-category/sin_categoria", destination: "/tienda/", permanent: true },
+      { source: "/category/cuidado-de-productos", destination: "/noticias/", permanent: true },
+      { source: "/category/cuidado-de-productos/productos-de-alpaca", destination: "/noticias/", permanent: true },
+      { source: "/portfolio-category/materiales", destination: "/materiales/", permanent: true },
+      { source: "/portfolio-item", destination: "/materiales/", permanent: true },
       // Búsqueda de WordPress: /?s=término
       { source: "/", has: [{ type: "query", key: "s", value: "(?<q>.*)" }], destination: "/buscar/?q=:q", permanent: false },
     ];

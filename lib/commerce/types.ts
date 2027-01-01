@@ -169,6 +169,14 @@ export interface PagoSinAplicar extends Omit<PagoConfirmado, "paidAt"> {
   paidAt?: string;
 }
 
+/** Lo que el sitio dejó escrito en la orden sobre sus cobros. */
+export interface CobrosAnotados {
+  /** Cada cobro emitido, en orden. Sin `proveedor`, `tx` o `amountBob` si la nota no se pudo interpretar. */
+  emitidos: { medio: MedioPago; proveedor?: string; tx?: string; amountBob?: number }[];
+  /** Pagos por revisar, como «proveedor:transacción» o, si el cobro recibió varios, «proveedor:transacción:pago-…». */
+  porRevisar: string[];
+}
+
 export interface LeadInput {
   name: string;
   email: string;
@@ -219,6 +227,8 @@ export interface CommerceProvider {
   readonly name: "seed" | "odoo";
   loadCatalog(): Promise<Catalog>;
   createOrder(input: CreateOrderInput): Promise<Order>;
+  /** Pedidos web sin pagar creados desde esa fecha, contados hasta `maximo`. Lanza si no pudo leerlos. */
+  contarPendientes(desde: Date, maximo: number): Promise<number>;
   getOrder(ref: string): Promise<Order | null>;
   /** Correo del comprador, que `getOrder` no trae. Solo lo necesita la pasarela de tarjeta. */
   getCustomerEmail(ref: string): Promise<string | null>;
@@ -230,6 +240,8 @@ export interface CommerceProvider {
    * si no pudo guardarlo. Devuelve `false` si esa transacción ya estaba registrada como pago.
    */
   recordUnmatchedPayment(ref: string, payment: PagoSinAplicar): Promise<boolean>;
+  /** Lee solo esta orden. Lanza si no pudo: una lectura fallida no es «sin cobros». */
+  cobrosAnotados(ref: string): Promise<CobrosAnotados>;
   /** Pagos que `recordUnmatchedPayment` dejó anotados desde esa fecha. Lanza si no pudo leerlos. */
   contarPagosPorRevisar(desde: Date): Promise<number>;
   /**

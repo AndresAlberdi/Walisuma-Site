@@ -3,6 +3,7 @@ import catalogoSemilla from "@/data/seed/catalog.json";
 import type { Config } from "../config";
 import type {
   Catalog,
+  CobrosAnotados,
   CommerceProvider,
   CreateOrderInput,
   ExchangeRate,
@@ -82,6 +83,10 @@ export class SeedCommerceProvider implements CommerceProvider {
     return copiar(orden);
   }
 
+  async contarPendientes(desde: Date, maximo: number): Promise<number> {
+    return Math.min(maximo, [...ordenes.values()].filter((o) => o.status === "pending_payment" && new Date(o.createdAt) >= desde).length);
+  }
+
   async getOrder(ref: string): Promise<Order | null> {
     const o = ordenes.get(ref);
     return o ? copiar(o) : null;
@@ -115,6 +120,17 @@ export class SeedCommerceProvider implements CommerceProvider {
     if (o.sinAplicar.some(mismo) || (p.reason !== "orden_anulada" && o.pagos.some((x: PaymentRecord | PagoConfirmado) => "paidAt" in x && mismo(x)))) return false;
     o.sinAplicar.push(p);
     return true;
+  }
+
+  async cobrosAnotados(ref: string): Promise<CobrosAnotados> {
+    const o = ordenes.get(ref);
+    if (!o) throw new Error(`Orden ${ref} no encontrada`);
+    return {
+      emitidos: o.pagos.flatMap((p: PaymentRecord | PagoConfirmado) =>
+        "paidAt" in p ? [] : [{ medio: p.medio ?? "qr", proveedor: p.provider, tx: p.transactionId, amountBob: p.amountBob }],
+      ),
+      porRevisar: o.sinAplicar.map((p: PagoSinAplicar) => `${p.provider}:${p.transactionId}`),
+    };
   }
 
   /** Sin fecha propia del pago, se usa la de la orden. */

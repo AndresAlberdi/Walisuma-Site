@@ -81,18 +81,24 @@ export interface CobroTarjeta {
   expiresAt: string;
 }
 
-/** Un pago según la lista de la pasarela, que incluye los que el sitio no llegó a conocer. */
+/** Un pago de un cobro, según la lista de la pasarela. */
+export interface Abono {
+  /** Lo distingue de otros pagos del mismo cobro. No cambia entre una lectura y otra. */
+  huella: string;
+  /** Ausente si la lista dice que fue en otra moneda. */
+  amountBob?: number;
+  paidAt?: string;
+}
+
+/** Un cobro con pagos según la lista de la pasarela, que incluye los que el sitio no llegó a conocer. */
 export interface PagoRecibido {
   /** Identificador del intento. Si el pago no es de este sitio, el número que le dio la pasarela. */
   transactionId?: string;
   /** Ausente si el identificador no es de este sitio. */
   orderRef?: string;
-  /** Total abonado. Ausente si la lista dice que fue en otra moneda. */
-  amountBob?: number;
   requestedBob?: number;
-  /** Cuántos pagos suma `amountBob`. */
-  cantidad: number;
-  paidAt?: string;
+  /** Al menos uno, del más antiguo al más nuevo. */
+  abonos: Abono[];
 }
 
 /** Proveedor de cobro con tarjeta en su propia página: el sitio nunca recibe los datos de la tarjeta. */
@@ -119,6 +125,11 @@ export class AvisoNoReconocido extends Error {
 
 export interface QrPaymentProvider extends ProveedorPago {
   createQr(s: SolicitudQr): Promise<QrEmitido>;
+  /**
+   * El QR ya emitido, si todavía se puede pagar y cobra exactamente `amountBob`; si no, `null`. No emite
+   * ni anula nada. Sin este método, cada pedido de QR emite uno nuevo.
+   */
+  recuperarQr?(transactionId: string, amountBob: number): Promise<QrEmitido | null>;
   /**
    * Verifica la autenticidad de una notificación (webhook) y la interpreta.
    * Debe lanzar un error si la firma no es válida, y `AvisoNoReconocido` si lo es pero no la entiende.

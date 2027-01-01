@@ -8,6 +8,7 @@
 | 1.3 | 2026-12-30 | Firebase Hosting delante de staging: rol necesario (§5) |
 | 1.4 | 2026-12-30 | §10: script de alertas de pagos y tarea diaria |
 | 1.5 | 2026-12-30 | §10: avisos que se pueden perder justo después de aplicar las alertas y cómo buscar registros por texto |
+| 1.6 | 2027-01-01 | Bootstrap v1.6 en producción (anti-bot y pago), `--firebase hosting`, secretos del Environment y orden de las alertas (§6, §8, §10) |
 
 Guía paso a paso para la cuenta del propietario. Los comandos se ejecutan en **Cloud Shell** (ya trae `gcloud`, `gh`, `git`, `openssl`), autenticado como el administrador del proyecto. Los pasos marcados con ⚠️ requieren una decisión.
 
@@ -91,7 +92,7 @@ Al final ofrece cargar los secretos de GitHub (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLO
 
 *Repositorio → Settings → Secrets and variables → Actions.*
 
-> ⚠️ La tabla vale para staging. Los valores de **producción** (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLOY_PROD`, `CLOUD_RUN_SA_PROD` y `CLOUD_RUN_SECRETS`) van en el **Environment `production`**, según `HOSTING-WALISUMA.md` §5. No sobrescriba el `GCP_WIF_PROVIDER` del repositorio: es el de staging.
+> ⚠️ La tabla vale para staging. Los valores de **producción** (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLOY_PROD`, `CLOUD_RUN_SA_PROD` y `CLOUD_RUN_SECRETS`) van en el **Environment `production`**, según `HOSTING-WALISUMA.md` §5, junto con `GCP_WIF_PROVIDER_STAGING` (secreto; Environment o repositorio). No sobrescriba el `GCP_WIF_PROVIDER` del repositorio: es el de staging.
 
 | Tipo | Nombre | Valor |
 |---|---|---|
@@ -112,7 +113,9 @@ Un push (o la fusión de un PR) a `main` despliega staging. Verifique:
 URL=$(gcloud run services describe walisuma-site --region us-east1 --project walisuma-site-staging --format 'value(status.url)')
 curl -fsS "$URL/health/"
 curl -sI "$URL/" | grep -iE 'strict-transport|content-security'
-curl -fsS "$URL/robots.txt"      # en staging: Disallow: /
+curl -fsS "$URL/robots.txt"      # Disallow: /api/; en staging la exclusión la da la cabecera
+curl -fsSI "$URL/" | grep -i x-robots-tag   # en staging: noindex; en producción, nada
+curl -s -o /dev/null -w "%{http_code}\n" "$URL/portfolio-item/no-existe/"   # 404
 ```
 
 Prueba funcional: tienda → producto → carrito → pago → QR → «Simular pago aprobado» (solo existe fuera de producción).
@@ -137,10 +140,12 @@ El proyecto, la organización, la facturación y el acceso del operador se defin
 infra/gcp/bootstrap-gcp.sh --project walisuma-bo-prod --ambiente production \
   --organizacion <ID-ORG> --cuenta-facturacion <XXXXXX-XXXXXX-XXXXXX> --presupuesto 50 \
   --grupo-operadores operadores-walisuma@walisuma.bo \
-  --con-odoo --odoo-shipping-product-id <ID-ENVÍO> --site-url https://walisuma.bo --min-instancias 1 --simular
+  --con-odoo --odoo-shipping-product-id <ID-ENVÍO> --min-instancias 1 \
+  --odoo-published-field is_published --odoo-company-id <ID-COMPAÑÍA> --odoo-extra-images \
+  --turnstile-site-key <CLAVE-DEL-SITIO> --manejoqr-url <URL-MANEJOQRSIMPLE> --simular
 ```
 
-`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--odoo-shipping-product-id` es obligatorio (`INTEGRACION-ODOO.md`). El servicio se publica con `--no-invoker-iam-check`, sin `allUsers`. `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). Después: añadir Firebase al proyecto, `setup-oidc-gcp.sh --ambiente prod --modo A …` (sin `--sin-firebase`) y el pase con la skill `pase-a-produccion` (el tag `vX.Y.Z` lo crea Claude solo con el «sí» explícito de Andres, según `CLAUDE.md`).
+`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--odoo-shipping-product-id` es obligatorio (`INTEGRACION-ODOO.md`), y también `--odoo-published-field` (o `--sin-campo-publicado` en un Odoo sin `website_sale`). El servicio se publica con `--no-invoker-iam-check`, sin `allUsers`. `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). `--turnstile-site-key` y `--manejoqr-url` configuran el anti-bot y el cobro, sin los cuales no se vende. El primer pase usa la dirección `*.run.app` como `production.url`, no `walisuma.bo` (`HOSTING-WALISUMA.md` §9). Después: añadir Firebase al proyecto, `setup-oidc-gcp.sh --ambiente prod --modo A --firebase hosting …` y el pase con la skill `pase-a-produccion` (el tag `vX.Y.Z` lo crea Claude solo con el «sí» explícito de Andres, según `CLAUDE.md`).
 
 ## 9. Dominio walisuma.bo ⚠️
 
@@ -168,16 +173,21 @@ Las URL del sitio nuevo son las mismas que las de WordPress (`/product/<slug>/`,
 
 `infra/gcp/alertas-gcp.sh` las configura por piezas, en este orden, y **solo simula** si no se indica `--aplicar`. Cada pieza se aplica con su propio botón de Andres.
 
+En producción, `alertas`, `seguridad` y `vigilante` se aplican antes del primer pase, con los controles de Healthchecks.io en pausa hasta aplicar `tarea`, que va después del pase; las cuatro, **antes** de retirar el owner (`HOSTING-WALISUMA.md` §9, pasos 5 ter, 6 bis y 6 ter).
+
 | Pieza | Qué crea | Antes hace falta |
 |---|---|---|
-| `alertas` | Canales de correo, una métrica y cuatro políticas sobre los registros `ERROR` con el campo `alerta` | Que el sitio escriba ese campo |
+| `alertas` | Canales de correo, una métrica y cinco políticas (una avisa que el sitio llegó al tope de pedidos) sobre los registros `ERROR` con el campo `alerta` | Que el sitio escriba ese campo |
+| `seguridad` | Tres políticas sobre los registros de auditoría: permisos, secretos, y borrado o cambio del servicio fuera del pipeline (`HOSTING-WALISUMA.md` §4.2). Avisan a los correos de `alertas` | `alertas`. Para deshacer `alertas` se deshace antes `seguridad` |
 | `vigilante` | Política y canal hacia Healthchecks.io solo para la prueba semanal, sin datos de pagos, y el secreto `walisuma-vigilante-url` | La cuenta de Healthchecks.io con dos controles, y que la tarea diaria del sitio ya emita `prueba_semanal`: sin ella, el control semanal da falsa alarma |
 | `tarea` | Cuenta `tarea-diaria@` sin roles, variables del servicio y tarea de Cloud Scheduler a las 06:30 de La Paz | Que la ruta `/api/tareas/diaria/` esté desplegada: si no rechaza con 401 una llamada sin token, no se programa |
 
 - Los correos y las direcciones de aviso se leen de archivos **fuera del repositorio**, que es público, y no se muestran.
 - Quien tenga `monitoring.viewer`, como el grupo de operadores, puede ver los correos y la dirección semanal. Si alguien deja el grupo, se cambian con `--pieza vigilante --renovar`.
 - `--deshacer` retira cada pieza, en orden inverso. El script reconoce lo suyo por una etiqueta o por la descripción, y se detiene si encuentra un recurso ajeno con el mismo nombre. La excepción son las variables del servicio (`TAREAS_AUDIENCIA`, `TAREAS_CUENTA`, `VIGILANTE_URL`): se reconocen solo por el nombre. El secreto se conserva.
+- Cada correo muestra su gravedad: **CRITICAL** si hay un pago sin aplicar, un cambio de permisos o un cambio del servicio; **ERROR** si hay un cobro por verificar, avisos de pago que fallan o un cambio de secretos; **WARNING** si se alcanzó el tope de pedidos. Son los tres niveles de la API de Cloud Monitoring (consultado el 2027-01-01) y no cambian cuándo se avisa. El correo de la prueba de los lunes sale como CRITICAL, porque recorre la misma política que un pago real.
 - `--project` y `--ambiente` deben coincidir con `.devsecops.yml`.
+- Con `seguridad` aplicada, también avisan los cambios legítimos hechos a mano o con estos scripts (bootstrap, `deploy.sh`, volver a una revisión, rotar un secreto, las piezas `vigilante` y `tarea`). Volver a aplicar `alertas` actualiza además sus tres políticas, con los mismos destinatarios.
 - Después de `--renovar`, el sitio usa la dirección diaria nueva al publicar otra revisión; entonces se deshabilita la versión anterior del secreto.
 - **Después de aplicar `alertas`, los avisos de pagos pueden perderse durante unos minutos.** En staging, un pago por revisar no avisó 1 min 43 s después de actualizar la política, recién creada, y otro sí a los 7 minutos (2026-12-30; no se sabe si lo causa crearla o actualizarla). El registro queda; solo falta el correo. En producción, `alertas` se aplica antes de abrir la venta y no se repite sin motivo: para revisar basta la simulación. Si se repite, 10 minutos después se buscan los registros de ese lapso y se atienden a mano: `gcloud logging read 'severity=ERROR AND jsonPayload.alerta:*' --project <proyecto> --freshness 30m`. `vigilante` no toca esas políticas; se espera lo mismo antes de probar la prueba semanal.
 - Al buscar registros por texto, no indicar el campo: si solo llevan mensaje y severidad, Cloud Run los guarda en `textPayload` y no en `jsonPayload.message`.
