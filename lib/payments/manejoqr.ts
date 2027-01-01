@@ -24,6 +24,8 @@ import type { EstadoPago, EventoPago, QrEmitido, QrPaymentProvider, SolicitudQr 
 export const CABECERA_FIRMA_MQS = "x-mqs-firma";
 /** Antigüedad máxima aceptada del aviso, en segundos (igual que `verificarFirma` de ManejoQRSimple). */
 export const TOLERANCIA_FIRMA_S = 300;
+/** Espera máxima al repetir una consulta: quien avisa un pago corta a los 10 segundos. */
+const REPETICION_MS = 3_000;
 
 export interface OpcionesManejoQr {
   /** URL base del servicio, p. ej. `https://cobros.ejemplo.bo` (sin `/api/v1`). */
@@ -71,7 +73,8 @@ const pago = z
   .object({
     confirmadoEn: z.string(),
     ocurridoEn: z.string().nullable().optional(),
-    monto: decimal,
+    /** `null` si su evidencia no trae el monto que entró. */
+    monto: decimal.nullable(),
     riel: z.string().nullable().optional(),
     confirmadoPor: z.string().optional(),
   })
@@ -146,7 +149,7 @@ export function referenciaPedido(externa: string): string | undefined {
 export function estadoDelSitio(c: Pick<Cobro, "estado" | "monto" | "pago">, produccion = false): EstadoPago {
   switch (c.estado) {
     case "CONFIRMADO":
-      if (!c.pago || (produccion && c.pago.riel === "simulado")) return "pending";
+      if (!c.pago?.monto || (produccion && c.pago.riel === "simulado")) return "pending";
       return centavosDesdeDecimal(c.pago.monto) === centavosDesdeDecimal(c.monto) ? "paid" : "pending";
     case "VENCIDO":
       return "expired";
@@ -200,7 +203,7 @@ export class ManejoQrProvider implements QrPaymentProvider {
     this.reloj = o.reloj ?? Date.now;
   }
 
-  private async llamar(metodo: "GET" | "POST", ruta: string, cuerpo?: unknown): Promise<{ status: number; datos: unknown }> {
+  private async llamar(metodo: "GET" | "POST", ruta: string, cuerpo?: unknown, timeoutMs = this.timeoutMs): Promise<{ status: number; datos: unknown }> {
     let r: Response;
     try {
       r = await this.fetcher(`${this.base}${ruta}`, {
@@ -212,7 +215,7 @@ export class ManejoQrProvider implements QrPaymentProvider {
         },
         body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
         redirect: "error",
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       registrar("ERROR", "ManejoQRSimple no respondió", { ruta: metodo === "GET" ? "consulta" : ruta.split("/").pop() });
@@ -304,9 +307,18 @@ export class ManejoQrProvider implements QrPaymentProvider {
     return r.data.imagenQrBase64;
   }
 
+  /**
+   * ManejoQRSimple informa `CONFIRMADO` sin `pago` si le falla la lectura de su evidencia. Suele ser
+   * pasajero: se consulta una vez más antes de tratar un pago bueno como uno por revisar.
+   */
   private async cobro(transactionId: string): Promise<Cobro> {
+    const c = await this.leerCobro(transactionId);
+    return c.estado === "CONFIRMADO" && !c.pago ? this.leerCobro(transactionId, Math.min(this.timeoutMs, REPETICION_MS)) : c;
+  }
+
+  private async leerCobro(transactionId: string, timeoutMs?: number): Promise<Cobro> {
     const id = idCobro.parse(transactionId);
-    const { datos } = await this.llamar("GET", `/cobros/${encodeURIComponent(id)}`);
+    const { datos } = await this.llamar("GET", `/cobros/${encodeURIComponent(id)}`, undefined, timeoutMs);
     const r = respuestaEstado.safeParse(datos);
     if (!r.success || r.data.cobro.id !== id) throw this.respuestaInvalida("estadoCobro");
     return r.data.cobro;
@@ -322,7 +334,7 @@ export class ManejoQrProvider implements QrPaymentProvider {
    * banco y descubra un pago tardío. `ANULADO` y `RECHAZADO` son definitivos y no se tocan.
    */
   async cancel(transactionId: string): Promise<void> {
-    const c = await this.cobro(transactionId);
+    const c = await this.leerCobro(transactionId);
     if (c.estado === "ANULADO" || c.estado === "RECHAZADO") return;
     await this.llamar("POST", `/cobros/${encodeURIComponent(c.id)}/anular`, { motivo: "QR reemplazado o dado de baja desde el sitio" });
   }
@@ -351,10 +363,10 @@ export class ManejoQrProvider implements QrPaymentProvider {
     const inReview =
       c.estado === "EN_REVISION" || (c.estado === "CONFIRMADO" && status !== "paid" && !(this.o.produccion && c.pago?.riel === "simulado"));
     if (c.estado === "CONFIRMADO" && status !== "paid") {
-      const motivo = !c.pago
-        ? "Cobro confirmado sin datos del pago"
-        : this.o.produccion && c.pago.riel === "simulado"
-          ? "Cobro confirmado por el riel simulado en producción"
+      const motivo = this.o.produccion && c.pago?.riel === "simulado"
+        ? "Cobro confirmado por el riel simulado en producción"
+        : !c.pago?.monto
+          ? "Cobro confirmado sin datos del pago"
           : "Cobro confirmado con monto distinto al pedido";
       // Lo decide una persona, no el sitio.
       registrar(c.pago?.riel === "simulado" ? "ERROR" : "WARNING", motivo, { cobro: c.id });
@@ -364,7 +376,7 @@ export class ManejoQrProvider implements QrPaymentProvider {
       orderRef: referenciaPedido(c.referenciaExterna),
       status,
       ...(inReview ? { inReview, requestedBob: centavosDesdeDecimal(c.monto) / 100 } : {}),
-      ...((status === "paid" || inReview) && c.pago ? { paidAt: c.pago.ocurridoEn ?? c.pago.confirmadoEn, amountBob: centavosDesdeDecimal(c.pago.monto) / 100, requestedBob: centavosDesdeDecimal(c.monto) / 100 } : {}),
+      ...((status === "paid" || inReview) && c.pago ? { paidAt: c.pago.ocurridoEn ?? c.pago.confirmadoEn, ...(c.pago.monto ? { amountBob: centavosDesdeDecimal(c.pago.monto) / 100 } : {}), requestedBob: centavosDesdeDecimal(c.monto) / 100 } : {}),
     };
   }
 }
