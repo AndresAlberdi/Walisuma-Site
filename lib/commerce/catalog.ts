@@ -5,11 +5,15 @@ import type { CartItemInput, Catalog, Category, PricedLine, Product, Quote, Vari
 export const CANTIDAD_MAXIMA = 10;
 export const LINEAS_MAXIMAS = 30;
 
-export function slugify(texto: string): string {
-  return texto
+/** Minúsculas y sin tildes, para slugs y búsqueda. */
+const normalizar = (texto: string) =>
+  texto
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
+    .toLowerCase();
+
+export function slugify(texto: string): string {
+  return normalizar(texto)
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 80) || "item";
@@ -76,17 +80,33 @@ export function completarImagenesCategoria(c: Catalog): Catalog {
   };
 }
 
+const palabras = (texto: string) => normalizar(texto).split(/[^a-z0-9]+/).filter(Boolean);
+
+/** Palabras que los textos del catálogo nombran de otra forma: la joyería figura solo como categoría. */
+const EQUIVALENCIAS = new Map([["joya", "joyeria"]]);
+
+/** Posibles singulares (y el plural en -ces) de un término; solo valen como palabra entera. */
+function formas(termino: string): string[] {
+  const res = [termino];
+  if (termino.endsWith("s")) res.push(termino.slice(0, -1));
+  if (termino.endsWith("es")) res.push(termino.slice(0, -2));
+  if (termino.endsWith("ces")) res.push(`${termino.slice(0, -3)}z`);
+  if (termino.endsWith("z")) res.push(`${termino.slice(0, -1)}ces`);
+  return res.concat(res.flatMap((f) => EQUIVALENCIAS.get(f) ?? []));
+}
+
 export function buscarProductos(c: Catalog, consulta: string): Product[] {
-  const terminos = slugify(consulta).split("-").filter((t) => t.length > 1);
+  const terminos = palabras(consulta)
+    .filter((t) => t.length > 1)
+    .map((t) => ({ texto: t, formas: formas(t) }));
   if (!terminos.length) return [];
-  return c.products
-    .map((p) => {
-      const pajar = slugify(`${p.name} ${p.shortDescription.replace(/<[^>]+>/g, " ")} ${p.categorySlugs.join(" ")}`);
-      const puntaje = terminos.reduce((acc, t) => acc + (pajar.includes(t) ? 1 : 0), 0);
-      return { p, puntaje };
-    })
-    .filter((x) => x.puntaje === terminos.length)
-    .map((x) => x.p);
+  return c.products.filter((p) => {
+    // Sin `slugify`: recorta a 80 caracteres y dejaba fuera la descripción larga y las categorías.
+    const pajar = palabras(`${p.name} ${p.shortDescription.replace(/<[^>]+>/g, " ")} ${p.categorySlugs.join(" ")}`);
+    const texto = pajar.join("-");
+    const enteras = new Set(pajar);
+    return terminos.every((t) => texto.includes(t.texto) || t.formas.some((f) => enteras.has(f)));
+  });
 }
 
 export function productosRelacionados(c: Catalog, p: Product, n = 4): Product[] {

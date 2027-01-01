@@ -72,6 +72,76 @@ describe("catálogo semilla", () => {
   });
 });
 
+describe("búsqueda en singular y plural", () => {
+  const nombres = (q: string, c: Catalog = catalogo) => buscarProductos(c, q).map((p) => p.name);
+
+  it.each([
+    ["abrigo", "abrigos"],
+    ["joya", "joyas"],
+    ["joyería", "JOYAS"],
+    ["collar", "collares"],
+    ["cinturón", "cinturones"],
+    ["jabón", "jabones"],
+    ["gorro", "gorros"],
+    ["bufanda", "bufandas"],
+    ["cuello", "cuellos"],
+    ["mujer", "mujeres"],
+    ["ruana", "ruanas"],
+    ["sal", "sales"],
+  ])("«%s» y «%s» encuentran lo mismo", (singular, plural) => {
+    expect(nombres(singular).length).toBeGreaterThan(0);
+    expect(nombres(plural)).toEqual(nombres(singular));
+  });
+
+  it("«chales» encuentra los chales sin arrastrar los chalecos", () => {
+    expect(nombres("chales")).toEqual(expect.arrayContaining(["CHAL SIMPLE TELAR", "CHAL PREMIUM"]));
+    expect(nombres("chales")).not.toContain("Jackie");
+    // El singular conserva lo que ya encontraba por fragmento, incluidos los chalecos.
+    expect(nombres("chal")).toEqual(expect.arrayContaining([...nombres("chales"), "Jackie"]));
+  });
+
+  it("no convierte en resultado el recorte de una palabra que termina en s", () => {
+    expect(nombres("ponchos")).toEqual([]);
+    // «mes» se recorta a «me» y «m»: como fragmento estarían en casi todo el catálogo.
+    expect(nombres("mes")).toEqual([]);
+    expect(nombres("!!")).toEqual([]);
+  });
+
+  // Como llega de Odoo: nombres en mayúsculas, texto plano largo convertido a párrafos y la categoría al final.
+  const producto = (id: string, name: string, texto = "") => ({
+    ...catalogo.products[0],
+    id,
+    name,
+    shortDescription: `<p>${texto}</p>`,
+    categorySlugs: ["joyeria"],
+  });
+  const deOdoo: Catalog = {
+    ...catalogo,
+    products: [
+      producto("1", "PONCHO ANDINO"),
+      producto("2", "BASTÓN", `${"Tallado a mano en madera. ".repeat(5)}Incluye cruz de plata.`),
+      producto("3", "CRUCES DE PLATA"),
+      producto("4", "TRAJE GRIS"),
+    ],
+  };
+
+  it.each([
+    ["poncho", "ponchos", ["PONCHO ANDINO"]],
+    ["cruz", "cruces", ["BASTÓN", "CRUCES DE PLATA"]],
+    ["traje", "trajes", ["TRAJE GRIS"]],
+    ["gris", "grises", ["TRAJE GRIS"]],
+    ["baston", "bastones", ["BASTÓN"]],
+  ])("con un catálogo como el de Odoo, «%s» y «%s»", (singular, plural, esperado) => {
+    expect(nombres(singular, deOdoo)).toEqual(esperado);
+    expect(nombres(plural, deOdoo)).toEqual(esperado);
+  });
+
+  it("examina también lo que queda más allá de los 80 caracteres: descripción y categoría", () => {
+    expect(nombres("madera joyas", deOdoo)).toEqual(["BASTÓN"]);
+    expect(nombres("joyas", deOdoo)).toHaveLength(4);
+  });
+});
+
 describe("variantes", () => {
   const sweater = productoPorSlug(catalogo, "sweater-cierre-entero")!;
 
