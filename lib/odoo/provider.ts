@@ -277,6 +277,18 @@ export class OdooCommerceProvider implements CommerceProvider {
     return orden;
   }
 
+  async contarPendientes(desde: Date, maximo: number): Promise<number> {
+    const filas = await this.odoo.searchRead<{ id: number }>(
+      "sale.order",
+      // `write_date` no sirve: cambia con cada QR y el pedido seguiría contando.
+      [["origin", "=", ORIGEN], ["state", "in", ["draft", "sent"]], ["create_date", ">=", fechaOdoo(desde)]],
+      { fields: ["id"], limit: maximo },
+    );
+    // Una respuesta anómala no es «cero pedidos».
+    if (!Array.isArray(filas)) throw new OdooError("Odoo no devolvió la lista de pedidos");
+    return filas.length;
+  }
+
   private async leerOrden(dominio: unknown[], email = ""): Promise<Order | null> {
     const [o] = await this.odoo.searchRead<OrdenOdoo>("sale.order", dominio, {
       fields: ["name", "state", "amount_total", "currency_id", "reference", "partner_id", "date_order"],

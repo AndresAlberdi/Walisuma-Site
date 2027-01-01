@@ -219,6 +219,8 @@ export interface CommerceProvider {
   readonly name: "seed" | "odoo";
   loadCatalog(): Promise<Catalog>;
   createOrder(input: CreateOrderInput): Promise<Order>;
+  /** Pedidos web sin pagar creados desde esa fecha, contados hasta `maximo`. Lanza si no pudo leerlos. */
+  contarPendientes(desde: Date, maximo: number): Promise<number>;
   getOrder(ref: string): Promise<Order | null>;
   /** Correo del comprador, que `getOrder` no trae. Solo lo necesita la pasarela de tarjeta. */
   getCustomerEmail(ref: string): Promise<string | null>;
