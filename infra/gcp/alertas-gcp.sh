@@ -383,10 +383,16 @@ P = {
         "aggregations": [{"alignmentPeriod": "1800s", "perSeriesAligner": "ALIGN_DELTA", "crossSeriesReducer": "REDUCE_SUM"}]}}, None),
 }
 nombre, texto, condicion, pausa = P[pieza]
+# Solo cambia la etiqueta del correo. Valores de la API: CRITICAL, ERROR y WARNING; sin ella dice «No severity».
+gravedad = {
+    "pago-revisar": "CRITICAL", "pago-sin-registrar": "CRITICAL", "permisos-cambiados": "CRITICAL", "servicio-cambiado": "CRITICAL",
+    "cobro-por-verificar": "ERROR", "aviso-pago-fallido": "ERROR", "secretos-cambiados": "ERROR",
+    "tope-pedidos": "WARNING", "prueba-semanal": "WARNING",
+}[pieza]
 estrategia = {"autoClose": "1800s"}
 if pausa:
     estrategia["notificationRateLimit"] = {"period": pausa}
-print(json.dumps({"displayName": marca + nombre + " — walisuma.bo", "enabled": True, "combiner": "OR", "conditions": [condicion],
+print(json.dumps({"displayName": marca + nombre + " — walisuma.bo", "severity": gravedad, "enabled": True, "combiner": "OR", "conditions": [condicion],
     "documentation": {"content": texto, "mimeType": "text/markdown"}, "alertStrategy": estrategia,
     "notificationChannels": canales, "userLabels": {"origen": "walisuma-alertas", "pieza": pieza}}, ensure_ascii=False, indent=1))
 PY

@@ -107,6 +107,7 @@ interface Canal { name: string; type: string; labels: Record<string, string>; us
 interface Politica {
   name: string;
   displayName: string;
+  severity: string;
   documentation: { content: string };
   notificationChannels: string[];
   alertStrategy: { notificationRateLimit?: { period: string } };
@@ -656,6 +657,23 @@ describe("alertas-gcp.sh: seguridad", () => {
     }
     bien(seguridad());
     expect(guardados("politica")).toHaveLength(9);
+  });
+
+  it("cada política lleva su gravedad, para que el correo no diga «No severity»", () => {
+    bien(alertas());
+    bien(correr("vigilante", ["--vigilante-desde", vigilante()]));
+    bien(seguridad());
+    expect(Object.fromEntries(guardados<Politica>("politica").map((p) => [p.name.split("/").at(-1), p.severity]))).toEqual({
+      "pago-revisar": "CRITICAL",
+      "pago-sin-registrar": "CRITICAL",
+      "permisos-cambiados": "CRITICAL",
+      "servicio-cambiado": "CRITICAL",
+      "cobro-por-verificar": "ERROR",
+      "aviso-pago-fallido": "ERROR",
+      "secretos-cambiados": "ERROR",
+      "tope-pedidos": "WARNING",
+      "prueba-semanal": "WARNING",
+    });
   });
 
   it("sin la pieza alertas se detiene sin escribir", () => {
