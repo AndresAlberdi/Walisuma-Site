@@ -8,6 +8,7 @@ import type { QrParaCliente } from "@/lib/checkout/servicio";
 import type { AccionAntiBot } from "@/lib/anti-bot";
 import { fechaCorta, formatoBob, formatoUsd } from "@/lib/currency";
 import { CABECERA_TOKEN_PEDIDO, guardarToken, rutaPedido, tokenDeUbicacion, tokenGuardado, vencimientoDeToken } from "@/lib/pedido-token";
+import { ajustarDesfase, desfaseReloj, tiempoRestante } from "@/lib/reloj";
 import { claveQr } from "./FormularioPago";
 import { useAntiBot } from "./useAntiBot";
 
@@ -102,6 +103,8 @@ export function EstadoPedido() {
   /** Medio que la persona eligió en esta página; sin elegir, el del cobro vigente. */
   const [medio, setMedio] = useState<"qr" | "tarjeta" | null>(null);
   const [ahora, setAhora] = useState(() => Date.now());
+  /** Diferencia con el reloj del servidor; cero mientras no se conozca. */
+  const [desfase, setDesfase] = useState(0);
 
   // Debe declararse antes del efecto de sondeo: los efectos corren en orden de declaración.
   useEffect(() => {
@@ -118,6 +121,8 @@ export function EstadoPedido() {
 
   const consultar = useCallback(async () => {
     const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/`, { cache: "no-store", headers: cabeceras() });
+    const d = desfaseReloj(r.headers.get("date"), Date.now());
+    setDesfase((anterior) => ajustarDesfase(anterior, d));
     const j = await r.json();
     if (!r.ok) throw new Error(j.error ?? "No se pudo consultar el pedido");
     setResumen(j);
@@ -196,7 +201,7 @@ export function EstadoPedido() {
   if (!resumen) return <div className="mx-auto h-96 max-w-md animate-pulse bg-arena" aria-busy="true" />;
 
   const pagado = resumen.status === "paid";
-  const restante = qr ? Math.max(0, new Date(qr.expiresAt).getTime() - ahora) : 0;
+  const restante = qr ? tiempoRestante(qr.expiresAt, ahora, desfase) : 0;
   const conTarjeta = resumen.card === "current";
   // Con la tarjeta elegida, un QR que siga en esta pestaña ya está anulado.
   const vencido = conTarjeta || !qr || restante === 0 || resumen.payment?.status === "expired" || resumen.payment?.status === "failed";
