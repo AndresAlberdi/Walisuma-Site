@@ -186,7 +186,7 @@ aditivo** y se coordina con la sesión Principal antes de editarlos.
 - **Limpieza de órdenes sin pagar** (D6, `docs/HOSTING-WALISUMA.md` §6.3): con tarjeta
   no puede usar los minutos del QR. Debe esperar el fin del día de vencimiento de
   Libélula **y un margen de horas**, y consultar el cobro antes de cancelar (§8, C2).
-- Límite de intentos por orden (como hoy con el QR: 5 cada 10 minutos).
+- Límite de intentos por orden (como hoy con el QR: 5 cada 10 minutos, además del tope de 5 QR por pedido).
 
 ### 4.3 Idempotencia
 

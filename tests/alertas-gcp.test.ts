@@ -250,6 +250,8 @@ describe("alertas-gcp.sh: alertas", () => {
     expect(explicados.sort()).toEqual(motivos.sort());
     expect(texto).toContain("No prueba que haya dinero");
     expect(texto).toMatch(/`anulacion_sin_comprobar`.*emitió un QR que no llegó a entregar/);
+    // Dos solicitudes pueden compartir el QR: el pago «duplicado» sería el único.
+    expect(texto).toMatch(/es el de esta misma transacción, es uno solo: no devuelva nada por duplicado/);
     // Un pago tardío figura «en revisión», o sigue «vencido» si el banco no respondió: no se cierra el caso.
     expect(texto).toMatch(/En revisión: puede haber dinero.*no confirme ni devuelva antes/);
     expect(texto).toMatch(/Vencida o pendiente: todavía no se sabe.*extracto del banco/);
