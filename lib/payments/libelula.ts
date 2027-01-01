@@ -344,7 +344,7 @@ export class LibelulaClient implements CardPaymentProvider {
     let repetidas = 0;
     for (const [n, p] of lista.entries()) {
       // Solo se descarta una fila idéntica: `id_transaccion` podría ser de la deuda y no de cada pago.
-      const fila = JSON.stringify([p.id_transaccion, p.identificador, p.fecha_pago, p.monto_pagado, p.moneda]);
+      const fila = JSON.stringify([p.id_transaccion, p.identificador, p.fecha_pago, p.monto_pagado, p.moneda ?? "BOB"]);
       const veces = vistos.get(fila) ?? 0;
       if (p.id_transaccion && veces) {
         repetidas++;

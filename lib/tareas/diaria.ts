@@ -38,7 +38,7 @@ async function avisarVigilante(direccion: string, bien: boolean): Promise<boolea
   return false;
 }
 
-const esLunesEnLaPaz = () => new Intl.DateTimeFormat("en-US", { timeZone: "America/La_Paz", weekday: "short" }).format(new Date()) === "Mon";
+const diaEnLaPaz = () => new Intl.DateTimeFormat("en-US", { timeZone: "America/La_Paz", weekday: "short" }).format(new Date());
 
 /**
  * Devuelve `false` si no pudo leer, conciliar o avisar: conviene reintentar. Que haya pagos por revisar no es un error.
@@ -64,14 +64,15 @@ export async function ejecutarTareaDiaria(
   }
   const quedan = (fin: number) => () => fin - (performance.now() - inicio);
   const c = porRevisar === null ? undefined : await conciliar?.(quedan(LECTURA_MS));
-  const avisado = await avisarVigilante(vigilante, porRevisar === 0 && (!c || (c.bien && !c.porRevisar && !c.sinOrden.some((p) => p.reciente))));
+  // Los pagos sin orden que no son recientes se recuerdan los martes: el lunes, el correo podría mostrar solo la prueba.
+  const dia = diaEnLaPaz();
+  const sinOrden = (c?.sinOrden ?? []).filter((p) => p.reciente || dia === "Tue");
+  const avisado = await avisarVigilante(vigilante, porRevisar === 0 && (!c || (c.bien && !c.porRevisar && !sinOrden.length)));
   // También si la tarea va a fallar: Cloud Scheduler no dice si queda otro intento, y es mejor repetirla que perderla.
-  // Los que no son recientes ya se avisaron: se recuerdan una vez por semana.
-  const lunes = esLunesEnLaPaz();
-  for (const { reciente, ...p } of c?.sinOrden ?? []) if (reciente || lunes) registrarAlerta("pago_revisar", { ...p, motivo: "orden_inexistente" });
+  for (const { proveedor, ref, tx } of sinOrden) registrarAlerta("pago_revisar", { proveedor, ref, tx, motivo: "orden_inexistente" });
   if (porRevisar === null || !avisado || c?.bien === false) return false;
   // Recorre la misma alerta que un pago real. Va al final para no repetirse en los reintentos.
-  if (lunes) registrarAlerta("pago_revisar", { motivo: "prueba_semanal" });
+  if (dia === "Mon") registrarAlerta("pago_revisar", { motivo: "prueba_semanal" });
   const conciliacion = c && { conciliadosPorRevisar: c.porRevisar, sinOrden: c.sinOrden.length };
   registrar(porRevisar || c?.porRevisar || c?.sinOrden.length ? "WARNING" : "INFO", "Tarea diaria terminada", { porRevisar, ...conciliacion });
   await limpiar?.(quedan(FIN_LIMPIEZA_MS));

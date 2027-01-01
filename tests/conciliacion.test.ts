@@ -278,6 +278,45 @@ describe("qué hace con cada pago", () => {
     expect(t.revisar()).toHaveLength(1);
   });
 
+  it("un abono por otro monto y después uno exacto no confirman la orden", async () => {
+    const t = preparar();
+    await t.pagada();
+    const parcial = (p: Record<string, unknown>[]) => ({ ...p[0], monto_pagado: 50 });
+    t.falso.alListar = (p) => [parcial(p)];
+    await t.correr();
+    t.falso.alListar = (p) => [parcial(p), { ...p[0], id_transaccion: "lib-2" }];
+    await t.correr();
+    expect(t.so.state).toBe("draft");
+    expect(sumaNotas(t)).toBeCloseTo(119.6);
+    expect(alertas()).toHaveLength(2);
+  });
+
+  it("el mismo pago no se repite si la lista empieza a informar la moneda", async () => {
+    const t = preparar();
+    await t.pagada();
+    t.falso.alListar = (p) => p.map((x) => ({ ...x, monto_pagado: 50 }));
+    await t.correr();
+    t.falso.alListar = (p) => p.map((x) => ({ ...x, monto_pagado: 50, moneda: "BOB" }));
+    await t.correr();
+    expect(t.revisar()).toHaveLength(1);
+  });
+
+  it.each([
+    ["anularla", "cancel", "orden_anulada"],
+    ["confirmarla", "sale", "orden_ya_confirmada"],
+  ])("si la lista y la consulta no coinciden, %s en Odoo destraba la tarea", async (_, state, motivo) => {
+    const t = preparar();
+    await t.iniciar();
+    t.falso.pagosExtra.push({ identificador: INTENTO, id_transaccion: "lib-1", monto_pagado: 69.6 });
+    expect(await t.correr()).toBe(false);
+    expect(t.revisar()).toEqual([]);
+    t.so.state = state;
+    expect(await t.correr()).toBe(true);
+    expect(await t.correr()).toBe(true);
+    expect(t.revisar()).toHaveLength(1);
+    expect(alertas().map((a) => a.motivo)).toEqual(["sin_registrar", motivo]);
+  });
+
   it("los pagos ya anotados no cuestan una lectura cada uno", async () => {
     const t = preparar();
     await t.pagada();
@@ -452,11 +491,11 @@ describe("ventana de 30 días", () => {
     expect(t.resumen()).toMatchObject({ pagos: 0 });
   });
 
-  it("avisa un pago sin orden a diario solo tres días; después, los lunes, sin dejar en falla al vigilante", async () => {
+  it("avisa un pago sin orden a diario solo tres días; después, los martes, igual que al vigilante", async () => {
     const t = preparar();
     t.falso.pagosExtra.push({ identificador: idIntento("staging", "S00099", 69.6, "2026-12-30"), id_transaccion: "lib-1", monto_pagado: 69.6, fecha_pago: "2026-12-30 10:00:00" });
     const resultado: [string, number, boolean][] = [];
-    for (const dia of ["2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04", "2027-01-05"]) {
+    for (const dia of ["2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04", "2027-01-05", "2027-01-06"]) {
       el(dia);
       lineas.length = pings.length = 0;
       expect(await t.correr()).toBe(true);
@@ -467,8 +506,9 @@ describe("ventana de 30 días", () => {
       ["2027-01-01", 1, true],
       ["2027-01-02", 1, true],
       ["2027-01-03", 0, false],
-      ["2027-01-04", 1, false], // lunes
-      ["2027-01-05", 0, false],
+      ["2027-01-04", 0, false],
+      ["2027-01-05", 1, true], // martes
+      ["2027-01-06", 0, false],
     ]);
   });
 

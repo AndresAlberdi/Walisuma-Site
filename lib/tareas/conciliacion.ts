@@ -15,7 +15,7 @@ import { mezclar } from "./limpieza";
  */
 const DIA_MS = 86_400_000;
 const VENTANA_MS = 30 * DIA_MS;
-/** Un pago sin orden no se puede anotar: se avisa a diario mientras sea reciente y después, los lunes. */
+/** Un pago sin orden no se puede anotar: se avisa a diario mientras sea reciente y después, una vez por semana. */
 const RECIENTE_MS = 3 * DIA_MS;
 const SIMULTANEOS = 3;
 /** Con menos tiempo que este no se empieza otro pago. */
@@ -69,8 +69,9 @@ async function revisarPago(d: Dependencias, proveedor: CardPaymentProvider, p: P
   // Quizá el aviso la confirmó después de la lectura agrupada.
   const nuevos = porAnotar(p, orden.status === "paid" ? await leerAnotados(d, proveedor, [p]) : anotados);
   if (!nuevos.length) return "anotados";
-  if (p.abonos.length > 1 || nuevos[0].marca !== p.transactionId) {
-    // La consulta por cobro solo informa el valor de la deuda, no lo abonado: esto se ve únicamente aquí.
+  // Con la orden pendiente y un solo pago exacto, se confirma con la consulta del cobro. Lo demás solo se anota:
+  // esa consulta informa el valor de la deuda, no lo abonado, y una orden cerrada ya no depende de ella.
+  if (orden.status !== "pending_payment" || p.abonos.length > 1 || nuevos[0].marca !== p.transactionId) {
     const motivo = (a: Abono): MotivoRevision => (esExacto(p, a) ? MOTIVO_POR_ESTADO[orden.status] : "monto_distinto");
     let guardados = 0;
     await guardarYAvisar({ ref: p.orderRef, proveedor: proveedor.id, tx: p.transactionId, motivo: motivo(nuevos[0].abono) }, async () => {
