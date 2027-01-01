@@ -3,6 +3,11 @@
 | Versión | Fecha | Cambio |
 |---|---|---|
 | 1.0 | 2026-12-15 | Versión inicial: proyectos, bootstrap, federación WIF, pipeline del estándar y dominio |
+| 1.1 | 2026-12-29 | Producción pasa a la organización y la facturación de Walisuma, con Firebase Hosting delante (`HOSTING-WALISUMA.md`) |
+| 1.2 | 2026-12-30 | Producción: producto de envío obligatorio, acceso público sin `allUsers` y `CLOUD_RUN_SECRETS` propia del Environment |
+| 1.3 | 2026-12-30 | Firebase Hosting delante de staging: rol necesario (§5) |
+| 1.4 | 2026-12-30 | §10: script de alertas de pagos y tarea diaria |
+| 1.5 | 2026-12-30 | §10: avisos que se pueden perder justo después de aplicar las alertas y cómo buscar registros por texto |
 
 Guía paso a paso para la cuenta del propietario. Los comandos se ejecutan en **Cloud Shell** (ya trae `gcloud`, `gh`, `git`, `openssl`), autenticado como el administrador del proyecto. Los pasos marcados con ⚠️ requieren una decisión.
 
@@ -23,9 +28,9 @@ flowchart LR
 
 | # | Decisión | Recomendación | Por qué |
 |---|---|---|---|
-| 1 | Proyectos | **Dos** (decidido el 2026-12-15): `walisuma-site-staging` y el proyecto existente «Walisuma-Site» como producción | El estándar exige que el proyecto de producción sea exclusivo: la condición WIF es una por proyecto y la de producción es más estricta (solo tags `v*` del repositorio) |
+| 1 | Proyectos | **Dos**: `walisuma-site-staging` y, para producción, un proyecto nuevo en la **organización de Walisuma** (decidido el 2026-12-29; reemplaza al proyecto «Walisuma-Site» de NovuChat; ver `HOSTING-WALISUMA.md`) | El estándar exige que el proyecto de producción sea exclusivo: la condición WIF es una por proyecto y la de producción es más estricta (solo tags `v*` del repositorio) |
 | 2 | Región | **`us-east1`** (decidido el 2026-12-15) | Menor latencia desde Bolivia que `us-central1` y admite asignación de dominio de Cloud Run (verificar la lista vigente); las regiones de Sudamérica son más cercanas pero más caras y sin asignación de dominio |
-| 3 | Dominio | Asignación de dominio de Cloud Run para empezar | Sin costo fijo; la alternativa con balanceador HTTPS global añade CDN/WAF con costo mensual fijo (verificar tarifa) |
+| 3 | Dominio | **Firebase Hosting delante de Cloud Run** (decidido el 2026-12-29) | El mapeo de dominios de Cloud Run sigue en *preview* y Google no lo recomienda para producción (`HOSTING-WALISUMA.md` §6) |
 | 4 | Producción | Solo cuando Odoo y el proveedor de QR estén listos | La aplicación rechaza el pago simulado en producción (falla cerrado) |
 
 ## 2. Preparar Cloud Shell
@@ -73,16 +78,20 @@ Con el comando que imprimió el paso anterior (script del estándar):
 
 ```bash
 ~/seguridadgeneral/03-scripts/setup-oidc-gcp.sh --project walisuma-site-staging \
-  --owner AndresAlberdi --repo Walisuma-Site --ambiente staging --sin-firebase \
+  --owner AndresAlberdi --repo Walisuma-Site --ambiente staging --firebase hosting \
   --sa-runtime walisuma-site-run@walisuma-site-staging.iam.gserviceaccount.com \
   --secretos walisuma-order-token-secret,walisuma-payment-webhook-secret,walisuma-revalidate-secret
 ```
 
 Al final ofrece cargar los secretos de GitHub (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLOY_STAGING`).
 
+> ℹ️ **Firebase Hosting delante de staging:** `.devsecops.yml` declara `hosting_entrada`, así que `deploy-staging@` necesita además `roles/firebasehosting.admin`: lo concede `--firebase hosting` (`setup-oidc-gcp.sh` 2.7 o posterior), con Firebase ya añadido al proyecto. Orden y reversión en `HOSTING-WALISUMA.md` §10, «Activación en staging».
+
 ## 6. Variables y secretos de GitHub
 
 *Repositorio → Settings → Secrets and variables → Actions.*
+
+> ⚠️ La tabla vale para staging. Los valores de **producción** (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLOY_PROD`, `CLOUD_RUN_SA_PROD` y `CLOUD_RUN_SECRETS`) van en el **Environment `production`**, según `HOSTING-WALISUMA.md` §5. No sobrescriba el `GCP_WIF_PROVIDER` del repositorio: es el de staging.
 
 | Tipo | Nombre | Valor |
 |---|---|---|
@@ -91,7 +100,7 @@ Al final ofrece cargar los secretos de GitHub (`GCP_WIF_PROVIDER`, `GCP_SA_DEPLO
 | Variable | `GCP_REGION` | `us-east1` |
 | Variable | `ARTIFACT_REGISTRY_REPO` | `apps` |
 | Variable | `CLOUD_RUN_SA_STAGING` / `CLOUD_RUN_SA_PROD` | `walisuma-site-run@<proyecto>.iam.gserviceaccount.com` |
-| Variable | `CLOUD_RUN_SECRETS` | Una línea por secreto, p. ej. `ORDER_TOKEN_SECRET=walisuma-order-token-secret:latest` (en producción, más `ODOO_API_KEY=walisuma-odoo-api-key:latest`) |
+| Variable | `CLOUD_RUN_SECRETS` | Una línea por secreto, p. ej. `ORDER_TOKEN_SECRET=walisuma-order-token-secret:latest`. La del repositorio es la de staging; producción lleva la suya en el **Environment `production`**, con `ODOO_API_KEY=walisuma-odoo-api-key:latest` y sin `PAYMENT_WEBHOOK_SECRET` hasta integrar el proveedor de pago |
 | Variable | `HEALTH_PATH` | `/health/` (con barra final: el sitio conserva las URL de WordPress) |
 | Variable | `NODE_VERSION` | `22` |
 
@@ -120,16 +129,22 @@ gcloud artifacts repositories describe apps --location us-east1 --project walisu
 
 ## 8. Producción ⚠️
 
-Requisitos: Odoo productivo con el catálogo cargado (`INTEGRACION-ODOO.md`), proveedor de QR integrado (`PAGOS-QR.md`) y Environment `production` en GitHub con revisores.
+Requisitos: Odoo productivo con el catálogo cargado (`INTEGRACION-ODOO.md`), proveedor de QR integrado (`PAGOS-QR.md`) y Environment `production` en GitHub con revisores (ya existe; faltan sus secretos y variables, `HOSTING-WALISUMA.md` §5).
+
+El proyecto, la organización, la facturación y el acceso del operador se definen en `HOSTING-WALISUMA.md` (§§ 1, 4 y 12):
 
 ```bash
-infra/gcp/bootstrap-gcp.sh --project walisuma-site --ambiente production --con-odoo \
-  --site-url https://walisuma.bo --min-instancias 1 --simular
+infra/gcp/bootstrap-gcp.sh --project walisuma-bo-prod --ambiente production \
+  --organizacion <ID-ORG> --cuenta-facturacion <XXXXXX-XXXXXX-XXXXXX> --presupuesto 50 \
+  --grupo-operadores operadores-walisuma@walisuma.bo \
+  --con-odoo --odoo-shipping-product-id <ID-ENVÍO> --site-url https://walisuma.bo --min-instancias 1 --simular
 ```
 
-`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). Después: `setup-oidc-gcp.sh --ambiente prod …` y el pase con la skill `pase-a-produccion` (tag `vX.Y.Z` creado por una persona).
+`--con-odoo` pide la URL, la base y la lista USD, y la clave API **sin eco** (va directo a Secret Manager). `--odoo-shipping-product-id` es obligatorio (`INTEGRACION-ODOO.md`). El servicio se publica con `--no-invoker-iam-check`, sin `allUsers`. `--min-instancias 1` evita arranques en frío (CR-07, con costo de una instancia inactiva: verificar tarifa). Después: añadir Firebase al proyecto, `setup-oidc-gcp.sh --ambiente prod --modo A …` (sin `--sin-firebase`) y el pase con la skill `pase-a-produccion` (el tag `vX.Y.Z` lo crea Claude solo con el «sí» explícito de Andres, según `CLAUDE.md`).
 
 ## 9. Dominio walisuma.bo ⚠️
+
+> **Reemplazado (2026-12-29):** el dominio se publica con Firebase Hosting delante de Cloud Run (`HOSTING-WALISUMA.md` §6 y §9, pasos 7 y 8). Los pasos de abajo, con el mapeo de dominios de Cloud Run, quedan solo como referencia: Google no lo recomienda para producción. El TTL, la reversión por DNS y el envío del sitemap siguen valiendo.
 
 Paso de mayor impacto: cambia a dónde apunta el sitio público. Hágalo en un horario de bajo tráfico.
 
@@ -148,6 +163,25 @@ Las URL del sitio nuevo son las mismas que las de WordPress (`/product/<slug>/`,
 > ℹ️ **Despliegue manual con `./deploy.sh staging`:** desde la versión 2.5 del estándar, el script despliega con `gcloud run deploy --update-env-vars APP_ENV=staging`, que **conserva** las demás variables del servicio (`COMMERCE_PROVIDER`, `ODOO_*`, `SITE_URL`…). Las versiones anteriores usaban `--set-env-vars` y las borraban: si alguna vez desplegó con una de ellas, vuelva a ejecutar `infra/gcp/bootstrap-gcp.sh` para restaurarlas. El camino normal sigue siendo el pipeline.
 
 ## 10. Operación
+
+### Alertas de pagos y tarea diaria
+
+`infra/gcp/alertas-gcp.sh` las configura por piezas, en este orden, y **solo simula** si no se indica `--aplicar`. Cada pieza se aplica con su propio botón de Andres.
+
+| Pieza | Qué crea | Antes hace falta |
+|---|---|---|
+| `alertas` | Canales de correo, una métrica y cuatro políticas sobre los registros `ERROR` con el campo `alerta` | Que el sitio escriba ese campo |
+| `vigilante` | Política y canal hacia Healthchecks.io solo para la prueba semanal, sin datos de pagos, y el secreto `walisuma-vigilante-url` | La cuenta de Healthchecks.io con dos controles, y que la tarea diaria del sitio ya emita `prueba_semanal`: sin ella, el control semanal da falsa alarma |
+| `tarea` | Cuenta `tarea-diaria@` sin roles, variables del servicio y tarea de Cloud Scheduler a las 06:30 de La Paz | Que la ruta `/api/tareas/diaria/` esté desplegada: si no rechaza con 401 una llamada sin token, no se programa |
+
+- Los correos y las direcciones de aviso se leen de archivos **fuera del repositorio**, que es público, y no se muestran.
+- Quien tenga `monitoring.viewer`, como el grupo de operadores, puede ver los correos y la dirección semanal. Si alguien deja el grupo, se cambian con `--pieza vigilante --renovar`.
+- `--deshacer` retira cada pieza, en orden inverso. El script reconoce lo suyo por una etiqueta o por la descripción, y se detiene si encuentra un recurso ajeno con el mismo nombre. La excepción son las variables del servicio (`TAREAS_AUDIENCIA`, `TAREAS_CUENTA`, `VIGILANTE_URL`): se reconocen solo por el nombre. El secreto se conserva.
+- `--project` y `--ambiente` deben coincidir con `.devsecops.yml`.
+- Después de `--renovar`, el sitio usa la dirección diaria nueva al publicar otra revisión; entonces se deshabilita la versión anterior del secreto.
+- **Después de aplicar `alertas`, los avisos de pagos pueden perderse durante unos minutos.** En staging, un pago por revisar no avisó 1 min 43 s después de actualizar la política, recién creada, y otro sí a los 7 minutos (2026-12-30; no se sabe si lo causa crearla o actualizarla). El registro queda; solo falta el correo. En producción, `alertas` se aplica antes de abrir la venta y no se repite sin motivo: para revisar basta la simulación. Si se repite, 10 minutos después se buscan los registros de ese lapso y se atienden a mano: `gcloud logging read 'severity=ERROR AND jsonPayload.alerta:*' --project <proyecto> --freshness 30m`. `vigilante` no toca esas políticas; se espera lo mismo antes de probar la prueba semanal.
+- Al buscar registros por texto, no indicar el campo: si solo llevan mensaje y severidad, Cloud Run los guarda en `textPayload` y no en `jsonPayload.message`.
+- Google cobrará las políticas de alerta **no antes del 1/9/2027**: USD 0,35 al mes por condición (cloud.google.com/products/observability/pricing, consultado el 2026-12-30).
 
 | Tarea | Cómo |
 |---|---|

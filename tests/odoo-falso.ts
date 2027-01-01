@@ -1,7 +1,7 @@
 /**
  * Odoo falso en memoria para pruebas: atiende /json/2/<modelo>/<método> y /jsonrpc
- * con un subconjunto de dominios (=, !=, in, =ilike, child_of) y métodos
- * (search_read, read, create, write, action_confirm, message_post).
+ * con un subconjunto de dominios (=, !=, in, <=, >=, like, =ilike, child_of), orden por un campo y métodos
+ * (search_read, read, create, write, action_confirm, action_cancel, message_post).
  */
 
 type Registro = Record<string, unknown> & { id: number };
@@ -17,6 +17,21 @@ export interface Llamada {
 
 const valorCampo = (v: unknown) => (Array.isArray(v) && v.length === 2 && typeof v[0] === "number" ? v[0] : v);
 
+/** Como Odoo: en `like` y `=ilike`, «_» es cualquier carácter y «%» cualquier texto; «\» los escapa. */
+function patronLike(valor: string): string {
+  return valor.replace(/\\([\s\S])|[\s\S]/g, (c, escapado?: string) => {
+    if (!escapado && c === "%") return "[\\s\\S]*";
+    if (!escapado && c === "_") return "[\\s\\S]";
+    return (escapado ?? c).replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
+  });
+}
+
+/** Como el campo calculado `email_normalized` de Odoo 19, aproximado: el primer correo del texto, en minúsculas. */
+const correoNormalizado = (v: unknown) => String(v || "").match(/[^\s<>,;"]+@[^\s<>,;"]+/)?.[0].toLowerCase() ?? false;
+
+const leerCampo = (modelo: string, r: Registro, campo: string) =>
+  modelo === "res.partner" && campo === "email_normalized" ? correoNormalizado(r.email) : r[campo];
+
 function ancestros(bd: Bd, modelo: string, id: number): number[] {
   const res: number[] = [];
   let actual = bd[modelo]?.find((r) => r.id === id);
@@ -31,7 +46,7 @@ function ancestros(bd: Bd, modelo: string, id: number): number[] {
 function cumple(bd: Bd, modelo: string, r: Registro, dominio: unknown[]): boolean {
   return dominio.every((cond) => {
     const [campo, op, valor] = cond as [string, string, unknown];
-    const v = campo === "id" ? r.id : valorCampo(r[campo]);
+    const v = campo === "id" ? r.id : valorCampo(leerCampo(modelo, r, campo));
     switch (op) {
       case "=":
         return v === valor;
@@ -39,8 +54,14 @@ function cumple(bd: Bd, modelo: string, r: Registro, dominio: unknown[]): boolea
         return v !== valor;
       case "in":
         return Array.isArray(v) ? v.some((x) => (valor as unknown[]).includes(x)) : (valor as unknown[]).includes(v);
+      case "<=":
+        return v !== false && v != null && (v as string | number) <= (valor as string | number);
+      case ">=":
+        return v !== false && v != null && (v as string | number) >= (valor as string | number);
+      case "like":
+        return new RegExp(patronLike(String(valor))).test(String(v || ""));
       case "=ilike":
-        return String(v).toLowerCase() === String(valor).toLowerCase();
+        return new RegExp(`^${patronLike(String(valor))}$`, "i").test(String(v || ""));
       case "child_of": {
         const mod = campo === "id" ? modelo : campo === "categ_id" ? "product.category" : "product.public.category";
         const ids = Array.isArray(v) ? v : [v];
@@ -60,10 +81,19 @@ export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, meth
     if (opciones.fallar?.(model, method)) throw Object.assign(new Error("Acceso denegado"), { odooName: "odoo.exceptions.AccessError" });
     const tabla = (bd[model] ??= []);
     const proyectar = (r: Registro, campos?: string[]) =>
-      campos ? Object.fromEntries([["id", r.id], ...campos.map((c) => [c, r[c] ?? false])]) : r;
+      campos ? Object.fromEntries([["id", r.id], ...campos.map((c) => [c, leerCampo(model, r, c) ?? false])]) : r;
     switch (method) {
       case "search_read": {
         let res = tabla.filter((r) => cumple(bd, model, r, (kw.domain as unknown[]) ?? []));
+        if (kw.order) {
+          const [campo, sentido] = String(kw.order).split(/\s+/);
+          const signo = sentido?.toLowerCase() === "desc" ? -1 : 1;
+          res = [...res].sort((a, b) => {
+            const x = a[campo] as string | number;
+            const y = b[campo] as string | number;
+            return x === y ? 0 : x < y ? -signo : signo;
+          });
+        }
         if (kw.limit) res = res.slice(0, kw.limit as number);
         return res.map((r) => proyectar(r, kw.fields as string[]));
       }
@@ -80,7 +110,7 @@ export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, meth
             registro.state = "draft";
             registro.date_order = "2026-12-15 10:00:00";
             registro.currency_id = [2, "USD"];
-            registro.partner_id = [v.partner_id as number, "Cliente"];
+            registro.partner_id = [v.partner_id as number, (bd["res.partner"]?.find((p) => p.id === v.partner_id)?.name as string) ?? "Cliente"];
             let total = 0;
             for (const [, , l] of lineas) {
               const prod = bd["product.product"]?.find((p) => p.id === l.product_id);
@@ -107,10 +137,17 @@ export function crearOdooFalso(bd: Bd, opciones: { fallar?: (model: string, meth
         tabla.filter((r) => ids!.includes(r.id)).forEach((r) => Object.assign(r, kw.vals));
         return true;
       case "action_confirm":
+        // Como Odoo 19: solo se confirma un presupuesto.
+        if (tabla.some((r) => ids!.includes(r.id) && r.state !== "draft" && r.state !== "sent")) throw new Error("La orden no está en un estado que se pueda confirmar");
         tabla.filter((r) => ids!.includes(r.id)).forEach((r) => (r.state = "sale"));
         return true;
+      case "action_cancel":
+        // Como Odoo 19: solo rechaza las bloqueadas; anula también una orden ya confirmada.
+        if (tabla.some((r) => ids!.includes(r.id) && r.locked)) throw new Error("No se puede anular una orden bloqueada");
+        tabla.filter((r) => ids!.includes(r.id)).forEach((r) => (r.state = "cancel"));
+        return true;
       case "message_post":
-        (bd["mail.message"] ??= []).push({ id: ++secuencia, res_id: ids![0], body: kw.body });
+        (bd["mail.message"] ??= []).push({ id: ++secuencia, model, res_id: ids![0], body: kw.body });
         return ++secuencia;
       default:
         throw new Error(`Método no soportado en el Odoo falso: ${method}`);
@@ -170,6 +207,12 @@ export function bdEjemplo(): Bd {
     "res.currency": [
       { id: 1, name: "BOB", rate: 1 },
       { id: 2, name: "USD", rate: 0.143678 },
+    ],
+    // Una tasa por fecha de vigencia (la compañía está en BOB: solo el USD lleva tasas).
+    "res.currency.rate": [
+      { id: 1, currency_id: [2, "USD"], name: "2026-12-11", rate: 0.143472, company_id: false },
+      { id: 2, currency_id: [2, "USD"], name: "2026-12-14", rate: 0.143678, company_id: false },
+      { id: 3, currency_id: [2, "USD"], name: "2026-12-16", rate: 0.143884, company_id: false },
     ],
     "product.category": [
       { id: 1, name: "Todos", parent_id: false },

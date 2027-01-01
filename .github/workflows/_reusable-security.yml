@@ -1,6 +1,6 @@
 # =============================================================================
 # _reusable-security.yml — Fase 2 "seguridad-estatica" (workflow reutilizable)
-# Versión: 2.26 | Fecha: 2026-12-23
+# Versión: 2.29 | Fecha: 2026-12-30
 # -----------------------------------------------------------------------------
 # Propósito: concentrar en un solo lugar todas las comprobaciones de seguridad
 # estática que corren en TODOS los modos (A público, B privado con licencias,
@@ -68,7 +68,7 @@ on:
         default: ''
       solo_docs:
         description: >-
-          true = el PR solo cambia documentación (*.md, docs/**; lo calcula preparar del ci-*.yml).
+          true = el PR solo cambia documentación (*.md e imágenes bajo docs/; lo calcula preparar del ci-*.yml).
           Salta escaneres y snyk solo en pull_request; preparar y Gitleaks corren siempre
         type: boolean
         default: false
@@ -778,7 +778,7 @@ jobs:
       - name: Checkov
         id: checkov_iac
         if: ${{ !cancelled() && needs.preparar.outputs.hay_iac == 'true' }}
-        uses: bridgecrewio/checkov-action@fbad74212186c2f7e34d7c9ca11520926da12d14 # master @ 2026-12-01 (tag v12.3150.0, checkov 3.4.14)
+        uses: bridgecrewio/checkov-action@172e92467db810283fc976574dcdd08a704bc432 # master @ 2026-12-13 (tag v12.3151.0, checkov 3.4.15)
         with:
           directory: ${{ inputs.ruta }}
           # github_actions NO va aquí: lo analiza el paso «Checkov sobre .github/workflows» de este job, que corre siempre y sobre
@@ -1240,9 +1240,20 @@ jobs:
         continue-on-error: true
         env:
           RUTA: ${{ inputs.ruta }}
+        # Informativo: no bloquea, pero un análisis que no ocurrió se avisa.
+        # Solo 0 (sin hallazgos) y 1 (con hallazgos) son análisis; 128 es «sin
+        # paquetes» y 127 u otro, error (sin acceso a api.osv.dev sale 127).
         run: |
+          rc=0
           docker run --rm -v "$PWD:/src" ghcr.io/google/osv-scanner:v2.5.1 \
-            scan source --recursive "/src/$RUTA" || true
+            scan source --recursive "/src/$RUTA" || rc=$?
+          # La ruta se escapa: un salto de línea o un % no deben abrir otro comando de workflow.
+          r=${RUTA//'%'/%25}; r=${r//$'\r'/%0D}; r=${r//$'\n'/%0A}
+          case "$rc" in
+            0|1) ;;
+            128) echo "::warning::OSV-Scanner no encontró paquetes en '$r' (código 128): no analizó nada." ;;
+            *) echo "::warning::OSV-Scanner no analizó '$r': terminó con código $rc (¿sin acceso a api.osv.dev?)." ;;
+          esac
 
       - name: Subir SARIF de Trivy fs a Code Scanning (Modo A/B)
         if: inputs.subir_sarif && always()

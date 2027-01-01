@@ -2,7 +2,7 @@
 # ==============================================================================
 # security-local.sh — Equivalente local de _reusable-security.yml
 # ==============================================================================
-# Versión: 2.19 | Fecha: 2026-12-23
+# Versión: 2.22 | Fecha: 2026-12-30
 # Documentos relacionados: 00-gobernanza/01-politica-cicd-devsecops.md (secciones 3.1, 6 y 8),
 #   02-pipelines/workflows/_reusable-security.yml, 02-pipelines/config/{gitleaks.toml,semgrep.yml,trivy.yaml}
 #
@@ -63,7 +63,7 @@
 # ==============================================================================
 set -Eeuo pipefail
 
-readonly SCRIPT_VERSION="2.19"
+readonly SCRIPT_VERSION="2.22"
 readonly MANIFIESTO=".devsecops.yml"
 # Validador del manifiesto: el MISMO archivo que ejecuta el job `preparar` de
 # _reusable-security.yml. bootstrap-repo.sh lo copia desde
@@ -77,7 +77,7 @@ readonly TRIVY_VERSION="0.70.0"
 readonly OSV_SCANNER_VERSION="2.5.1"
 # Semgrep, Checkov y pip-audit se instalan con hashes desde los .txt que copia
 # bootstrap-repo.sh (generados en 02-pipelines/config/herramientas-python/).
-# Checkov es el de checkov-iac.txt (3.4.14, el de la imagen de checkov-action).
+# Checkov es el de checkov-iac.txt (3.4.15, el de la imagen de checkov-action).
 # Los .txt se buscan desde la raíz del repositorio de git (con respaldo al
 # directorio actual): la ayuda y --instalar no dependen de en qué subcarpeta se
 # invoque el script. HERRAMIENTAS_PY_REL es el nombre para los mensajes.
@@ -114,6 +114,7 @@ declare -a FALTANTES=()
 declare -a EJECUTADAS=()
 GUARDA_FALLO=0   # 1 si una guarda (pyproject de pip-audit) impidió analizar: el script termina con 3
 SEMGREP_FALLO=0  # 1 si semgrep terminó con error: el script termina con 3
+OSV_FALLO=0      # 1 si osv-scanner terminó con error (ni 0, ni 1, ni 128): el script termina con 3
 HAY_IAC=0   # hay archivos que activan el job iac de CI (checkov)
 # Directorios analizados (raíz + componentes del manifiesto) y, entre ellos,
 # los que tienen dependencias de cada ecosistema.
@@ -827,8 +828,26 @@ correr_osv() {
     no_ejecutada osv-scanner "." "sin lockfiles en la raíz ni en los componentes (${LOCKFILES[*]})"
     return 0
   fi
-  local json="$INFORME_DIR/osv.json"
-  osv-scanner scan source "${args[@]}" --format json --output-file "$json" >"$INFORME_DIR/osv.log" 2>&1 || true
+  local json="$INFORME_DIR/osv.json" rc=0
+  osv-scanner scan source "${args[@]}" --format json --output-file "$json" >"$INFORME_DIR/osv.log" 2>&1 || rc=$?
+  # Códigos de salida (google.github.io/osv-scanner/output/, «Return Codes»):
+  # 0 sin hallazgos, 1 con hallazgos; 128 sin paquetes; 127 y el resto, error.
+  # Sin red (api.osv.dev inalcanzable) sale 127 y aun así escribe un JSON
+  # válido con "results": []: contarlo como ejecutado sería un falso limpio.
+  if [[ $rc -ne 0 && $rc -ne 1 ]]; then
+    # El JSON se conserva para el diagnóstico con otro nombre: osv.json solo existe
+    # cuando el análisis cuenta, y nadie lo lee como un resultado limpio.
+    [[ -f "$json" ]] && mv -f -- "$json" "$INFORME_DIR/osv-error.json"
+    if [[ $rc -eq 128 ]]; then
+      no_ejecutada osv-scanner "." "no encontró paquetes en los lockfiles (código 128); revise osv.log"
+    else
+      # Igual que semgrep: un error del escáner deja el análisis incompleto (salida 3).
+      OSV_FALLO=1
+      log_error "osv-scanner terminó con error (código $rc): las dependencias no quedaron auditadas"
+      no_ejecutada osv-scanner "." "terminó con error (código $rc; ¿sin acceso a api.osv.dev?); revise osv.log y osv-error.json"
+    fi
+    return 0
+  fi
   validar_json "$json" results
   registrar_ejecucion osv-scanner "$json"
   if [[ -s "$json" ]]; then
@@ -868,7 +887,7 @@ correr_checkov() {
   # (openapi, secrets…) y, como aquí sus hallazgos bloquean, daría bloqueos que
   # CI no tiene. --soft-fail solo evita que el código de salida corte el
   # script: el bloqueo lo decide la consolidación, con cualquier umbral.
-  # Omisión de worktrees anidados: Checkov 3.4.7, 3.4.11 y 3.4.14 (filter_ignored_paths, en
+  # Omisión de worktrees anidados: Checkov 3.4.7, 3.4.11, 3.4.14 y 3.4.15 (filter_ignored_paths, en
   # checkov/common/runners/base_runner.py) trata un patrón que empieza con «.»
   # como literal escapado y además prueba «p in full_path». La raíz del análisis
   # es relativa («./») en dockerfile, kubernetes y github_actions, y absoluta en
@@ -1618,6 +1637,9 @@ main() {
     exit 3
   elif [[ $rc -eq 0 && "$SEMGREP_FALLO" -eq 1 ]]; then
     log_error "Análisis incompleto: semgrep terminó con error (ver arriba). No es una aprobación."
+    exit 3
+  elif [[ $rc -eq 0 && "$OSV_FALLO" -eq 1 ]]; then
+    log_error "Análisis incompleto: osv-scanner terminó con error (ver arriba). No es una aprobación."
     exit 3
   elif [[ $rc -eq 0 ]]; then
     log_ok "Sin hallazgos por encima del umbral $UMBRAL"

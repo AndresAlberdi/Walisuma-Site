@@ -10,6 +10,7 @@ import type {
   Order,
   PaymentRecord,
   PagoConfirmado,
+  PagoSinAplicar,
 } from "./types";
 
 /**
@@ -28,6 +29,7 @@ export function imagenCategoriaLocal(slug: string): string | null {
 
 interface OrdenSemilla extends Order {
   pagos: (PaymentRecord | PagoConfirmado)[];
+  sinAplicar: PagoSinAplicar[];
 }
 
 const g = globalThis as unknown as { __walisumaOrdenes?: Map<string, OrdenSemilla> };
@@ -39,8 +41,9 @@ export function generarReferencia(fecha = new Date()): string {
 }
 
 const copiar = (o: OrdenSemilla): Order => {
-  const { pagos, ...orden } = o;
+  const { pagos, sinAplicar, ...orden } = o;
   void pagos;
+  void sinAplicar;
   return structuredClone(orden);
 };
 
@@ -73,6 +76,7 @@ export class SeedCommerceProvider implements CommerceProvider {
       currency: "USD",
       paymentReference: null,
       pagos: [],
+      sinAplicar: [],
     };
     ordenes.set(ref, orden);
     return copiar(orden);
@@ -81,6 +85,10 @@ export class SeedCommerceProvider implements CommerceProvider {
   async getOrder(ref: string): Promise<Order | null> {
     const o = ordenes.get(ref);
     return o ? copiar(o) : null;
+  }
+
+  async getCustomerEmail(ref: string): Promise<string | null> {
+    return ordenes.get(ref)?.customer.email || null;
   }
 
   async attachPayment(ref: string, p: PaymentRecord): Promise<void> {
@@ -100,12 +108,35 @@ export class SeedCommerceProvider implements CommerceProvider {
     return copiar(o);
   }
 
+  async recordUnmatchedPayment(ref: string, p: PagoSinAplicar): Promise<boolean> {
+    const o = ordenes.get(ref);
+    if (!o) throw new Error(`Orden ${ref} no encontrada`);
+    const mismo = (x: { provider: string; transactionId: string }) => x.provider === p.provider && x.transactionId === p.transactionId;
+    if (o.sinAplicar.some(mismo) || (p.reason !== "orden_anulada" && o.pagos.some((x: PaymentRecord | PagoConfirmado) => "paidAt" in x && mismo(x)))) return false;
+    o.sinAplicar.push(p);
+    return true;
+  }
+
+  /** Sin fecha propia del pago, se usa la de la orden. */
+  async contarPagosPorRevisar(desde: Date): Promise<number> {
+    return [...ordenes.values()].filter((o) => new Date(o.createdAt) >= desde).reduce((n, o) => n + o.sinAplicar.length, 0);
+  }
+
+  async pagosAnotados(provider: string, pagos: { ref: string; transactionId: string }[]): Promise<Set<string>> {
+    const anotado = ({ ref, transactionId }: { ref: string; transactionId: string }) => {
+      const o = ordenes.get(ref);
+      const mismo = (x: { provider: string; transactionId: string }) => x.provider === provider && x.transactionId === transactionId;
+      return Boolean(o && (o.sinAplicar.some(mismo) || (o.status === "paid" && o.pagos.some((x: PaymentRecord | PagoConfirmado) => "paidAt" in x && mismo(x)))));
+    };
+    return new Set(pagos.filter(anotado).map((p) => p.transactionId));
+  }
+
   async createLead(l: LeadInput): Promise<void> {
-    // Sin CRM en modo semilla: se registra en el log estructurado (sin el mensaje completo).
-    console.info(JSON.stringify({ severity: "INFO", message: "Contacto web recibido (modo semilla)", asunto: l.subject, email: l.email }));
+    // Sin CRM en modo semilla: se registra solo el asunto; sin datos personales (CLAUDE.md).
+    console.info(JSON.stringify({ severity: "INFO", message: "Contacto web recibido (modo semilla)", asunto: l.subject }));
   }
 
   async getExchangeRate(): Promise<ExchangeRate> {
-    return { usdToBob: this.c.EXCHANGE_RATE_USD_BOB, source: "fixed", at: new Date().toISOString() };
+    return { usdToBob: this.c.EXCHANGE_RATE_USD_BOB, source: "fixed", at: new Date().toISOString(), effectiveDate: null, stale: false };
   }
 }

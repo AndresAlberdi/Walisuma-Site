@@ -11,7 +11,7 @@ export async function GET() {
   const base = getConfig().SITE_URL.replace(/\/$/, "");
   const c = await catalogoCacheado();
   const rutas = [
-    "/", "/tienda/", "/nosotros/", "/materiales/", "/contactenos/", "/noticias/", "/privacy-policy/",
+    "/", "/tienda/", "/nosotros/", "/materiales/", "/contactenos/", "/noticias/", "/privacy-policy/", "/politica-de-privacidad/",
     ...MATERIALES.map((m) => `/portfolio-item/${m.slug}/`),
     ...c.categories.filter((x) => categoriaPorSlug(c, x.slug)).map((x) => `/product-category/${x.slug}/`),
     ...c.products.map((p) => `/product/${p.slug}/`),

@@ -7,11 +7,23 @@ export const CONTACTO = {
   direccion: "Calle Claudio Aliaga 1231, San Miguel",
   ciudad: "La Paz, Bolivia",
   telefonos: ["2 2145704", "76767529"],
+  /** Número de WhatsApp de Walisuma, atendido por el asistente de NovuChat. */
   whatsapp: "59176767529",
   correoProductores: "prodriguez@walisuma.org",
   horarios: ["Lun.–Vier.: 10:00–20:00", "Sáb.: 10:30–19:00"],
   giftShop: "Muy pronto en calle 15 de Calacoto, La Paz",
   facebook: "https://www.facebook.com/walisuma.org",
+  /** Pendiente: URL oficial por confirmar con Walisuma. Vacía, no se muestra. */
+  instagram: "",
+  /**
+   * Identificación legal, tal como figura en la Matrícula de Comercio (SEPREC) y en el NIT.
+   * Meta coteja estos datos con los documentos de la verificación de la empresa: deben
+   * coincidir letra por letra. Pendientes de confirmar por Walisuma; vacíos, no se muestran.
+   */
+  razonSocial: "",
+  nit: "",
+  /** Correo para consultas de privacidad y solicitudes de eliminación. Vacío: se usa el formulario de contacto. */
+  correoPrivacidad: "",
 };
 
 export const NAVEGACION = [
@@ -278,6 +290,85 @@ export const POLITICA = {
     "De acuerdo a las presentes políticas, si el costo del envío debe ser asumido por Walisuma por defectos, daños o errores en el producto, usted deberá indicar al Courier que el costo de envío será asumido por nosotros. En cualquier otro caso, usted deberá prepagar el costo del envío. Alternativamente, usted podrá devolver personalmente el producto en la misma dirección previamente señalada.",
     "Una vez recibido el producto, Walisuma procederá al reenvío utilizando para esto la misma dirección del primer envío. Será responsabilidad suya informarnos acerca de cualquier cambio en relación a dicha dirección.",
     "Favor ponerse en contacto con Walisuma para comunicarnos su inconveniente y ver la forma de poder ayudarlo: 2145704 – 76767529.",
+  ],
+};
+
+/**
+ * Política de privacidad. Describe lo que el sitio hace de verdad (ver el inventario en el PR):
+ * formularios hacia Odoo, carrito en localStorage, QR en sessionStorage, sin cookies de
+ * seguimiento ni analítica, y la atención por WhatsApp a cargo del asistente de NovuChat.
+ * Si cambia el tratamiento (analítica, nuevos proveedores), actualice el texto y la fecha.
+ */
+export const PRIVACIDAD = {
+  titulo: "Política de privacidad",
+  actualizada: "2026-12-30",
+  secciones: [
+    {
+      titulo: "Qué datos recopilamos",
+      parrafos: [
+        "Formulario de contacto: su nombre, correo electrónico, teléfono (opcional) y el mensaje que nos escribe.",
+        "Pedidos: su nombre, correo electrónico, teléfono, dirección y ciudad de entrega, el método de entrega, el número de CI o NIT que indique para la factura (opcional), las notas que agregue y el detalle de los productos que compra.",
+        "WhatsApp: su número de teléfono, el nombre de su perfil y el contenido de los mensajes que nos envíe; si nos escribe desde la ficha de un producto, el mensaje incluye el producto consultado.",
+        "Datos técnicos: nuestro proveedor de alojamiento registra, por seguridad y durante un plazo limitado, la dirección IP, el navegador y la dirección visitada en cada solicitud. Para limitar intentos abusivos usamos su dirección IP de forma transitoria, sin guardarla.",
+        "Para frenar pedidos automatizados, las páginas de pago pueden usar Cloudflare Turnstile, un servicio de Cloudflare, Inc. que comprueba que quien paga es una persona. Para ello Cloudflare recibe su dirección IP, datos técnicos de su navegador y la dirección de la página, que puede incluir el número de su pedido, y usa esas señales también para mejorar su servicio, según su propia política de privacidad. No le enviamos su nombre, sus datos de contacto ni el detalle de su compra.",
+        "En su navegador guardamos el carrito de compras (almacenamiento local) y, mientras la pestaña esté abierta, el código QR de su pago y la clave de acceso a su pedido. No usamos cookies de seguimiento, publicidad ni herramientas de analítica.",
+      ],
+    },
+    {
+      titulo: "Para qué usamos sus datos",
+      parrafos: [
+        "Para responder sus consultas, procesar y entregar sus pedidos, gestionar los pagos, atender cambios y devoluciones y cumplir nuestras obligaciones tributarias y comerciales.",
+        "No vendemos ni alquilamos sus datos, y no le enviaremos publicidad sin su consentimiento.",
+      ],
+    },
+    {
+      titulo: "Atención por WhatsApp",
+      parrafos: [
+        "Nuestro canal de WhatsApp es operado por NovuChat por encargo de Walisuma y puede responderle un asistente automatizado. Los mensajes viajan por WhatsApp, un servicio de Meta Platforms, Inc., sujeto a sus propias condiciones y política de privacidad.",
+        "Usted inicia la conversación. Usamos sus mensajes solo para atender su consulta o su pedido.",
+      ],
+    },
+    {
+      titulo: "Con quién compartimos sus datos",
+      parrafos: [
+        "Solo con quienes nos ayudan a prestar el servicio y en la medida necesaria: nuestro sistema de gestión de ventas, el proveedor del canal de WhatsApp (NovuChat), las entidades que procesan los pagos, los proveedores de infraestructura en la nube que alojan el sitio, el servicio que comprueba que quien paga no es un robot (Cloudflare) y la empresa de transporte que entrega su pedido.",
+        "Las entidades de pago (el banco, la pasarela de tarjetas y su intermediario tecnológico) reciben la referencia y el monto del pedido y, cuando la pasarela lo exige, su nombre y correo electrónico. El banco, además, conoce los datos de quien paga desde su propia cuenta bancaria.",
+        "Este sitio no recibe ni almacena los datos de su tarjeta ni de su cuenta bancaria: el pago se hace en el entorno de la entidad de pago.",
+        "También podemos entregar datos a una autoridad competente cuando la ley lo exija.",
+      ],
+    },
+    {
+      titulo: "Cuánto tiempo los conservamos",
+      parrafos: [
+        "Mientras sean necesarios para la finalidad por la que se recopilaron y durante los plazos que exigen las normas tributarias y comerciales de Bolivia. Luego se eliminan o se anonimizan.",
+      ],
+    },
+    {
+      titulo: "Sus derechos",
+      parrafos: [
+        "Usted puede solicitar el acceso a sus datos, su corrección o actualización, su eliminación y revocar el consentimiento que nos haya dado. Estos derechos se fundan en la Constitución Política del Estado (derecho a la privacidad e intimidad y acción de protección de privacidad), la Ley 164 General de Telecomunicaciones y Tecnologías de Información y Comunicación, y su reglamento (Decreto Supremo 1793).",
+      ],
+    },
+    {
+      titulo: "Cómo solicitar la eliminación de sus datos",
+      parrafos: [
+        "Escríbanos por los medios de la sección «Contacto» indicando en su mensaje que solicita la eliminación de sus datos, junto con el correo electrónico o el número de WhatsApp que usó con nosotros. Verificaremos su identidad, eliminaremos sus datos de nuestros sistemas, pediremos a nuestros proveedores que hagan lo mismo y le confirmaremos cuando esté hecho. Conservaremos solo lo que la ley nos obligue a guardar, como los comprobantes de venta. Los mensajes que WhatsApp conserve se rigen por la política de privacidad de Meta.",
+      ],
+    },
+    {
+      titulo: "Seguridad",
+      parrafos: [
+        "El sitio funciona solo con conexión cifrada (HTTPS) y el acceso a los datos está restringido a las personas y sistemas que los necesitan para atenderle.",
+      ],
+    },
+    {
+      titulo: "Menores de edad",
+      parrafos: ["Este sitio no está dirigido a menores de 18 años y no recopilamos conscientemente sus datos."],
+    },
+    {
+      titulo: "Cambios a esta política",
+      parrafos: ["Si cambiamos esta política, publicaremos la nueva versión en esta página con su fecha de actualización."],
+    },
   ],
 };
 
