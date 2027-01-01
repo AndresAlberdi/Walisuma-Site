@@ -85,6 +85,9 @@ const palabras = (texto: string) => normalizar(texto).split(/[^a-z0-9]+/).filter
 /** Palabras que los textos del catálogo nombran de otra forma: la joyería figura solo como categoría. */
 const EQUIVALENCIAS = new Map([["joya", "joyeria"]]);
 
+/** No distinguen un producto de otro: «capa de alpaca» busca capas y alpaca. */
+const CONECTORES = new Set(["de", "del", "la", "las", "el", "los", "en", "con", "para", "por", "un", "una", "al"]);
+
 /** Posibles singulares (y el plural en -ces) de un término; solo valen como palabra entera. */
 function formas(termino: string): string[] {
   const res = [termino];
@@ -97,7 +100,7 @@ function formas(termino: string): string[] {
 
 export function buscarProductos(c: Catalog, consulta: string): Product[] {
   const terminos = palabras(consulta)
-    .filter((t) => t.length > 1)
+    .filter((t) => t.length > 1 && !CONECTORES.has(t))
     .map((t) => ({ texto: t, formas: formas(t) }));
   if (!terminos.length) return [];
   const coincide = (texto: string) => {

@@ -152,6 +152,15 @@ describe("orden y precisión de la búsqueda", () => {
     expect(conNombre.lastIndexOf(true)).toBeLessThan(conNombre.indexOf(false));
   });
 
+  it.each([
+    ["capa de alpaca", "capa alpaca"],
+    ["abrigo en alpaca", "abrigo alpaca"],
+    ["abrigo para mujer", "abrigo mujer"],
+  ])("«%s» encuentra lo mismo que «%s»", (con, sin) => {
+    expect(nombres(con).length).toBeGreaterThan(0);
+    expect(nombres(con)).toEqual(nombres(sin));
+  });
+
   it("un término corto no coincide dentro de otra palabra", () => {
     const res = buscarProductos(catalogo, "res");
     const palabraCon = /(^|[^a-záéíóúñ])res/i;
