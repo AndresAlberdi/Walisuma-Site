@@ -72,7 +72,11 @@ async function revisarPago(d: Dependencias, proveedor: CardPaymentProvider, p: P
   // Con la orden pendiente y un solo pago exacto, se confirma con la consulta del cobro. Lo demás solo se anota:
   // esa consulta informa el valor de la deuda, no lo abonado, y una orden cerrada ya no depende de ella.
   if (orden.status !== "pending_payment" || p.abonos.length > 1 || nuevos[0].marca !== p.transactionId) {
-    const motivo = (a: Abono): MotivoRevision => (esExacto(p, a) ? MOTIVO_POR_ESTADO[orden.status] : "monto_distinto");
+    const pagadaPorOtroCobro = orden.status === "paid" && orden.paymentReference !== `${proveedor.id}:${p.transactionId}`;
+    const motivo = (a: Abono): MotivoRevision => {
+      if (!esExacto(p, a)) return "monto_distinto";
+      return pagadaPorOtroCobro ? "no_vigente" : MOTIVO_POR_ESTADO[orden.status];
+    };
     let guardados = 0;
     await guardarYAvisar({ ref: p.orderRef, proveedor: proveedor.id, tx: p.transactionId, motivo: motivo(nuevos[0].abono) }, async () => {
       for (const { abono, marca } of nuevos) {

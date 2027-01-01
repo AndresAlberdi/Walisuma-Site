@@ -322,10 +322,12 @@ El modo lo declara una persona: que la llave sea de verdad la real solo lo prueb
 compra mínima del §4.9.
 
 **Al apagar** con cobros en curso, el sitio deja de seguirlos: su aviso recibe 404 y esos
-pedidos no pueden pasar a QR (señal `cobro_por_verificar`), y la conciliación tampoco corre. **Antes de volver a
-encender**, anule en Odoo toda orden cuyo pago se haya devuelto: la conciliación mira 30 días atrás y podría
-confirmarla. Antes, espere el fin del día
+pedidos no pueden pasar a QR (señal `cobro_por_verificar`), y la conciliación tampoco corre. Antes de apagar, espere el fin del día
 de vencimiento o revise en el panel de Libélula los pagos de esos pedidos.
+
+**Antes de volver a
+encender**, anule en Odoo toda orden cuyo pago se haya devuelto: la conciliación mira 30 días atrás y podría
+confirmarla.
 
 ### 5.2 Conciliación diaria
 
@@ -335,8 +337,9 @@ control de pagos por revisar y la limpieza de pedidos. Código: `lib/tareas/conc
 1. Pide a `consultar_pagos` los últimos 30 días. Repetir la ventana cubre demoras, cortes y el pago que Odoo
    no deja aplicar.
 2. El identificador de cada pago dice de qué orden es, aunque Odoo haya perdido el intento.
-3. Dos lecturas en Odoo descartan los pagos ya anotados en su propia orden. Los demás se consultan
-   uno por uno: confirman la orden pendiente o quedan anotados con la alerta `pago_revisar`.
+3. Dos lecturas en Odoo descartan los pagos ya anotados en su propia orden. Los demás se revisan
+   uno por uno: si la orden está pendiente y hay un solo pago exacto, se consulta el cobro y se confirma; si
+   no, quedan anotados con la alerta `pago_revisar`.
 4. Compara lo **abonado** con lo solicitado: es lo único que lo informa.
 5. Si un cobro tiene otro monto o más de un pago, no confirma la orden: deja **una nota por cada pago, con su
    monto**, y una alerta. El pago que confirmó la orden no se anota. Un pago ya anotado no confirma la orden

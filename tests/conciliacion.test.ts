@@ -110,6 +110,10 @@ describe("qué hace con cada pago", () => {
 
   const sobrantes: [string, string, (t: ReturnType<typeof preparar>) => Promise<unknown> | void][] = [
     ["la orden pasó a QR", "no_vigente", async (t) => emitirQr(t.d, (await t.d.commerce.getOrder(REF))!)],
+    ["la orden pasó a QR y se confirmó", "no_vigente", async (t) => {
+      await emitirQr(t.d, (await t.d.commerce.getOrder(REF))!);
+      t.so.state = "sale";
+    }],
     ["la orden se anuló", "orden_anulada", (t) => void (t.so.state = "cancel")],
     ["la orden perdió su referencia", "no_vigente", (t) => void (t.so.reference = false)],
     ["una persona confirmó la orden", "orden_ya_confirmada", (t) => void (t.so.state = "sale")],
