@@ -93,7 +93,7 @@ Lo concede `bootstrap-gcp.sh --grupo-operadores` y **solo acepta grupos**, nunca
 - El grupo lo crea Walisuma en su Google Workspace y le agrega como miembros las cuentas de NovuChat. Hay que permitir **miembros externos** en el grupo **(verificar)** en la consola de administración.
 - **Solo Walisuma es *owner* y *manager* del grupo.** NovuChat no puede agregar miembros.
 - NovuChat se compromete por escrito a exigir la verificación en dos pasos en su dominio, porque Walisuma no puede imponerla a cuentas externas.
-- **Alertas gratuitas** por métrica basada en registros de Admin Activity: `AddSecretVersion`, `SetIamPolicy` (servicio y proyecto), `DeleteService` y los cambios de la anotación `run.googleapis.com/invoker-iam-disabled` del servicio (**verificar** el nombre del método en el registro), con aviso a Walisuma y a Andres.
+- **Alertas de seguridad** (`infra/gcp/alertas-gcp.sh --pieza seguridad`, después de `alertas`, con sus mismos destinatarios: Walisuma y Andres deben estar en esa lista). Tres políticas sobre los registros de Admin Activity: cambios de permisos, de claves de cuentas de servicio y de proveedores WIF; cambios en Secret Manager; y el borrado del servicio de Cloud Run o un cambio que no hizo la cuenta del pipeline. La anotación `run.googleapis.com/invoker-iam-disabled` viaja en cada cambio del servicio y no se distingue sola: la cubre el tercer aviso, salvo que el cambio lo haga el pipeline. Filtros comprobados el 2027-01-01 contra 30 días de registros de staging: recogen los cambios hechos a mano y ninguno de los 47 despliegues. **Falta aplicarlas y ver llegar un correo.** Son gratuitas hasta que Google cobre por condición (`DESPLIEGUE-GCP.md` §10).
 - **Revisión trimestral** de los miembros del grupo, anotada en el inventario de accesos (checklist 05, SEC-01).
 - Dar de baja a NovuChat consiste en vaciar el grupo.
 
@@ -284,7 +284,7 @@ Tarifas oficiales consultadas el 2026-12-29 (las cifras en USD son de las págin
 | 4 ter | Fijar y correr en verde `probar-identidad-negativa.yml` (abajo) | Sesión del sitio | Sí |
 | 5 | Environment `production` (ya existe con revisor): cargar los secretos y variables del §5 | Andres o su sesión local | Sí |
 | 5 bis | PR de `.devsecops.yml` con tres cambios: `production.proyecto` (el ID real), `production.url` (**etapa 1**, la dirección `*.run.app`, abajo) y `production.copiar_imagen: true` (§10) | Sesión del sitio | Fusión |
-| 5 ter | Alertas de seguridad del §4.2 y, con `alertas-gcp.sh`, las piezas `alertas` y `vigilante`, en ese orden (`DESPLIEGUE-GCP.md` §10). No necesitan el sitio desplegado. Los dos controles de Healthchecks.io quedan en pausa hasta el paso 6 bis: sin la tarea darían falsa alarma | Administrador de Walisuma (con Andres) | Sí, cada pieza |
+| 5 ter | Con `alertas-gcp.sh`, las piezas `alertas`, `seguridad` (§4.2) y `vigilante`, en ese orden (`DESPLIEGUE-GCP.md` §10). No necesitan el sitio desplegado. Los dos controles de Healthchecks.io quedan en pausa hasta el paso 6 bis: sin la tarea darían falsa alarma | Administrador de Walisuma (con Andres) | Sí, cada pieza |
 | 6 | Pase (`/pase-a-produccion`): acta, tag `vX.Y.Z` y aprobación del Environment | Andres | Sí (producción) |
 | 6 bis | Pieza `tarea` de `alertas-gcp.sh` (exige su ruta ya desplegada) y reactivar los controles de Healthchecks.io. Con el owner temporal todavía activo | Administrador de Walisuma (con Andres) | Sí |
 | 6 ter | PAM (§4.1), **retiro del owner temporal** y verificación de GCP-02 con la herencia incluida | Administrador de Walisuma | Sí (IAM) |
