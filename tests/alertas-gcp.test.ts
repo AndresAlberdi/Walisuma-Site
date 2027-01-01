@@ -269,6 +269,15 @@ describe("alertas-gcp.sh: alertas", () => {
     // Un pago sin pedido no deja nota en Odoo: si llega un solo correo por varios, los demás solo están en el registro.
     expect(texto).toMatch(/`orden_inexistente`.*único rastro/);
     expect(texto).toMatch(/Puede haber más pagos:.*Explorador de registros de Google Cloud, como `pago_revisar`/);
+    // Cada pago de una transacción lleva su nota: ya no se suman.
+    expect(texto).toMatch(/`monto_distinto`.*más de un pago.*cada pago lleva su propia nota con su monto/);
+    expect(texto).not.toContain("sumados");
+    // Los plazos del correo son los de la conciliación.
+    expect(texto).toMatch(/`orden_inexistente`.*los tres primeros días y después cada martes, hasta 30 días/);
+    const conciliacion = readFileSync(path.join(RAIZ, "lib/tareas/conciliacion.ts"), "utf8");
+    expect(conciliacion).toContain("VENTANA_MS = 30 * DIA_MS");
+    expect(conciliacion).toContain("RECIENTE_MS = 3 * DIA_MS");
+    expect(readFileSync(path.join(RAIZ, "lib/tareas/diaria.ts"), "utf8")).toContain('p.reciente || dia === "Tue"');
   });
 
   it("el correo del tope de pedidos dice que el sitio no vende, que no hay dinero en juego y cuándo no subir el máximo", () => {
@@ -291,6 +300,13 @@ describe("alertas-gcp.sh: alertas", () => {
     expect(texto).toContain(`\`MAX_PEDIDOS_PENDIENTES_POR_HORA\` del servicio en Cloud Run (${omision} si nadie la cambió; admite de ${min} a ${max})`);
   });
 
+  it("el correo de un pago sin nota explica qué hacer si Libélula se contradice", () => {
+    bien(alertas());
+    const texto = politica("pago-sin-registrar").documentation.content;
+    expect(texto).toMatch(/la lista de pagos de Libélula y su consulta de ese cobro pueden contradecirse.*Pregunte a Libélula si el pago es válido/);
+    expect(texto).toMatch(/Si lo es y va a entregar el pedido, confírmelo en Odoo\. Si no lo es, o no lo va a entregar, anúlelo, y devuelva/);
+  });
+
   it.each(["pago-revisar", "pago-sin-registrar"])("el correo de %s no lleva a devolver ni a confirmar de más", (pieza) => {
     bien(alertas());
     const texto = politica(pieza).documentation.content;
@@ -299,12 +315,12 @@ describe("alertas-gcp.sh: alertas", () => {
     // «No tiene otro pago» no se comprueba solo en Odoo: puede faltar el aviso de un segundo cobro.
     expect(texto).toMatch(/las que el sitio anotó en el pedido \(«QR emitido» o «Cobro con tarjeta emitido»\)/);
     expect(texto).toMatch(/Anule los cobros que sigan abiertos.*avise al cliente que no lo pague/);
-    // La conciliación suma los pagos de una misma deuda de tarjeta y avisa una sola transacción.
+    // La conciliación agrupa los pagos de una misma deuda de tarjeta y avisa una sola transacción.
     expect(texto).toMatch(/cuántos pagos tiene.*una misma transacción puede tener dos/);
     // Si Odoo confirmó el pedido pero se cortó la respuesta, el pago que falta anotar es el mismo.
     expect(texto).toMatch(/Hay un solo pago, por el monto cobrado y sin devolver, y va a entregar el pedido:\*\* no devuelva nada/);
     expect(texto).toMatch(/Hay más de un pago y va a entregar el pedido:\*\* conserve uno.*devuelva solo lo que sobra.*dos ingresos de dinero.*siga el paso 8/);
-    expect(texto).toMatch(/No va a entregar el pedido:\*\* devuelva todo lo recibido, aunque sea un solo pago/);
+    expect(texto).toMatch(/No va a entregar el pedido:\*\* devuelva todo lo recibido, aunque sea un solo pago, y \*\*anule el pedido en Odoo/);
     expect(texto).toMatch(/Ningún pago es por el monto cobrado:\*\* no confirme ni entregue/);
     expect(texto).toMatch(/Sin pedido:\*\*.*No devuelva nada sin comprobar antes/);
     expect(texto).toMatch(/Antes de cualquier devolución,\*\* compruebe que no se haya hecho ya.*cuenta de origen/);

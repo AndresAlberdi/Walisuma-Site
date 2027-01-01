@@ -277,9 +277,9 @@ pasos = (
     "5. **Hay un solo pago, por el monto cobrado y sin devolver, y va a entregar el pedido:** no devuelva nada. Si el pedido no está confirmado, confírmelo; si está anulado, antes vea si hay existencias. "
     "Anule los cobros que sigan abiertos; si alguno no se puede anular, avise al cliente que no lo pague.\n"
     "6. **Hay más de un pago y va a entregar el pedido:** conserve uno por el monto cobrado y devuelva solo lo que sobra. "
-    "Antes compruebe que sean dos ingresos de dinero, y no el mismo anotado dos veces. Si ninguno es por el monto cobrado, siga el paso 8.\n"
-    "7. **No va a entregar el pedido:** devuelva todo lo recibido, aunque sea un solo pago.\n"
-    "8. **Ningún pago es por el monto cobrado:** no confirme ni entregue el pedido hasta acordar la diferencia con el cliente. Si no hay acuerdo, devuelva lo recibido.\n"
+    "Antes compruebe en el proveedor de pago que sean dos ingresos de dinero, y no el mismo anotado dos veces: con tarjeta, un solo pago puede tener una nota por lo cobrado y otra por lo que se abonó. Si ninguno es por el monto cobrado, siga el paso 8.\n"
+    "7. **No va a entregar el pedido:** devuelva todo lo recibido, aunque sea un solo pago, y **anule el pedido en Odoo**: si queda abierto, el sitio podría confirmarlo solo.\n"
+    "8. **Ningún pago es por el monto cobrado:** no confirme ni entregue el pedido hasta acordar la diferencia con el cliente. Si no hay acuerdo, siga el paso 7.\n"
     "9. **Sin pedido:** ubique al cliente con los datos del proveedor de pago. No devuelva nada sin comprobar antes que el pago sea de una venta del sitio.\n\n"
     "**Antes de cualquier devolución,** compruebe que no se haya hecho ya: este correo puede repetirse por el mismo pago. Devuelva solo por el proveedor de pago o a la cuenta de origen, "
     "nunca a otra que le indiquen por mensaje. Después, anótela con el número de transacción en el pedido o, si no hay, donde la vea todo el equipo.\n\n")
@@ -322,11 +322,11 @@ P = {
         json.dumps(pipeline))),
  "pago-revisar": ("Pago por revisar",
     "Un pago no pudo confirmar su pedido. **Casi siempre ya hay dinero recibido.**\n\n" + datos + "\n\n**Qué pasó, según el motivo**\n\n"
-    "- `monto_distinto`: lo recibido no es lo cobrado (otro monto, o dos pagos de la misma transacción sumados), el proveedor tiene el pago en revisión o no informó el monto.\n"
+    "- `monto_distinto`: lo recibido no es lo cobrado, el proveedor tiene el pago en revisión o no informó el monto. Con tarjeta también sale si una transacción tiene más de un pago, aunque cada uno sea por el monto cobrado: en Odoo, cada pago lleva su propia nota con su monto.\n"
     "- `orden_anulada`: el pedido está anulado y tiene un pago, recibido o en revisión.\n"
     "- `orden_ya_confirmada`: el pedido ya estaba confirmado y este pago no estaba anotado. Puede ser un segundo pago, o el mismo con que se confirmó.\n"
     "- `no_vigente`: hay un pago, recibido o en revisión, de un cobro que no es el último que emitió el sitio. El pedido puede seguir sin confirmar.\n"
-    "- `orden_inexistente`: el sitio no encontró el pedido de este pago. No hay nota en Odoo: **este aviso es su único rastro en el sitio.** Con tarjeta puede repetirse varios días.\n"
+    "- `orden_inexistente`: el sitio no encontró el pedido de este pago. No hay nota en Odoo: **este aviso es su único rastro en el sitio.** Con tarjeta se avisa los tres primeros días y después cada martes, hasta 30 días después del pago, **aunque ya lo haya resuelto**.\n"
     "- `prueba_semanal`: es el control de los lunes. No hay nada que hacer.\n\n"
     "**Qué hacer**\n\n" + pasos +
     "**Puede haber más pagos:** se avisa como máximo una vez cada 5 minutos y el correo muestra uno solo. Los que tienen pedido llevan la nota «REVISAR» en Odoo; "
@@ -334,7 +334,10 @@ P = {
     registro("pago_revisar", ' AND NOT jsonPayload.motivo="sin_registrar"'), "300s"),
  "pago-sin-registrar": ("Pago por revisar sin nota en Odoo",
     "Un pago no pudo confirmar su pedido, y el sitio no logró anotarlo en Odoo. **Casi siempre ya hay dinero recibido.**\n\n" + datos + "\n\n**Qué hacer**\n\n"
-    "Revise primero que Odoo responda. El sitio pudo volver a intentarlo y resolverlo después de este correo: por eso el paso 1 va antes que todo.\n\n" + pasos +
+    "Revise primero que Odoo responda. El sitio pudo volver a intentarlo y resolverlo después de este correo: por eso el paso 1 va antes que todo.\n\n"
+    "**Si fue con tarjeta, Odoo responde y este correo llega cada día por la misma transacción:** la lista de pagos de Libélula y su consulta de ese cobro pueden contradecirse, y el sitio no sabe cuál vale. "
+    "Pregunte a Libélula si el pago es válido. Si lo es y va a entregar el pedido, confírmelo en Odoo. Si no lo es, o no lo va a entregar, anúlelo, y devuelva lo que se haya recibido. "
+    "Al día siguiente el sitio anota ese pago y puede llegar un correo «Pago por revisar» por la misma transacción: no es otro pago.\n\n" + pasos +
     "**Puede haber más pagos:** se avisa como máximo una vez cada 90 minutos y el correo muestra uno solo. Pida al equipo técnico la lista completa: "
     "están en el Explorador de registros de Google Cloud, como `pago_revisar` con motivo `sin_registrar`.",
     registro("pago_revisar", ' AND jsonPayload.motivo="sin_registrar"'), "5400s"),
