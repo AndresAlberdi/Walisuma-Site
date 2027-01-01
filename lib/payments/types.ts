@@ -126,6 +126,11 @@ export class AvisoNoReconocido extends Error {
 export interface QrPaymentProvider extends ProveedorPago {
   createQr(s: SolicitudQr): Promise<QrEmitido>;
   /**
+   * El QR ya emitido, si todavía se puede pagar y cobra exactamente `amountBob`; si no, `null`. No emite
+   * ni anula nada. Sin este método, cada pedido de QR emite uno nuevo.
+   */
+  recuperarQr?(transactionId: string, amountBob: number): Promise<QrEmitido | null>;
+  /**
    * Verifica la autenticidad de una notificación (webhook) y la interpreta.
    * Debe lanzar un error si la firma no es válida, y `AvisoNoReconocido` si lo es pero no la entiende.
    */
