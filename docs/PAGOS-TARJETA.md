@@ -10,6 +10,8 @@
 | 0.6 | 2026-12-30 | Conciliación diaria construida, apagada con la tarjeta (§5.2). Preguntas 11 a 14 para Libélula |
 | 0.7 | 2027-01-01 | §8: texto del correo «Pago por revisar» escrito, sin aplicar todavía |
 | 0.8 | 2027-01-01 | Conciliación: ventana de 30 días y una nota por cada pago (§5.2) |
+| 0.9 | 2027-01-01 | §8: el correo «Pago por revisar» ya describe la conciliación de 30 días; falta aplicarlo |
+| 0.10 | 2027-01-01 | §5.2 y §8: un pago por revisar impide confirmar el pedido desde la página y el aviso (PR 70) |
 
 > **Estado:** la compra con tarjeta está escrita y probada contra un simulador, y
 > **apagada**: sin `CARD_PAYMENT_PROVIDER` el sitio cobra solo con QR. No debe
@@ -184,7 +186,7 @@ aditivo** y se coordina con la sesión Principal antes de editarlos.
 - **Limpieza de órdenes sin pagar** (D6, `docs/HOSTING-WALISUMA.md` §6.3): con tarjeta
   no puede usar los minutos del QR. Debe esperar el fin del día de vencimiento de
   Libélula **y un margen de horas**, y consultar el cobro antes de cancelar (§8, C2).
-- Límite de intentos por orden (como hoy con el QR: 5 cada 10 minutos).
+- Límite de intentos por orden (como hoy con el QR: 5 cada 10 minutos, además del tope de 5 QR por pedido).
 
 ### 4.3 Idempotencia
 
@@ -383,9 +385,9 @@ Si no alcanza, la corrida falla y el reintento sigue con los que faltan.
 | Acepta una fecha final futura | La tarea falla todos los días |
 | La cuenta de Libélula es solo del sitio | Cada cobro ajeno daría una alerta diaria |
 
-**Límites.** Un pago por revisar no impide que la página o el aviso confirmen después el pedido: solo ven el
-valor de la deuda, no lo abonado. Por eso, **al devolver el dinero hay que anular la orden**. Por la misma
-razón, la página puede anotar el valor de la deuda y la conciliación, lo abonado: si un cobro tiene una nota
+**Límites.** La página y el aviso solo ven el valor de la deuda, no lo abonado. Si el pedido ya tiene anotado un
+pago de ese cobro por revisar, no lo confirman (§8, condición 7); si todavía no está anotado, sí podrían. Por eso,
+**al devolver el dinero hay que anular la orden**, antes de devolverlo. Por la misma razón, la página puede anotar el valor de la deuda y la conciliación, lo abonado: si un cobro tiene una nota
 por lo solicitado y otra por un monto distinto, compruebe en el panel de Libélula cuántos pagos hubo antes de
 devolver. Otros casos:
 
@@ -474,13 +476,14 @@ comodines (PR 52).
 2. Hecha en código: la ventana es de 30 días (§5.2). Falta confirmar que Libélula la acepte (pregunta 11). Tras un
    corte de más de tres días se revisa a mano el panel de Libélula: un pago sin orden se avisaría recién el martes.
 3. Que el correo de «Pago por revisar» diga que puede haber más pagos y dónde verlos: con varios sin orden
-   llega uno solo, y la alerta es su único rastro en el sitio. **Escrito** (`infra/gcp/alertas-gcp.sh` 1.2);
+   llega uno solo, y la alerta es su único rastro en el sitio. **Escrito** (`infra/gcp/alertas-gcp.sh` 1.3, al día con §5.2);
    falta volver a aplicar las alertas en cada ambiente.
 4. Alertas, vigilante y tarea programada creados en producción, y un `orden_inexistente` probado de punta a punta.
 5. La limpieza sigue saltando los pedidos que tuvieron tarjeta. Si eso cambia, se revisa de nuevo.
 6. La cuenta de Libélula es solo del sitio.
-7. Agregada el 01/01/2027: que la página y el aviso no confirmen un pedido con pagos de ese cobro por revisar. Hoy,
-   si se devuelve el dinero sin anular la orden, abrir la página la confirma (`revisarCobroVigente`).
+7. Agregada el 01/01/2027: que la página y el aviso no confirmen un pedido con pagos de ese cobro por revisar.
+   **Cumplida en código y con pruebas** (PR 70, `impedimentoAnotado` en `lib/checkout/servicio.ts`). Falta comprobarla
+   con Libélula real.
 
 **Falsa alarma conocida:** si Odoo confirma la orden pero se corta la respuesta, la orden queda pagada
 sin su nota, y después sale un `pago_revisar` con motivo `orden_ya_confirmada`. Quien lo revise debe comprobar

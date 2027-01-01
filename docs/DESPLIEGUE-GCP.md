@@ -173,18 +173,21 @@ Las URL del sitio nuevo son las mismas que las de WordPress (`/product/<slug>/`,
 
 `infra/gcp/alertas-gcp.sh` las configura por piezas, en este orden, y **solo simula** si no se indica `--aplicar`. Cada pieza se aplica con su propio botón de Andres.
 
-En producción, `alertas` y `vigilante` se aplican antes del primer pase, con los controles de Healthchecks.io en pausa hasta aplicar `tarea`, que va después del pase; las tres, **antes** de retirar el owner (`HOSTING-WALISUMA.md` §9, pasos 5 ter, 6 bis y 6 ter).
+En producción, `alertas`, `seguridad` y `vigilante` se aplican antes del primer pase, con los controles de Healthchecks.io en pausa hasta aplicar `tarea`, que va después del pase; las cuatro, **antes** de retirar el owner (`HOSTING-WALISUMA.md` §9, pasos 5 ter, 6 bis y 6 ter).
 
 | Pieza | Qué crea | Antes hace falta |
 |---|---|---|
-| `alertas` | Canales de correo, una métrica y cuatro políticas sobre los registros `ERROR` con el campo `alerta` | Que el sitio escriba ese campo |
+| `alertas` | Canales de correo, una métrica y cinco políticas (una avisa que el sitio llegó al tope de pedidos) sobre los registros `ERROR` con el campo `alerta` | Que el sitio escriba ese campo |
+| `seguridad` | Tres políticas sobre los registros de auditoría: permisos, secretos, y borrado o cambio del servicio fuera del pipeline (`HOSTING-WALISUMA.md` §4.2). Avisan a los correos de `alertas` | `alertas`. Para deshacer `alertas` se deshace antes `seguridad` |
 | `vigilante` | Política y canal hacia Healthchecks.io solo para la prueba semanal, sin datos de pagos, y el secreto `walisuma-vigilante-url` | La cuenta de Healthchecks.io con dos controles, y que la tarea diaria del sitio ya emita `prueba_semanal`: sin ella, el control semanal da falsa alarma |
 | `tarea` | Cuenta `tarea-diaria@` sin roles, variables del servicio y tarea de Cloud Scheduler a las 06:30 de La Paz | Que la ruta `/api/tareas/diaria/` esté desplegada: si no rechaza con 401 una llamada sin token, no se programa |
 
 - Los correos y las direcciones de aviso se leen de archivos **fuera del repositorio**, que es público, y no se muestran.
 - Quien tenga `monitoring.viewer`, como el grupo de operadores, puede ver los correos y la dirección semanal. Si alguien deja el grupo, se cambian con `--pieza vigilante --renovar`.
 - `--deshacer` retira cada pieza, en orden inverso. El script reconoce lo suyo por una etiqueta o por la descripción, y se detiene si encuentra un recurso ajeno con el mismo nombre. La excepción son las variables del servicio (`TAREAS_AUDIENCIA`, `TAREAS_CUENTA`, `VIGILANTE_URL`): se reconocen solo por el nombre. El secreto se conserva.
+- Cada correo muestra su gravedad: **CRITICAL** si hay un pago sin aplicar, un cambio de permisos o un cambio del servicio; **ERROR** si hay un cobro por verificar, avisos de pago que fallan o un cambio de secretos; **WARNING** si se alcanzó el tope de pedidos. Son los tres niveles de la API de Cloud Monitoring (consultado el 2027-01-01) y no cambian cuándo se avisa. El correo de la prueba de los lunes sale como CRITICAL, porque recorre la misma política que un pago real.
 - `--project` y `--ambiente` deben coincidir con `.devsecops.yml`.
+- Con `seguridad` aplicada, también avisan los cambios legítimos hechos a mano o con estos scripts (bootstrap, `deploy.sh`, volver a una revisión, rotar un secreto, las piezas `vigilante` y `tarea`). Volver a aplicar `alertas` actualiza además sus tres políticas, con los mismos destinatarios.
 - Después de `--renovar`, el sitio usa la dirección diaria nueva al publicar otra revisión; entonces se deshabilita la versión anterior del secreto.
 - **Después de aplicar `alertas`, los avisos de pagos pueden perderse durante unos minutos.** En staging, un pago por revisar no avisó 1 min 43 s después de actualizar la política, recién creada, y otro sí a los 7 minutos (2026-12-30; no se sabe si lo causa crearla o actualizarla). El registro queda; solo falta el correo. En producción, `alertas` se aplica antes de abrir la venta y no se repite sin motivo: para revisar basta la simulación. Si se repite, 10 minutos después se buscan los registros de ese lapso y se atienden a mano: `gcloud logging read 'severity=ERROR AND jsonPayload.alerta:*' --project <proyecto> --freshness 30m`. `vigilante` no toca esas políticas; se espera lo mismo antes de probar la prueba semanal.
 - Al buscar registros por texto, no indicar el campo: si solo llevan mensaje y severidad, Cloud Run los guarda en `textPayload` y no en `jsonPayload.message`.
