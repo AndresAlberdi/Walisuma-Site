@@ -16,6 +16,14 @@ export function desfaseReloj(cabeceraDate: string | null, ahoraDispositivo: numb
   return Number.isNaN(servidor) ? null : servidor - ahoraDispositivo;
 }
 
+/**
+ * `Date` viene en segundos enteros: entre una respuesta y otra el desfase oscila. Solo se
+ * reemplaza si cambia de verdad, para que la cuenta regresiva no retroceda.
+ */
+export function ajustarDesfase(anterior: number, nuevo: number | null): number {
+  return nuevo !== null && Math.abs(nuevo - anterior) > 2000 ? nuevo : anterior;
+}
+
 /** Milisegundos que faltan para `vence` según el reloj del servidor; nunca negativo. */
 export function tiempoRestante(vence: string, ahoraDispositivo: number, desfase: number): number {
   return Math.max(0, new Date(vence).getTime() - (ahoraDispositivo + desfase));

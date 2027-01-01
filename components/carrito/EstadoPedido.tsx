@@ -8,7 +8,7 @@ import type { QrParaCliente } from "@/lib/checkout/servicio";
 import type { AccionAntiBot } from "@/lib/anti-bot";
 import { fechaCorta, formatoBob, formatoUsd } from "@/lib/currency";
 import { CABECERA_TOKEN_PEDIDO, guardarToken, rutaPedido, tokenDeUbicacion, tokenGuardado, vencimientoDeToken } from "@/lib/pedido-token";
-import { desfaseReloj, tiempoRestante } from "@/lib/reloj";
+import { ajustarDesfase, desfaseReloj, tiempoRestante } from "@/lib/reloj";
 import { claveQr } from "./FormularioPago";
 import { useAntiBot } from "./useAntiBot";
 
@@ -122,7 +122,7 @@ export function EstadoPedido() {
   const consultar = useCallback(async () => {
     const r = await fetch(`/api/pedidos/${encodeURIComponent(ref)}/`, { cache: "no-store", headers: cabeceras() });
     const d = desfaseReloj(r.headers.get("date"), Date.now());
-    if (d !== null) setDesfase(d);
+    setDesfase((anterior) => ajustarDesfase(anterior, d));
     const j = await r.json();
     if (!r.ok) throw new Error(j.error ?? "No se pudo consultar el pedido");
     setResumen(j);

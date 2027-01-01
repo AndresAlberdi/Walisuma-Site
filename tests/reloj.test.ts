@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { desfaseReloj, tiempoRestante } from "@/lib/reloj";
+import { ajustarDesfase, desfaseReloj, tiempoRestante } from "@/lib/reloj";
 
 const MINUTO = 60_000;
 const servidor = Date.parse("2027-01-01T12:00:00Z");
@@ -32,5 +32,26 @@ describe("cuenta regresiva con la hora del servidor", () => {
   it("sin desfase conocido usa el reloj del dispositivo, como hasta ahora", () => {
     expect(tiempoRestante(vence, servidor + 60 * MINUTO, 0)).toBe(0);
     expect(tiempoRestante(vence, servidor - 5 * MINUTO, 0)).toBe(15 * MINUTO);
+  });
+});
+
+describe("desfase estable", () => {
+  it("la cuenta no retrocede aunque la cabecera venga en segundos enteros", () => {
+    let desfase = 0;
+    let consulta = 0;
+    let anterior = Infinity;
+    for (let t = 0; t < 2 * MINUTO; t += 1000) {
+      // Consultas cada 4,3 s: caen en distintas fracciones de segundo, y la cabecera las recorta.
+      for (; consulta <= t; consulta += 4300) desfase = ajustarDesfase(desfase, desfaseReloj(new Date(servidor + consulta).toUTCString(), servidor + consulta));
+      const resta = Math.ceil(tiempoRestante(vence, servidor + t, desfase) / 1000);
+      expect(resta).toBeLessThan(anterior);
+      anterior = resta;
+    }
+  });
+
+  it("adopta un cambio real y conserva el último si falta la cabecera", () => {
+    expect(ajustarDesfase(0, -60 * MINUTO)).toBe(-60 * MINUTO);
+    expect(ajustarDesfase(-60 * MINUTO, 0)).toBe(0);
+    expect(ajustarDesfase(-60 * MINUTO, null)).toBe(-60 * MINUTO);
   });
 });

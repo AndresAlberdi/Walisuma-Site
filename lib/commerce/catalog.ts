@@ -100,13 +100,20 @@ export function buscarProductos(c: Catalog, consulta: string): Product[] {
     .filter((t) => t.length > 1)
     .map((t) => ({ texto: t, formas: formas(t) }));
   if (!terminos.length) return [];
-  return c.products.filter((p) => {
-    // Sin `slugify`: recorta a 80 caracteres y dejaba fuera la descripción larga y las categorías.
-    const pajar = palabras(`${p.name} ${p.shortDescription.replace(/<[^>]+>/g, " ")} ${p.categorySlugs.join(" ")}`);
-    const texto = pajar.join("-");
+  const coincide = (texto: string) => {
+    const pajar = palabras(texto);
+    const junto = pajar.join("-");
     const enteras = new Set(pajar);
-    return terminos.every((t) => texto.includes(t.texto) || t.formas.some((f) => enteras.has(f)));
-  });
+    return terminos.every((t) => {
+      // Un término corto aparece dentro de muchas palabras («res» en «colores»): vale solo al comienzo.
+      const literal = t.texto.length > 3 ? junto.includes(t.texto) : pajar.some((w) => w.startsWith(t.texto));
+      return literal || t.formas.some((f) => enteras.has(f));
+    });
+  };
+  // Sin `slugify`: recorta a 80 caracteres y dejaba fuera la descripción larga y las categorías.
+  const hallados = c.products.filter((p) => coincide(`${p.name} ${p.shortDescription.replace(/<[^>]+>/g, " ")} ${p.categorySlugs.join(" ")}`));
+  const porNombre = new Set(hallados.filter((p) => coincide(p.name)));
+  return [...porNombre, ...hallados.filter((p) => !porNombre.has(p))];
 }
 
 export function productosRelacionados(c: Catalog, p: Product, n = 4): Product[] {

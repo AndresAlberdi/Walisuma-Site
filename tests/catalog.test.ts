@@ -127,7 +127,7 @@ describe("búsqueda en singular y plural", () => {
 
   it.each([
     ["poncho", "ponchos", ["PONCHO ANDINO"]],
-    ["cruz", "cruces", ["BASTÓN", "CRUCES DE PLATA"]],
+    ["cruz", "cruces", ["CRUCES DE PLATA", "BASTÓN"]],
     ["traje", "trajes", ["TRAJE GRIS"]],
     ["gris", "grises", ["TRAJE GRIS"]],
     ["baston", "bastones", ["BASTÓN"]],
@@ -139,6 +139,24 @@ describe("búsqueda en singular y plural", () => {
   it("examina también lo que queda más allá de los 80 caracteres: descripción y categoría", () => {
     expect(nombres("madera joyas", deOdoo)).toEqual(["BASTÓN"]);
     expect(nombres("joyas", deOdoo)).toHaveLength(4);
+  });
+});
+
+describe("orden y precisión de la búsqueda", () => {
+  const nombres = (q: string) => buscarProductos(catalogo, q).map((p) => p.name.toLowerCase());
+
+  it.each(["gorro", "billetera", "bufanda"])("«%s»: primero los productos que lo llevan en el nombre", (q) => {
+    const conNombre = nombres(q).map((n) => n.includes(q));
+    expect(conNombre).toContain(true);
+    expect(conNombre).toContain(false);
+    expect(conNombre.lastIndexOf(true)).toBeLessThan(conNombre.indexOf(false));
+  });
+
+  it("un término corto no coincide dentro de otra palabra", () => {
+    const res = buscarProductos(catalogo, "res");
+    const palabraCon = /(^|[^a-záéíóúñ])res/i;
+    for (const p of res) expect(`${p.name} ${p.shortDescription} ${p.categorySlugs.join(" ")}`).toMatch(palabraCon);
+    expect(res.length).toBeLessThan(catalogo.products.length / 3);
   });
 });
 
