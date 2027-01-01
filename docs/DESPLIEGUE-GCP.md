@@ -173,14 +173,14 @@ Las URL del sitio nuevo son las mismas que las de WordPress (`/product/<slug>/`,
 
 `infra/gcp/alertas-gcp.sh` las configura por piezas, en este orden, y **solo simula** si no se indica `--aplicar`. Cada pieza se aplica con su propio botón de Andres.
 
-En producción, `alertas` y `vigilante` se aplican antes del primer pase, con los controles de Healthchecks.io en pausa hasta aplicar `tarea`, que va después del pase; las tres, **antes** de retirar el owner (`HOSTING-WALISUMA.md` §9, pasos 5 ter, 6 bis y 6 ter).
+En producción, `alertas`, `seguridad` y `vigilante` se aplican antes del primer pase, con los controles de Healthchecks.io en pausa hasta aplicar `tarea`, que va después del pase; las cuatro, **antes** de retirar el owner (`HOSTING-WALISUMA.md` §9, pasos 5 ter, 6 bis y 6 ter).
 
 | Pieza | Qué crea | Antes hace falta |
 |---|---|---|
 | `alertas` | Canales de correo, una métrica y cinco políticas (una avisa que el sitio llegó al tope de pedidos) sobre los registros `ERROR` con el campo `alerta` | Que el sitio escriba ese campo |
+| `seguridad` | Tres políticas sobre los registros de auditoría: permisos, secretos, y borrado o cambio del servicio fuera del pipeline (`HOSTING-WALISUMA.md` §4.2). Avisan a los correos de `alertas` | `alertas`. Para deshacer `alertas` se deshace antes `seguridad` |
 | `vigilante` | Política y canal hacia Healthchecks.io solo para la prueba semanal, sin datos de pagos, y el secreto `walisuma-vigilante-url` | La cuenta de Healthchecks.io con dos controles, y que la tarea diaria del sitio ya emita `prueba_semanal`: sin ella, el control semanal da falsa alarma |
 | `tarea` | Cuenta `tarea-diaria@` sin roles, variables del servicio y tarea de Cloud Scheduler a las 06:30 de La Paz | Que la ruta `/api/tareas/diaria/` esté desplegada: si no rechaza con 401 una llamada sin token, no se programa |
-| `seguridad` | Tres políticas sobre los registros de auditoría: permisos, secretos, y borrado o cambio del servicio fuera del pipeline (`HOSTING-WALISUMA.md` §4.2). Avisan a los correos de `alertas` | `alertas`. Para deshacer `alertas` se deshace antes `seguridad` |
 
 - Los correos y las direcciones de aviso se leen de archivos **fuera del repositorio**, que es público, y no se muestran.
 - Quien tenga `monitoring.viewer`, como el grupo de operadores, puede ver los correos y la dirección semanal. Si alguien deja el grupo, se cambian con `--pieza vigilante --renovar`.

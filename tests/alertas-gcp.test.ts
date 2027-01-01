@@ -284,7 +284,7 @@ describe("alertas-gcp.sh: alertas", () => {
     expect(texto).toContain("No hay dinero en juego");
     expect(texto).toContain("Se libera solo");
     expect(texto).toMatch(/Parecen falsos.*no suba el máximo/);
-    expect(texto).toMatch(/No anule pedidos para liberar el sitio\*\* sin comprobar antes/);
+    expect(texto).toMatch(/No anule ni confirme pedidos para liberar el sitio\.\*\* Antes de anular uno, compruebe en el proveedor de pago que no tenga un pago\. Confirme solo los que tengan el pago comprobado/);
     // El nombre, el valor y los límites que indica el correo son los del código.
     const [, min, max, omision] = /MAX_PEDIDOS_PENDIENTES_POR_HORA: z\.coerce\.number\(\)\.int\(\)\.min\((\d+)\)\.max\((\d+)\)\.default\((\d+)\)/.exec(leer("lib/config.ts"))!;
     expect(texto).toContain(`\`MAX_PEDIDOS_PENDIENTES_POR_HORA\` del servicio en Cloud Run (${omision} si nadie la cambió; admite de ${min} a ${max})`);
@@ -620,10 +620,11 @@ describe("alertas-gcp.sh: seguridad", () => {
     expect(filtro("permisos-cambiados")).toBe(base + metodos(
       "SetIamPolicy", "cloudresourcemanager.v1.projects.setIamPolicy", "cloudresourcemanager.v3.projects.setIamPolicy",
       "google.cloud.run.v1.Services.SetIamPolicy", "google.cloud.run.v2.Services.SetIamPolicy", `${sm}SetIamPolicy`,
-      "google.iam.admin.v1.SetIAMPolicy", "google.iam.admin.v1.CreateServiceAccountKey",
+      "google.iam.admin.v1.SetIAMPolicy", "google.iam.admin.v1.UpdateRole",
+      "google.iam.admin.v1.CreateServiceAccountKey", "google.iam.admin.v1.UploadServiceAccountKey",
       `${wif}CreateWorkloadIdentityPoolProvider`, `${wif}UpdateWorkloadIdentityPoolProvider`,
     ));
-    expect(filtro("secretos-cambiados")).toBe(base + metodos(`${sm}AddSecretVersion`, `${sm}DisableSecretVersion`, `${sm}DestroySecretVersion`, `${sm}DeleteSecret`));
+    expect(filtro("secretos-cambiados")).toBe(base + metodos(`${sm}AddSecretVersion`, `${sm}EnableSecretVersion`, `${sm}DisableSecretVersion`, `${sm}DestroySecretVersion`, `${sm}DeleteSecret`));
     const borrar = metodos("google.cloud.run.v1.Services.DeleteService", "google.cloud.run.v2.Services.DeleteService");
     const cambiar = metodos("google.cloud.run.v1.Services.ReplaceService", "google.cloud.run.v2.Services.UpdateService");
     expect(filtro("servicio-cambiado")).toBe(`${base}(${borrar} OR (${cambiar} AND NOT protoPayload.authenticationInfo.principalEmail="${cuenta}"))`);
@@ -643,7 +644,11 @@ describe("alertas-gcp.sh: seguridad", () => {
       expect(p.conditions).toHaveLength(1);
       expect(p.alertStrategy).toEqual({ autoClose: "1800s", notificationRateLimit: { period: "300s" } });
       expect(p.userLabels).toEqual({ origen: "walisuma-alertas", pieza });
-      expect(Object.keys(p.conditions[0].conditionMatchedLog!.labelExtractors).sort()).toEqual(["cuenta", "metodo", "recurso"]);
+      expect(p.conditions[0].conditionMatchedLog!.labelExtractors).toEqual({
+        metodo: "EXTRACT(protoPayload.methodName)",
+        recurso: "EXTRACT(protoPayload.resourceName)",
+        cuenta: "EXTRACT(protoPayload.authenticationInfo.principalEmail)",
+      });
       expect(filtro(pieza)).not.toContain("severity");
       expect(p.documentation.content).toMatch(/Si alguien del equipo hizo este cambio,\*\* no hay que hacer nada/);
       expect(p.documentation.content).toMatch(/Si nadie lo reconoce:\*\* no borre nada.*equipo técnico y al titular.*Explorador de registros/);

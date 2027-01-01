@@ -25,7 +25,7 @@ El sitio cobra en **bolivianos** con un **QR interoperable** que el cliente paga
 El caso de uso (`lib/checkout/servicio.ts`) ya resuelve lo que es común a cualquier proveedor:
 
 - Monto en BOB calculado en centavos enteros con la tasa vigente; la tasa queda anotada en el pedido.
-- Un solo QR vigente por pedido. Pedirlo otra vez entrega **el mismo** si sigue activo, le quedan al menos 5 minutos de vigencia y cobra el monto de hoy; si no, se verifica y se anula el anterior antes de emitir otro. Un pedido pagado no admite otro QR.
+- Un solo QR vigente por pedido. Pedirlo otra vez entrega **el mismo** si sigue activo, le quedan al menos 5 minutos de vigencia y cobra el monto de hoy. Si no, si el proveedor no responde a tiempo o si no implementa `recuperarQr` (el simulado), se verifica y se anula el anterior antes de emitir otro. Un pedido pagado no admite otro QR.
 - Solo la **transacción vigente** puede confirmar el pedido; el pago de una transacción anterior se comprueba con el proveedor y queda como nota «REVISAR» en la orden.
 - Confirmación idempotente en Odoo (`action_confirm` una sola vez) con nota del monto cobrado.
 - El pago solo confirma si el monto cobrado (`amountBob`) es igual al solicitado (`requestedBob`): todo proveedor debe informar ambos.

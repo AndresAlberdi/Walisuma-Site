@@ -307,11 +307,12 @@ P = {
     "Se cambió quién puede entrar o actuar en Google Cloud: permisos, una clave de una cuenta de servicio o el acceso desde GitHub.",
     metodos("SetIamPolicy", "cloudresourcemanager.v1.projects.setIamPolicy", "cloudresourcemanager.v3.projects.setIamPolicy",
         "google.cloud.run.v1.Services.SetIamPolicy", "google.cloud.run.v2.Services.SetIamPolicy", secretos + "SetIamPolicy",
-        "google.iam.admin.v1.SetIAMPolicy", "google.iam.admin.v1.CreateServiceAccountKey",
+        "google.iam.admin.v1.SetIAMPolicy", "google.iam.admin.v1.UpdateRole",
+        "google.iam.admin.v1.CreateServiceAccountKey", "google.iam.admin.v1.UploadServiceAccountKey",
         proveedores + "CreateWorkloadIdentityPoolProvider", proveedores + "UpdateWorkloadIdentityPoolProvider")),
  "secretos-cambiados": cambio("Cambio en las claves guardadas",
-    "Se agregó, deshabilitó, destruyó o eliminó una clave guardada del sitio (Secret Manager).",
-    metodos(*(secretos + m for m in ("AddSecretVersion", "DisableSecretVersion", "DestroySecretVersion", "DeleteSecret")))),
+    "Se agregó, habilitó, deshabilitó, destruyó o eliminó una clave guardada del sitio (Secret Manager).",
+    metodos(*(secretos + m for m in ("AddSecretVersion", "EnableSecretVersion", "DisableSecretVersion", "DestroySecretVersion", "DeleteSecret")))),
  # Sin restringir por servicio: el formato del recurso en la API v2 no se ha visto en los registros.
  "servicio-cambiado": cambio("Sitio eliminado o cambiado a mano",
     "Se eliminó el sitio en Google Cloud (Cloud Run), o se cambió su configuración sin pasar por la publicación automática.",
@@ -366,11 +367,11 @@ P = {
     "1. En Odoo, abra las cotizaciones creadas en la última hora cuyo documento de origen es `walisuma.bo`. Vea si son pedidos reales o falsos.\n"
     "2. **Parecen reales** (personas, teléfonos y productos distintos, por ejemplo en una promoción): si no pueden esperar a que se libere solo, pida al equipo técnico que suba el máximo. "
     "Es la variable `MAX_PEDIDOS_PENDIENTES_POR_HORA` del servicio en Cloud Run (40 si nadie la cambió; admite de 1 a 500). "
-    "Antes debe revisar el máximo de QR por hora, que es otro límite: si no alcanza, los pedidos entrarían sin poder cobrarse.\n"
+    "Antes debe revisar los máximos de QR por hora, el del sitio y el de ManejoQRSimple, que son otros límites: si no alcanzan, los pedidos entrarían sin poder cobrarse. Al terminar la promoción, debe volver al valor anterior.\n"
     "3. **Parecen falsos** (datos repetidos o sin sentido, muchos en pocos minutos): **no suba el máximo**, porque entrarían más. "
     "Avise al equipo técnico para que revise que el control anti-bot esté encendido y de dónde vienen.\n"
     "4. **Hay pedidos pagados que siguen como cotización:** no es un problema de ventas. Revise que Odoo y el proveedor de pago respondan, y los correos «Pago por revisar».\n\n"
-    "**No anule pedidos para liberar el sitio** sin comprobar antes, en el proveedor de pago, que cada uno no tenga un pago.\n\n"
+    "**No anule ni confirme pedidos para liberar el sitio.** Antes de anular uno, compruebe en el proveedor de pago que no tenga un pago. Confirme solo los que tengan el pago comprobado: uno confirmado figura como pagado.\n\n"
     "Mientras el sitio siga rechazando pedidos, este correo se repite como máximo una vez por hora.",
     {"displayName": "Registro tope_pedidos", "conditionMatchedLog": {"filter": filtro + '"tope_pedidos"'}}, "3600s"),
  "aviso-pago-fallido": ("Avisos de pago que fallan",
